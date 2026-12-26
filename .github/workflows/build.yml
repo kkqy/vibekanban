@@ -1,0 +1,139 @@
+name: 构建与发布
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.26.x'
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+
+jobs:
+  test:
+    name: 测试与配置检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: docker compose config --quiet
+      - run: for file in web/*.js; do node --input-type=module --check < "$file"; done
+
+  binary:
+    name: 可执行文件 ${{ matrix.os }} / ${{ matrix.arch }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, darwin, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: 编译内嵌 Web 界面的程序
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          output="dist/vibekanban-$GOOS-$GOARCH"
+          if [ "$GOOS" = windows ]; then output="$output.exe"; fi
+          go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$output" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vibekanban-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  image:
+    name: 构建容器并验证启动
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-qemu-action@v4
+        if: env.PUBLISH == 'true'
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: vibekanban:check
+          build-args: VERSION=${{ env.VERSION }}
+          cache-from: type=gha
+      - name: 检查实际容器的本机访问和远程鉴权
+        run: |
+          docker run -d --name vk-check --network host -e VK_ADDR=127.0.0.1:18080 \
+            -e VK_USERNAME=test -e VK_PASSWORD=check vibekanban:check
+          trap 'docker logs vk-check; docker stop vk-check' EXIT
+          url=http://127.0.0.1:18080
+          curl -fsS --retry 8 --retry-connrefused "$url/" -o /dev/null
+          test "$(curl -sS -w '%{http_code}' -o /dev/null -H 'X-Forwarded-For: 192.0.2.8' "$url/api/board")" = 401
+          curl -fsS -u test:check -H 'X-Forwarded-For: 192.0.2.8' "$url/api/board"
+      - uses: docker/login-action@v4
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        if: env.PUBLISH == 'true'
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=sha
+      - name: 发布多架构镜像到 GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ env.VERSION }}
+          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.meta.outputs.tags }}
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: 将可执行文件附到版本发布页
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [binary, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: vibekanban-*
+          merge-multiple: true
+          path: dist
+      - name: 生成校验文件并发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd dist
+          sha256sum vibekanban-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes vibekanban-* SHA256SUMS

@@ -1,0 +1,8 @@
+/.tmp/
+/data/
+/projects/
+/imports/
+/dist/
+/vibekanban
+/vibekanban.exe
+.env

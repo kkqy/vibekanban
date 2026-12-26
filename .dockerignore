@@ -1,0 +1,10 @@
+*
+!go.mod
+!go.sum
+!*.go
+!internal
+!internal/**
+!web
+!web/**
+!docker-entrypoint.sh
+**/*_test.go

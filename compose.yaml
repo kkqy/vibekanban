@@ -1,0 +1,51 @@
+# 先在本文件同级创建可写的 ./data。可选项取消注释后，从环境或 .env 取值。
+services:
+  vibekanban:
+    # VK_IMAGE_TAG 指定 GHCR 镜像版本，默认为默认分支的最新构建。
+    image: ghcr.io/kkqy/vibekanban:${VK_IMAGE_TAG:-latest}
+    # 使用宿主机网络，保留客户端地址以区分本机和远程请求，无需映射端口。
+    network_mode: host
+    # VK_UID、VK_GID 指定容器进程的用户和组，与本机目录所有者不同时再设置。
+    # user: "${VK_UID:-1000}:${VK_GID:-1000}"
+    volumes:
+      # 存放数据库、任务工作区、按需安装的 CLI 及登录信息。
+      - ./data:/app/data
+      # 挂载已有 Git 项目，每个子目录一个仓库。创建工作树需要写入 .git。
+      # - ./projects:/app/projects
+      # 只读挂载待导入的配置和技能，请同时启用 VK_IMPORT_DIR。
+      # - ./imports:/app/imports:ro
+    environment:
+      # 监听地址，默认仅本机访问。开放远程时设置为 0.0.0.0:8080 并配置下面两项。
+      VK_ADDR: "${VK_ADDR:-127.0.0.1:8080}"
+      # 远程访问用户名。
+      # VK_USERNAME: "${VK_USERNAME}"
+      # 远程访问密码。任一凭据为空时拒绝远程请求。
+      # VK_PASSWORD: "${VK_PASSWORD}"
+      # 首次启动时按需安装的命令行代理，用逗号分隔，如 codex,claude,gemini,opencode。
+      # VK_CLI: "${VK_CLI}"
+      # 默认执行代理，可选 codex、claude、gemini、opencode 或 api，留空自动选择。
+      # VK_DEFAULT_AGENT: "${VK_DEFAULT_AGENT}"
+      # 所有任务、主代理和子代理共用的并发上限。
+      # VK_CONCURRENCY: "${VK_CONCURRENCY:-3}"
+      # 每次执行的总时限，包含规划、执行和整合。
+      # VK_TIMEOUT: "${VK_TIMEOUT:-30m}"
+      # 内置代理的 Chat Completions 接口根地址，包含 /v1，不含 /chat/completions。
+      # VK_API_BASE: "${VK_API_BASE:-https://api.openai.com/v1}"
+      # 内置代理的接口密钥。本地免密模型可以省略。
+      # VK_API_KEY: "${VK_API_KEY}"
+      # 内置代理使用的模型名称，需要支持工具调用。
+      # VK_MODEL: "${VK_MODEL}"
+      # 数据库和工作区目录，若修改需与上方映射对应。
+      # VK_DATA_DIR: "${VK_DATA_DIR:-/app/data}"
+      # Git 项目目录，默认读取上方的项目映射。
+      # VK_PROJECTS_DIR: "${VK_PROJECTS_DIR:-/app/projects}"
+      # 扩展扫描目录，默认扫描容器用户的主目录。
+      # VK_IMPORT_DIR: "${VK_IMPORT_DIR:-/app/imports}"
+      # Codex CLI 的非交互执行密钥。
+      # CODEX_API_KEY: "${CODEX_API_KEY}"
+      # Claude Code 的 Anthropic API 密钥。
+      # ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+      # Gemini CLI 的 Google API 密钥。
+      # GEMINI_API_KEY: "${GEMINI_API_KEY}"
+      # OpenCode 等 CLI 使用的 OpenAI 提供商密钥。
+      # OPENAI_API_KEY: "${OPENAI_API_KEY}"
