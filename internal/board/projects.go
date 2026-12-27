@@ -66,11 +66,46 @@ func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 	if p.Name == "" {
 		return p, errors.New("请填写配置名称")
 	}
+	if p.Value["provider"] == "api" {
+		return p, errors.New("已移除内置代理，请选择外部代理")
+	}
 	if d := (bp.Catalog{}).Check("agent", p.Value); d != nil {
 		return p, d
 	}
+	for _, key := range []string{"supplierId", "launchId"} {
+		if v, ok := p.Value[key]; ok {
+			if _, valid := v.(string); !valid {
+				return p, errors.New("请选择有效的供应商和启动方案")
+			}
+		}
+	}
+	for _, key := range []string{"mcpOnly", "skillOnly"} {
+		if v, ok := p.Value[key]; ok {
+			if _, valid := v.(bool); !valid {
+				return p, errors.New("请确定是否继承客户端扩展")
+			}
+		}
+	}
 	p.ID = id
 	err := b.update(func(tx *sql.Tx) error {
+		client := bp.Text(p.Value["provider"])
+		if _, err := connection(tx, client, bp.Text(p.Value["supplierId"])); err != nil {
+			return err
+		}
+		for _, id := range bp.Decode[[]string](p.Value["mcpIds"]) {
+			item, err := extension(tx, id)
+			if err != nil || item.Kind != "mcp" {
+				return fmt.Errorf("未找到 MCP 服务 %s，请更新选择", id)
+			}
+			if err := checkClient(item, client); err != nil {
+				return err
+			}
+		}
+		if launch := bp.Text(p.Value["launchId"]); launch != "" {
+			if _, err := b.provider(tx, client, launch); err != nil {
+				return err
+			}
+		}
 		if id == "" {
 			p.ID = uid()
 			_, err := tx.Exec("INSERT INTO agent_profiles VALUES(?,?,?,?)", p.ID, p.Name, encode(p.Value), now())
@@ -179,12 +214,17 @@ func (b *Board) SaveProject(id string, patch object) (Project, error) {
 			}
 		}
 		if v, ok := patch["defaultProfileId"]; ok {
-			p.DefaultProfileID = bp.Text(v)
-			if p.DefaultProfileID != "" {
-				if _, err := profile(tx, p.DefaultProfileID); err != nil {
+			next := bp.Text(v)
+			if next != "" && next != p.DefaultProfileID {
+				selected, err := profile(tx, next)
+				if err != nil {
 					return err
 				}
+				if selected.Value["provider"] == "api" {
+					return errors.New("请先在代理中心将此配置更换为外部代理")
+				}
 			}
+			p.DefaultProfileID = next
 		}
 		if id == "" {
 			var err error
@@ -201,7 +241,11 @@ func (b *Board) insertProject(tx *sql.Tx, p Project) (Project, error) {
 	p.ID = uid()
 	ts := now()
 	if p.DefaultProfileID == "" {
-		if provider := b.defaultAgent(); provider != "" {
+		provider, err := b.defaultAgent(tx)
+		if err != nil {
+			return p, err
+		}
+		if provider != "" {
 			settings := object{"provider": provider, "model": "", "instructions": "", "mcpIds": []string{}, "skillIds": []string{}}
 			err := tx.QueryRow("SELECT id FROM agent_profiles WHERE value_json=? ORDER BY updated_at LIMIT 1", encode(settings)).Scan(&p.DefaultProfileID)
 			if errors.Is(err, sql.ErrNoRows) {

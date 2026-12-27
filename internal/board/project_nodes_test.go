@@ -186,9 +186,12 @@ func TestUpgradeFromVersionOneKeepsSavedGraphsAndCards(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// 只在本测试的临时库还原 v1 的两张表，保留真实任务、图和已完成的执行。
+	// 只在本测试的临时库还原 v1 结构，保留真实任务、图和已完成的执行。
 	db := must(sql.Open("sqlite", filepath.Join(b.config.DataDir, "board.db")))
-	must(db.Exec(`DROP INDEX steps_wake;
+	must(db.Exec(`DROP TABLE agent_defaults;
+	DROP TABLE suppliers;
+	DROP TABLE agent_launches;
+	DROP INDEX steps_wake;
 	ALTER TABLE steps DROP COLUMN wake_at;
 	ALTER TABLE projects DROP COLUMN commands_json;
 	PRAGMA user_version=1;`))

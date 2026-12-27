@@ -24,7 +24,7 @@ type invocation struct {
 type controlledRunner chan invocation
 
 func (r controlledRunner) Agents() []agent.Agent {
-	return []agent.Agent{{ID: "api", Available: true}, {ID: "codex", Available: true}}
+	return []agent.Agent{{ID: "claude", Available: true}, {ID: "codex", Available: true}}
 }
 
 func (r controlledRunner) Run(ctx context.Context, req agent.Request) (string, error) {

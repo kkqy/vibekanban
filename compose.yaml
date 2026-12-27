@@ -23,24 +23,20 @@ services:
       # VK_PASSWORD: "${VK_PASSWORD}"
       # 首次启动时按需安装的命令行代理，用逗号分隔，如 codex,claude,gemini,opencode。
       # VK_CLI: "${VK_CLI}"
-      # 新项目的默认代理，可选 codex、claude、gemini、opencode 或 api，留空自动选择。
+      # 新项目的默认代理，可选 codex、claude、gemini、opencode，留空自动选择。
       # VK_DEFAULT_AGENT: "${VK_DEFAULT_AGENT}"
       # 所有项目的 Agent 调用共用的并发上限，等待回答或汇合不占用。
       # VK_CONCURRENCY: "${VK_CONCURRENCY:-3}"
       # 单次 Agent 或独立 MCP 调用的时限，不含排队、等待回答和汇合。
       # VK_TIMEOUT: "${VK_TIMEOUT:-30m}"
-      # 内置代理的 Chat Completions 接口根地址，包含 /v1，不含 /chat/completions。
-      # VK_API_BASE: "${VK_API_BASE:-https://api.openai.com/v1}"
-      # 内置代理的接口密钥。本地免密模型可以省略。
-      # VK_API_KEY: "${VK_API_KEY}"
-      # 内置代理使用的模型名称，需要支持工具调用。
-      # VK_MODEL: "${VK_MODEL}"
       # 数据库和新建项目所在目录，若修改需与上方映射对应。
       # VK_DATA_DIR: "${VK_DATA_DIR:-/app/data}"
       # 使用相对路径登记已有项目时的起始目录，与项目映射对应。
       # VK_PROJECTS_DIR: "${VK_PROJECTS_DIR:-/app/projects}"
       # 扩展扫描目录，默认扫描容器用户的主目录。
       # VK_IMPORT_DIR: "${VK_IMPORT_DIR:-/app/imports}"
+      # 代理中心的供应商密钥示例。可复制并改名，界面填写与容器内一致的变量名。
+      # TEAM_API_KEY: "${TEAM_API_KEY}"
       # Codex CLI 的非交互执行密钥。
       # CODEX_API_KEY: "${CODEX_API_KEY}"
       # Claude Code 的 Anthropic API 密钥。

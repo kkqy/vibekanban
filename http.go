@@ -74,8 +74,12 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		if err != nil {
 			return nil, err
 		}
+		providers, err := b.Providers()
+		if err != nil {
+			return nil, err
+		}
 		return map[string]any{"version": version, "projectsDir": cfg.ProjectsDir, "importDir": cfg.ImportDir,
-			"extensions": extensions, "agents": b.Providers(), "concurrency": b.Concurrency(), "activeAgents": b.ActiveAgents(), "timeout": cfg.Timeout.String()}, nil
+			"extensions": extensions, "agents": providers, "concurrency": b.Concurrency(), "activeAgents": b.ActiveAgents(), "timeout": cfg.Timeout.String()}, nil
 	})
 	api("GET /api/tasks/{id}/files", func(r *http.Request) (any, error) {
 		t, err := b.Legacy(taskID(r))

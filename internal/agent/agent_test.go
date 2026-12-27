@@ -1,20 +1,13 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestImportAcrossClients(t *testing.T) {
@@ -89,103 +82,62 @@ func TestClaudeProjectServers(t *testing.T) {
 	}
 }
 
-func TestBuiltinAgentUsesSkillAndCallsMCP(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	dir := t.TempDir()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "qa", Version: "1"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "read_scope", Description: "读取验收范围"},
-		func(ctx context.Context, req *mcp.CallToolRequest, params struct{}) (*mcp.CallToolResult, any, error) {
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "仅检查导入功能"}}}, nil, nil
-		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "read_removed", Description: "读取不存在的条目"},
-		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "条目已移除"}}}, nil, nil
-		})
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{JSONResponse: true})
-	mux := http.NewServeMux()
-	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer demo" {
-			http.Error(w, "需要密钥", 401)
-			return
-		}
-		handler.ServeHTTP(w, r)
-	})
-	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Messages []message
-			Tools    []tool
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-			return
-		}
-		if len(body.Messages) < 4 || body.Messages[1].Role != "user" || body.Messages[1].Content != "先检查来源" || body.Messages[2].Role != "assistant" || body.Messages[2].Content != "来源已确认" {
-			t.Errorf("显式续接内容错误 %+v", body.Messages)
-			return
-		}
-		if !strings.Contains(body.Messages[3].Content, "附上验收范围") {
-			t.Error("提示词没有包含已选技能")
-		}
-		last := body.Messages[len(body.Messages)-1]
-		response := message{Role: "assistant"}
-		switch last.CallID {
-		case "":
-			idx := slices.IndexFunc(body.Tools, func(t tool) bool { return strings.Contains(t.Function.Description, "read_scope") })
-			if idx < 0 {
-				t.Error("工具未注册")
-				return
-			}
-			call := toolCall{ID: "m", Type: "function"}
-			call.Function.Name, call.Function.Arguments = body.Tools[idx].Function.Name, "{}"
-			response.Calls = []toolCall{call}
-		case "m":
-			if !strings.Contains(last.Content, "仅检查导入功能") {
-				t.Errorf("MCP 工具结果丢失：%s", last.Content)
-			}
-			idx := slices.IndexFunc(body.Tools, func(t tool) bool { return strings.Contains(t.Function.Description, "read_removed") })
-			if idx < 0 {
-				t.Error("未注册第二个工具")
-				return
-			}
-			call := toolCall{ID: "bad", Type: "function"}
-			call.Function.Name, call.Function.Arguments = body.Tools[idx].Function.Name, "{}"
-			response.Calls = []toolCall{call}
-		case "bad":
-			if !strings.Contains(last.Content, "条目已移除") {
-				t.Errorf("工具返回的错误详情丢失 %s", last.Content)
-			}
-			call := toolCall{ID: "w", Type: "function"}
-			call.Function.Name, call.Function.Arguments = "write_file", `{"path":"out/scope.txt","content":"导入"}`
-			response.Calls = []toolCall{call}
-		case "w":
-			response.Content = "验收完成"
-		}
-		json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]message{{"message": response}}})
-	})
-	httpServer := httptest.NewServer(mux)
-	defer httpServer.Close()
-	config := fmt.Sprintf(`{"mcpServers":{"qa":{"type":"http","url":"%s/mcp","headers":{"Authorization":"Bearer demo"}}}}`, httpServer.URL)
-	exts, err := ParseFile(ImportFile{".mcp.json", config})
-	if err != nil {
+func TestLaunchCombinesNativeConfigAndSelectedMCP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("本用例使用临时 shell 命令记录启动参数")
+	}
+	home, temp := t.TempDir(), t.TempDir()
+	exe := filepath.Join(home, "custom client")
+	script := `#!/bin/sh
+set -e
+if [ "$1" = "--version" ]; then echo "2.0.0"; exit; fi
+printf '%s\n' "$@"
+case "$1" in
+  -p) while [ "$1" != "--mcp-config" ]; do shift; done; cat "$2" ;;
+  --approval-mode) cat "$GEMINI_CLI_HOME/.gemini/settings.json" ;;
+  run) printf '%s\n' "$OPENCODE_CONFIG" "$OPENCODE_CONFIG_CONTENT" ;;
+esac
+`
+	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	skills, err := ParseFile(ImportFile{"SKILL.md", "---\r\nname: scope\r\ndescription: 核对\r\n---\r\n附上验收范围"})
-	if err != nil {
+	if err := os.Mkdir(filepath.Join(home, ".gemini"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	runner := Runner{APIBase: httpServer.URL + "/v1", Model: "qa"}
-	var report Report
-	result, err := runner.Run(ctx, Request{Agent: "api", Dir: dir, History: []Turn{{Prompt: "先检查来源", Reply: "来源已确认"}}, Report: &report, Prompt: "生成验收清单", Extensions: append(exts, skills...), Log: func(msg string) { t.Log(msg) }})
-	if err != nil || result != "验收完成" {
-		t.Fatalf("执行失败：%s %v", result, err)
+	file := filepath.Join(home, ".gemini", "settings.json")
+	native := `{"mcpServers":{"original":{"command":"client-tool"}},"security":{"flag":true}}`
+	if err := os.WriteFile(file, []byte(native), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if len(report.Tools) != 3 || report.Tools[0]["success"] != true || report.Tools[1]["success"] != false || report.Tools[2]["success"] != true {
-		t.Errorf("工具结果记录错误 %v", report.Tools)
+	t.Setenv("GEMINI_API_KEY", "test")
+	ext := Extension{Summary: Summary{Kind: "mcp", Name: "manual"}, Server: Server{Name: "manual", Transport: "stdio", Command: "manual-tool"}}
+	for _, test := range []struct {
+		provider, config string
+		want             []string
+	}{
+		{"codex", "work", []string{"--profile\nwork\n", "mcp_servers.manual.command"}},
+		{"claude", file, []string{"--settings\n" + file + "\n", "--mcp-config"}},
+		{"gemini", home, []string{`"original"`, `"flag":true`, "gemini-api-key"}},
+		{"opencode", file, []string{"--standalone", file + "\n", `"mcp":{"servers":`}},
+	} {
+		t.Run(test.provider, func(t *testing.T) {
+			req := Request{Agent: test.provider, Dir: home, Launch: Launch{Executable: exe, Config: test.config}, Extensions: []Extension{ext}, Log: func(msg string) { t.Log(msg) }}
+			out, err := (Runner{TempDir: temp}).Run(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range append(test.want, "manual-tool") {
+				if !strings.Contains(out, want) {
+					t.Fatalf("缺少 %q，收到 %s", want, out)
+				}
+			}
+		})
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "out", "scope.txt"))
-	if err != nil || string(data) != "导入" {
-		t.Fatalf("未生成预期产物：%s %v", data, err)
+	if got, err := os.ReadFile(file); err != nil || string(got) != native {
+		t.Fatal("原始设置被修改", err, string(got))
+	}
+	if entries, err := os.ReadDir(temp); err != nil || len(entries) > 0 {
+		t.Fatal("临时配置未清理", entries, err)
 	}
 }
 
@@ -196,7 +148,7 @@ func TestCLIUsesProjectAndPerCallExtensions(t *testing.T) {
 	bin, project, configs := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("VK_PASSWORD", "看板登录密码")
-	t.Setenv("VK_API_KEY", "内置代理密钥")
+	t.Setenv("VK_API_KEY", "旧版本遗留的密钥")
 	t.Setenv("GEMINI_API_KEY", "临时测试密钥")
 	script := `#!/bin/sh
 set -e
@@ -256,5 +208,86 @@ echo '{"ok":true}'
 				t.Fatal("调用临时配置未清理", files, err)
 			}
 		})
+	}
+}
+
+func TestSupplierOverridesStayInOneProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("本用例使用临时 shell 命令检查子进程环境")
+	}
+	dir, temp := t.TempDir(), t.TempDir()
+	exe := filepath.Join(dir, "client")
+	script := `#!/bin/sh
+set -e
+if [ "$1" = "--version" ]; then echo "$CLIENT_VERSION"; exit; fi
+printf '%s\n' "$@"
+case "$1" in
+  exec) test "$VK_SUPPLIER_KEY" = "$TEAM_KEY" ;;
+  -p) test -z "$CLAUDE_CODE_USE_VERTEX"; test "$CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" = 1; echo "$ANTHROPIC_BASE_URL"
+      if [ "$CLAUDE_AUTH" = bearer ]; then
+        test "$ANTHROPIC_AUTH_TOKEN" = "$TEAM_KEY" && test -z "$ANTHROPIC_API_KEY" || exit 2
+      else
+        test "$ANTHROPIC_API_KEY" = "$TEAM_KEY" && test -z "$ANTHROPIC_AUTH_TOKEN" || exit 3
+      fi ;;
+  --approval-mode) if [ "$TEST_GATEWAY" = yes ]; then test -z "$GEMINI_API_KEY"; else test "$GEMINI_API_KEY" = "$TEAM_KEY"; fi
+      test -z "$GOOGLE_GENAI_USE_VERTEXAI"
+      echo "$GOOGLE_GEMINI_BASE_URL"; cat "$GEMINI_CLI_HOME/.gemini/settings.json" ;;
+  run) test "$VK_SUPPLIER_KEY" = "$TEAM_KEY"; echo "$OPENCODE_CONFIG_CONTENT" ;;
+esac
+`
+	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEAM_KEY", "example-credential")
+	t.Setenv("ANTHROPIC_API_KEY", "native-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "native-token")
+	t.Setenv("CLAUDE_CODE_USE_VERTEX", "1")
+	t.Setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+	t.Setenv("GEMINI_API_KEY", "native-gemini")
+	t.Setenv("VK_SUPPLIER_KEY", "prior-key")
+	srv := Extension{Summary: Summary{Kind: "mcp", Name: "docs"}, Server: Server{Name: "docs", Transport: "stdio", Command: "test-tool"}}
+	for _, tc := range []struct {
+		client, protocol, auth, version string
+		want                            []string
+	}{
+		{"codex", "responses", "", "", []string{"model_provider=vk-team", `wire_api="responses"`, `env_key="VK_SUPPLIER_KEY"`, "mcp_servers.docs.command"}},
+		{"claude", "anthropic", "bearer", "", []string{"--mcp-config", "mcp__docs"}},
+		{"claude", "anthropic", "api-key", "", []string{"--mcp-config", "mcp__docs"}},
+		{"gemini", "gemini", "", "", []string{"gemini-api-key", `"useExternal":false`, "test-tool"}},
+		{"gemini", "gemini", "gateway", "", []string{`"selectedType":"gateway"`, `"useExternal":true`, "test-tool"}},
+		{"opencode", "openai", "", "1.3.0", []string{`"provider":`, "@ai-sdk/openai-compatible", "vk-team/base-model", "test-tool", "{env:VK_SUPPLIER_KEY}"}},
+		{"opencode", "responses", "", "opencode v2.6.7", []string{"--standalone", `"providers":`, "@opencode/ai/providers/openai-compatible/responses", "vk-team/base-model", `"mcp":{"servers":`, "test-tool", "{env:VK_SUPPLIER_KEY}"}},
+	} {
+		t.Run(tc.client+"-"+tc.auth+tc.version, func(t *testing.T) {
+			t.Setenv("CLIENT_VERSION", tc.version)
+			t.Setenv("CLAUDE_AUTH", tc.auth)
+			s := Connection{ID: "TEAM", Name: "团队", KeyEnv: "TEAM_KEY", Endpoint: Endpoint{Protocol: tc.protocol, Auth: tc.auth, BaseURL: "https://team.example/v1", Models: []string{"base-model", "other"}}}
+			if tc.client == "gemini" && tc.auth == "gateway" {
+				s.Auth, s.KeyEnv = "", ""
+				t.Setenv("TEST_GATEWAY", "yes")
+			}
+			req := Request{Agent: tc.client, Dir: dir, Supplier: s, Launch: Launch{Executable: exe}, Extensions: []Extension{srv}, Log: func(msg string) { t.Log(msg) }}
+			r := Runner{TempDir: temp}
+			got, err := r.Run(t.Context(), req)
+			if err != nil || strings.Contains(got, os.Getenv("TEAM_KEY")) {
+				t.Fatalf("启动失败或密钥出现在参数或配置中 %v", err)
+			}
+			for _, want := range append(tc.want, s.BaseURL, "--model", "base-model") {
+				if !strings.Contains(got, want) {
+					t.Fatalf("缺少 %q，实际为 %s", want, got)
+				}
+			}
+		})
+	}
+	if os.Getenv("VK_SUPPLIER_KEY") != "prior-key" || os.Getenv("ANTHROPIC_AUTH_TOKEN") != "native-token" || os.Getenv("GEMINI_API_KEY") != "native-gemini" {
+		t.Fatal("改变了看板进程的原生设置")
+	}
+	if entries, err := os.ReadDir(temp); err != nil || len(entries) != 0 {
+		t.Fatal("临时文件未清理", entries, err)
+	}
+	t.Setenv("TEAM_KEY", "")
+	_, err := (Runner{}).Run(t.Context(), Request{Agent: "codex", Supplier: Connection{ID: "team", KeyEnv: "TEAM_KEY"}, Launch: Launch{Executable: exe}})
+	if err == nil || !strings.Contains(err.Error(), "TEAM_KEY") {
+		t.Fatal("缺失密钥时应给出变量名", err)
 	}
 }

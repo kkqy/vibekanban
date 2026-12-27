@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,7 +61,7 @@ func TestInventoryReadsProjectAndDoesNotDevelopItsOwnCards(t *testing.T) {
 	}
 }
 
-func TestAgentCallSnapshotsProfilesAndOnlyResumesExplicitParent(t *testing.T) {
+func TestAgentCallSnapshotsProfilesAndRejectsUnsupportedResume(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	if err := b.Import([]agent.Extension{
@@ -72,6 +71,7 @@ func TestAgentCallSnapshotsProfilesAndOnlyResumesExplicitParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr := must(profile(b.db, p.DefaultProfileID))
+	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: "base", Items: []agent.Launch{{ID: "base", Name: "通用", Model: "启动方案"}}}))
 	pr.Value["model"] = "基础"
 	pr.Value["mcpIds"] = []any{"mcp:first"}
 	pr.Value["skillIds"] = []any{"skill:first"}
@@ -81,28 +81,27 @@ func TestAgentCallSnapshotsProfilesAndOnlyResumesExplicitParent(t *testing.T) {
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"第一轮"},"model":{"default":"指定"}}},
  {"id":"b","kind":"agent.call","inputs":{"prompt":{"default":"第二轮"},"skillIds":{"default":[]}}},
  {"id":"c","kind":"agent.call","inputs":{"prompt":{"default":"第三轮"},"mcpIds":{"default":[]}}},
- {"id":"d","kind":"agent.call","inputs":{"agent":{"default":{"provider":"codex","instructions":"","model":"","mcpIds":[],"skillIds":[]}}}}],
+ {"id":"d","kind":"agent.call","inputs":{"agent":{"default":{"provider":"codex","instructions":"","model":"","mcpIds":[],"skillIds":[]}},"sessionId":{"default":"旧会话"}}}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]},
  {"kind":"exec","from":["a","next"],"to":["b","in"]},
  {"kind":"exec","from":["b","next"],"to":["c","in"]},
  {"kind":"exec","from":["c","next"],"to":["d","in"]},
- {"kind":"data","from":["b","sessionId"],"to":["c","sessionId"]},
- {"kind":"data","from":["c","sessionId"],"to":["d","sessionId"]}]}`)
+ {"kind":"data","from":["b","sessionId"],"to":["c","sessionId"]}]}`)
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
 	first := runner.next(t)
-	if first.Model != "指定" || len(first.Extensions) != 2 || len(first.History) > 0 {
+	if first.Model != "指定" || len(first.Extensions) != 2 {
 		t.Fatal(first.Request)
 	}
 	pr.Value["model"] = "更新后"
 	must(b.SaveProfile(pr.ID, pr))
 	first.reply <- "第一轮回复"
 	second := runner.next(t)
-	if second.Model != "更新后" || len(second.Extensions) != 1 || second.Extensions[0].Kind != "mcp" || len(second.History) > 0 {
+	if second.Prompt != "第二轮" || second.Model != "更新后" || len(second.Extensions) != 1 || second.Extensions[0].Kind != "mcp" {
 		t.Fatal(second.Request)
 	}
 	second.reply <- "第二轮回复"
 	third := runner.next(t)
-	if len(third.Extensions) != 1 || third.Extensions[0].Kind != "skill" || !slices.Equal(third.History, []agent.Turn{{Prompt: "第二轮", Reply: "第二轮回复"}}) {
+	if third.Prompt != "第三轮" || len(third.Extensions) != 1 || third.Extensions[0].Kind != "skill" {
 		t.Fatal(third.Request)
 	}
 	third.reply <- "第三轮回复"
@@ -116,6 +115,84 @@ func TestAgentCallSnapshotsProfilesAndOnlyResumesExplicitParent(t *testing.T) {
 	if req["effectiveModel"] != "指定" || req["agent"].(object)["model"] != "基础" || req["prompt"] != "第一轮" || req["source"] != "project" {
 		t.Fatal(data)
 	}
+}
+
+func TestSwitchLaunchDuringParallelCalls(t *testing.T) {
+	b, runner := openBoard(t, 2)
+	p := sampleProject(t, b)
+	op, _ := operationGraph(t, b, p.ID, "检查", `{"format":1,"nodes":[
+ {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"检查项目"}}}],
+ "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
+	set := agent.LaunchSet{Items: []agent.Launch{
+		{ID: "dev", Name: "开发", Model: "model-1"},
+		{ID: "review", Name: "审查", Model: "model-2"},
+	}}
+	var pending []invocation
+	var runs []string
+	for _, item := range set.Items {
+		set.ActiveID = item.ID
+		must(b.SaveLaunches("claude", set))
+		runs = append(runs, must(b.Trigger(op.ID, 0, nil)).RunIDs[0])
+		call := runner.next(t)
+		if call.Launch != item || call.Model != item.Model {
+			t.Fatal(call.Request)
+		}
+		pending = append(pending, call)
+	}
+	// 两个进程仍在执行时恢复默认方案，按相反顺序返回，核对每次实际使用的快照。
+	set.ActiveID = ""
+	must(b.SaveLaunches("claude", set))
+	for i := len(pending) - 1; i >= 0; i-- {
+		pending[i].reply <- "完成"
+		id := runs[i]
+		waitRun(t, b, id, "completed")
+		step := must(b.RunDetail(id))["steps"].([]Step)[1]
+		record := bp.Decode[object](must(b.StepDetail(id, step.ID))["call"])
+		req := record["requested"].(object)
+		if bp.Decode[agent.Launch](req["launch"]) != set.Items[i] || req["effectiveModel"] != set.Items[i].Model {
+			t.Fatal(req)
+		}
+	}
+}
+
+func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
+	b, runner := openBoard(t, 1)
+	p := sampleProject(t, b)
+	op, _ := operationGraph(t, b, p.ID, "汇报", `{"format":1,"nodes":[
+ {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"汇报进度"}}}],
+ "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
+	// 还原旧版本的配置和项目引用，升级时不能为用户擅自改选客户端。
+	must(b.db.Exec(`UPDATE agent_profiles SET value_json=json_set(value_json,'$.provider','api','$.instructions','简明扼要');
+	DROP TABLE agent_defaults;
+	DROP TABLE suppliers;
+	DROP TABLE agent_launches;
+	PRAGMA user_version=2;`))
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := must(Open(t.Context(), b.config, runner))
+	defer upgraded.Close()
+	id := must(upgraded.Trigger(op.ID, 0, nil)).RunIDs[0]
+	waitRun(t, upgraded, id, "failed")
+	step := must(upgraded.RunDetail(id))["steps"].([]Step)[1]
+	if step.Error == nil || !strings.Contains(step.Error.Message, "外部代理") || len(runner) > 0 {
+		t.Fatal(step)
+	}
+	pr := must(profile(upgraded.db, p.DefaultProfileID))
+	if pr.Value["provider"] != "api" || pr.Value["instructions"] != "简明扼要" {
+		t.Fatal(pr)
+	}
+	pr.Value["provider"] = "codex"
+	must(upgraded.SaveProfile(pr.ID, pr))
+	id = must(upgraded.Trigger(op.ID, 0, nil)).RunIDs[0]
+	call := runner.next(t)
+	if call.Agent != "codex" || !strings.Contains(call.Prompt, "简明扼要") {
+		t.Fatal(call.Request)
+	}
+	call.reply <- "完成"
+	waitRun(t, upgraded, id, "completed")
 }
 
 func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
@@ -182,4 +259,161 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 	}
 	first.reply <- `{"complete":true,"report":"完成"}`
 	waitRun(t, b, task.Events[0].RunIDs[0], "completed")
+}
+
+func TestParallelProfilesKeepSupplierAndExtensionChoices(t *testing.T) {
+	b, runner := openBoard(t, 2)
+	p := sampleProject(t, b)
+	supplier := func(name, key string) SupplierInfo {
+		return must(b.SaveSupplier("", agent.Supplier{Name: name, KeyEnv: key, Clients: map[string]agent.Endpoint{
+			"claude": {Protocol: "anthropic", BaseURL: "https://" + name + ".example", Models: []string{name + "-model"}},
+		}}))
+	}
+	t.Setenv("TEAM_ONE", "test-credential")
+	first, second := supplier("first", "TEAM_ONE"), supplier("second", "")
+	if err := b.SetDefaultSupplier("claude", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: "work", Items: []agent.Launch{
+		{ID: "work", Name: "开发"}, {ID: "review", Name: "审查", Model: "review-model"},
+	}}))
+	mcp := must(b.SaveExtension("", agent.Extension{Summary: agent.Summary{Kind: "mcp", Name: "docs", Clients: []string{"claude"}}, Server: agent.Server{Transport: "stdio", Command: "docs"}}))
+	skill := must(b.SaveExtension("", agent.Extension{Summary: agent.Summary{Kind: "skill", Name: "check", Clients: []string{"claude"}}, Content: "审查"}))
+	original := must(profile(b.db, p.DefaultProfileID))
+	original.Value["skillIds"] = []any{skill.ID, skill.ID}
+	must(b.SaveProfile(original.ID, original))
+	custom := must(b.SaveProfile("", Profile{Name: "指定审查", Value: object{
+		"provider": "claude", "launchId": "review", "supplierId": second.ID, "instructions": "", "model": "",
+		"mcpIds": []any{}, "mcpOnly": true, "skillIds": []any{},
+	}}))
+	op, _ := operationGraph(t, b, p.ID, "检查", `{"format":1,"nodes":[
+		{"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+		{"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"检查"}}},
+		{"id":"b","kind":"agent.call","inputs":{"prompt":{"default":"复核"},"mcpIds":{"default":[]},"skillIds":{"default":[]}}}],
+		"edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]},{"kind":"exec","from":["a","next"],"to":["b","in"]}]}`)
+	one := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	a := runner.next(t)
+	if a.Supplier.ID != first.ID || a.Launch.ID != "work" || a.Model != "first-model" || len(a.Extensions) != 2 ||
+		a.Extensions[0].ID != mcp.ID || a.Extensions[1].ID != skill.ID {
+		t.Fatal(a.Request)
+	}
+	must(b.SaveProject(p.ID, object{"defaultProfileId": custom.ID}))
+	two := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	c := runner.next(t)
+	if c.Supplier.ID != second.ID || c.Launch.ID != "review" || c.Model != "review-model" || len(c.Extensions) != 1 || c.Extensions[0].ID != skill.ID {
+		t.Fatal(c.Request)
+	}
+	// 两次调用都未返回时，调整默认值和固定配置。后续步骤可读到新的设置。
+	if err := b.SetDefaultSupplier("claude", second.ID); err != nil {
+		t.Fatal(err)
+	}
+	custom.Value["supplierId"], custom.Value["launchId"] = "native", "native"
+	must(b.SaveProfile(custom.ID, custom))
+	for _, r := range []struct {
+		id   string
+		call invocation
+		s    SupplierInfo
+	}{{two, c, second}, {one, a, first}} {
+		r.call.reply <- "完成"
+		next := runner.next(t)
+		if next.Supplier.ID != "" || next.Launch.ID != "" || len(next.Extensions) != 0 || next.Model != "" {
+			t.Fatal(next.Request)
+		}
+		next.reply <- "已复核"
+		waitRun(t, b, r.id, "completed")
+		step := must(b.RunDetail(r.id))["steps"].([]Step)[1]
+		record := bp.Decode[object](must(b.StepDetail(r.id, step.ID))["call"])
+		req := record["requested"].(object)
+		got := req["supplier"].(object)
+		if got["id"] != r.s.ID || got["baseUrl"] != r.s.Clients["claude"].BaseURL || req["effectiveModel"] != r.call.Model || strings.Contains(string(encode(req)), "test-credential") {
+			t.Fatal(req)
+		}
+	}
+}
+
+func TestExtensionEditAndReimportPreserveBindings(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	server := agent.Server{Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Access": "private", "Authorization": "Bearer ${TOKEN}"}}
+	item := must(b.SaveExtension("", agent.Extension{Summary: agent.Summary{Kind: "mcp", Name: "docs", Clients: []string{"codex"}}, Server: server}))
+	edit := must(b.Extension(item.ID))
+	if edit.Server.Headers["Access"] != keepValue || edit.Server.Headers["Authorization"] != "Bearer ${TOKEN}" {
+		t.Fatal(edit)
+	}
+	edit.Description = "改说明"
+	must(b.SaveExtension(item.ID, edit))
+	stored := must(extension(b.db, item.ID))
+	if stored.Server.Headers["Access"] != "private" {
+		t.Fatal("原值未保留")
+	}
+	parsed := must(agent.ParseFile(agent.ImportFile{Name: ".mcp.json", Content: `{"mcpServers":{"docs":{"url":"https://new.example/mcp"}}}`}))
+	if err := b.Import(parsed); err != nil {
+		t.Fatal(err)
+	}
+	item2 := must(b.Extension(item.ID))
+	if len(item2.Clients) != 1 || item2.Clients[0] != "codex" || item2.Server.URL != "https://new.example/mcp" || item2.Source != ".mcp.json" {
+		t.Fatal(item2)
+	}
+	item2.Name = "new-docs"
+	must(b.SaveExtension(item.ID, item2))
+	parsed = must(agent.ParseFile(agent.ImportFile{Name: "config.toml", Content: `[mcp_servers.new-docs]
+url = "https://updated.example/mcp"`}))
+	if err := b.Import(parsed); err != nil {
+		t.Fatal(err)
+	}
+	if rows := must(b.Extensions()); len(rows) != 1 || rows[0].ID != item.ID || rows[0].Name != "new-docs" || len(rows[0].Clients) != 1 || must(b.Extension(item.ID)).Server.URL != "https://updated.example/mcp" {
+		t.Fatal("用新名称导入应更新原来的条目", rows)
+	}
+	skill := must(b.SaveExtension("", agent.Extension{Summary: agent.Summary{Kind: "skill", Name: "sample"}, Content: "试用"}))
+	legacy := must(b.SaveExtension("", agent.Extension{Summary: agent.Summary{Kind: "mcp", Name: "old"}, Server: agent.Server{Transport: "sse", URL: "https://example.test/sse"}}))
+	if _, err := b.SaveProfile("", Profile{Name: "不兼容", Value: object{
+		"provider": "codex", "instructions": "", "model": "", "mcpIds": []any{legacy.ID}, "skillIds": []any{},
+	}}); err == nil || !strings.Contains(err.Error(), "SSE") {
+		t.Fatal("切换到 Codex 前应指出不兼容的服务", err)
+	}
+	selection := ExtensionSelection{IDs: []string{skill.ID, legacy.ID}, Client: "codex", Enabled: true}
+	if err := b.SetExtensions(selection); err == nil || len(must(b.Extension(skill.ID)).Clients) != 0 {
+		t.Fatal("不兼容的批量设置应保持原有状态", err)
+	}
+	selection.Client = "claude"
+	if err := b.SetExtensions(selection); err != nil {
+		t.Fatal(err)
+	}
+	selection.IDs = []string{legacy.ID}
+	selection.Enabled = false
+	if err := b.SetExtensions(selection); err != nil || len(must(b.Extension(legacy.ID)).Clients) > 0 || len(must(b.Extension(skill.ID)).Clients) != 1 {
+		t.Fatal("未按选择停用", err)
+	}
+}
+
+func TestUpgradeLaunchesAndLegacyExtensionJSON(t *testing.T) {
+	b, runner := openBoard(t, 1)
+	project := sampleProject(t, b)
+	launch := agent.Launch{ID: "old", Name: "旧环境", Model: "legacy-model"}
+	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: launch.ID, Items: []agent.Launch{launch}}))
+	// 版本 3 的 Server、Headers、Content 等字段使用 Go 字段名。
+	must(b.db.Exec(`DROP TABLE agent_defaults;
+		DROP TABLE suppliers;
+		INSERT INTO extensions VALUES('mcp:old','{"id":"mcp:old","kind":"mcp","name":"old","source":"old.json","Server":{"Name":"old","Transport":"http","URL":"https://example.test","Headers":{"Key":"old-value"}}}');
+		INSERT INTO extensions VALUES('skill:old','{"id":"skill:old","kind":"skill","name":"old","source":"SKILL.md","Content":"旧版技能","Dir":"原资源目录"}');
+		PRAGMA user_version=3;`))
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := must(Open(t.Context(), b.config, runner))
+	defer upgraded.Close()
+	p := must(upgraded.Project(project.ID))
+	info := must(upgraded.Providers())[0]
+	ext := must(upgraded.Extensions())
+	if p.DefaultProfileID != project.DefaultProfileID || info.Launches.Current() != launch || info.DefaultSupplierID != "" || len(must(upgraded.Suppliers())) != 0 ||
+		len(ext) != 2 || ext[0].Transport != "http" || len(ext[0].Clients) != 0 {
+		t.Fatal(p, info, ext)
+	}
+	if err := upgraded.SetExtensions(ExtensionSelection{Client: "claude", IDs: []string{"mcp:old", "skill:old"}, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	mcp := must(extension(upgraded.db, "mcp:old"))
+	skill := must(upgraded.Extension("skill:old"))
+	if mcp.Server.Headers["Key"] != "old-value" || mcp.Server.URL != "https://example.test" || skill.Dir != "原资源目录" || skill.Content != "旧版技能" {
+		t.Fatal(mcp, skill)
+	}
 }

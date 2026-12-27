@@ -79,9 +79,25 @@ export function extensionChoices(kind, ids = []) {
       `<label class="choice row"><input type="checkbox" name="${kind}" checked value="${esc(id)}">${esc(id)} · 已移除</label>`
     )
   }
-  if (!wrap.childElementCount) wrap.innerHTML = '<small>暂无可选项，可从扩展库导入。</small>'
+  if (!wrap.childElementCount) wrap.innerHTML = '<small>暂无可选项，可在代理中心创建或导入。</small>'
   wrap.read = () => [...wrap.querySelectorAll('input:checked')].map((x) => x.value)
   return wrap
+}
+
+export const launchOptions = ({ items, activeId }) =>
+  option('', '客户端默认方案', activeId) + items.map((item) => option(item.id, item.name, activeId)).join('')
+
+export function profileOptions(selected, fixed = false) {
+  return S.profiles
+    .filter((p) => p.value.provider !== 'api' || p.id === selected)
+    .map((p) =>
+      option(
+        p.id,
+        (fixed ? '固定配置 · ' : '') + p.name + (p.value.provider === 'api' ? ' · 需更换代理' : ''),
+        selected
+      )
+    )
+    .join('')
 }
 
 export function providerCapabilities(provider) {
@@ -89,6 +105,7 @@ export function providerCapabilities(provider) {
   const supported = (flag) => (flag ? '支持' : '不支持')
   return `<details class="provider-capabilities"><summary>${esc(provider.name)} · 接入能力</summary>
  <dl><dt>模型选择</dt><dd>${provider.customModel ? '可填写模型名' : '仅默认模型'}</dd>
+ <dt>上下文</dt><dd>客户端自行管理与压缩</dd>
  <dt>会话续接</dt><dd>${provider.sessions ? '支持显式续接' : '此接入暂不支持续接'}</dd>
  <dt>MCP 工具</dt><dd>${supported(provider.tools)}${provider.id === 'codex' ? '，不支持旧版 SSE' : ''}</dd>
  <dt>技能</dt><dd>${supported(provider.skills)}</dd>
@@ -96,16 +113,36 @@ export function providerCapabilities(provider) {
  <dt>用量</dt><dd>${provider.usage ? '以接口报告为准' : '未提供'}</dd></dl></details>`
 }
 
-export function agentFields(initial = {}) {
+export function agentSelection(value) {
+  const client = byID(S.providers, value.provider)
+  const supplier = byID(S.suppliers, value.supplierId || client?.defaultSupplierId)
+  const launch = byID(client?.launches.items, value.launchId || client?.launches.activeId)
+  const models = supplier?.clients[value.provider]?.models || []
+  const model = value.model || launch?.model || models[0]
+  return { client, supplier, launch, model, models }
+}
+
+export const supplierOptions = (client, selected) =>
+  S.suppliers
+    .filter((s) => s.clients[client])
+    .map((s) => option(s.id, s.name + (s.missingKey ? ' · 缺少密钥' : ''), selected))
+    .join('')
+
+export function agentFields(initial = {}, managed = false) {
   const el = box()
   const provider = initial.provider || S.providers.find((p) => p.available)?.id || 'codex'
   const list = uid()
+  const retired = provider === 'api'
   el.innerHTML =
+    (retired ? '<p class="hint">原 API 代理已停用。请选择外部代理，并检查原模型名称是否适用。</p>' : '') +
     select(
       'provider',
-      '代理类型',
-      S.providers.map((p) => option(p.id, p.name + (p.available ? '' : ' · 未配置'), provider)).join('')
+      '外部代理',
+      (retired ? option('', '请选择外部代理', '', true) : '') +
+        S.providers.map((p) => option(p.id, p.name + (p.available ? '' : ' · 未配置'), provider)).join(''),
+      'required'
     ) +
+    (managed ? '<div class="profile-links two-col"></div><small class="profile-note" hidden></small>' : '') +
     input('model', '模型', initial.model, `placeholder="留空使用代理默认模型" list="${list}"`) +
     `<datalist id="${list}"></datalist>` +
     area(
@@ -116,29 +153,100 @@ export function agentFields(initial = {}) {
     ) +
     '<div class="ability"></div>'
   const sel = el.querySelector('select')
-  sel.onchange = () => {
-    const a = byID(S.providers, sel.value)
-    el.querySelector('datalist').innerHTML = (a?.models || []).map((m) => option(m, m)).join('')
-    el.querySelector('.ability').innerHTML = providerCapabilities(a)
-  }
-  sel.onchange()
-  const mcp = extensionChoices('mcp', initial.mcpIds),
-    skill = extensionChoices('skill', initial.skillIds)
-  for (const [name, node] of [
-    ['MCP 服务', mcp],
-    ['技能', skill],
+  const choices = {}
+  for (const [key, name] of [
+    ['mcp', 'MCP 服务'],
+    ['skill', 'Skills'],
   ]) {
     const group = box('field')
     group.innerHTML = `<b>${name}</b>`
-    group.append(node)
+    if (managed)
+      group.innerHTML +=
+        check(
+          key + 'Only',
+          '仅使用下方勾选的' + (key === 'mcp' ? ' MCP 服务' : '技能'),
+          initial[key + 'Only']
+        ) + '<small></small>'
+    choices[key] = extensionChoices(key, initial[key + 'Ids'])
+    group.append(choices[key])
     el.append(group)
   }
+  // 配置中保存引用。复制配置为普通代理值时也保留已选的接入和扩展范围。
+  function links() {
+    const settings = {}
+    for (const key of ['supplierId', 'launchId']) {
+      const id = managed ? el.querySelector(`[name=${key}]`)?.value : sel.value === provider && initial[key]
+      if (id) settings[key] = id
+    }
+    for (const key of ['mcpOnly', 'skillOnly']) {
+      if (managed ? el.querySelector(`[name=${key}]`).checked : initial[key]) settings[key] = true
+    }
+    return settings
+  }
+  function preview() {
+    const settings = links()
+    const { supplier, model, models, launch } = agentSelection({ provider: sel.value, ...settings })
+    const candidates = new Set([launch?.model, ...models].filter(Boolean))
+    el.querySelector('datalist').innerHTML = [...candidates].map((m) => option(m, m)).join('')
+    el.querySelector('input[name=model]').placeholder = model ? '留空使用 ' + model : '留空使用客户端默认模型'
+    if (!managed) return
+    const note = el.querySelector('.profile-note')
+    note.hidden = !supplier?.missingKey
+    note.textContent = supplier?.missingKey
+      ? '运行环境缺少 ' + supplier.keyEnv + '，配置后才能使用此供应商。'
+      : ''
+    for (const [kind, node] of Object.entries(choices)) {
+      const hint = node.parentElement.querySelector('small')
+      const auto = S.data.extensions.filter((e) => e.kind === kind && e.clients?.includes(sel.value))
+      hint.hidden = !!settings[kind + 'Only'] || !auto.length
+      hint.textContent = '客户端已启用 ' + auto.map((e) => e.name).join('、') + '，无需重复勾选。'
+    }
+  }
+  function clientChanged() {
+    const a = byID(S.providers, sel.value)
+    if (managed) {
+      const defaults = agentSelection({ provider: sel.value })
+      const saved = sel.value === provider ? initial : {}
+      const supplier =
+        option('', '跟随默认 · ' + (defaults.supplier?.name || '原生配置'), saved.supplierId) +
+        option('native', '固定使用原生配置', saved.supplierId) +
+        supplierOptions(sel.value, saved.supplierId)
+      const launch =
+        option('', '跟随默认 · ' + (defaults.launch?.name || '自动查找'), saved.launchId) +
+        option('native', '固定自动查找', saved.launchId) +
+        (a?.launches.items || []).map((it) => option(it.id, it.name, saved.launchId)).join('')
+      el.querySelector('.profile-links').innerHTML =
+        select('supplierId', '供应商', supplier) + select('launchId', '启动方案', launch)
+      for (const entry of choices.mcp.querySelectorAll('input')) {
+        const ext = byID(S.data.extensions, entry.value)
+        if (!ext) continue
+        const incompatible = sel.value === 'codex' && ext.transport === 'sse'
+        entry.parentElement.title = entry.parentElement.querySelector('small').textContent = incompatible
+          ? 'Codex 不支持 SSE'
+          : ext.source
+        entry.onchange = () => {
+          entry.disabled = incompatible && !entry.checked
+          entry.setCustomValidity(incompatible && entry.checked ? 'Codex 不支持 SSE，请取消勾选此服务。' : '')
+        }
+        entry.onchange()
+      }
+    }
+    el.querySelector('.ability').innerHTML = a ? providerCapabilities(a) : ''
+    preview()
+  }
+  sel.onchange = clientChanged
+  if (managed)
+    el.onchange = (e) => {
+      if (['supplierId', 'launchId', 'mcpOnly', 'skillOnly'].includes(e.target.name)) preview()
+    }
+  clientChanged()
   el.read = () => ({
     provider: sel.value,
+    ...links(),
     model: el.querySelector('input[name=model]').value.trim(),
     instructions: el.querySelector('textarea').value,
-    mcpIds: mcp.read(),
-    skillIds: skill.read(),
+    mcpIds: choices.mcp.read(),
+    skillIds: choices.skill.read(),
   })
   return el
 }
@@ -160,12 +268,12 @@ export function valueEditor(type, initial, label, opts = {}) {
             ? 'custom'
             : opts.dynamic
               ? 'project'
-              : S.profiles[0]?.id || 'custom'
+              : S.profiles.find((p) => p.value.provider !== 'api')?.id || 'custom'
     el.innerHTML = select(
       name,
       label,
       (opts.dynamic ? option('project', '跟随项目', start) : '') +
-        S.profiles.map((p) => option(p.id, opts.dynamic ? '固定配置 · ' + p.name : p.name, start)).join('') +
+        profileOptions(start, opts.dynamic) +
         option('custom', '自定义代理', start)
     )
     const sel = selector(),

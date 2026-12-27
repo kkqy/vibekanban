@@ -4,7 +4,7 @@
 
 ![三列任务看板，订单导出正在等待用户确认](docs/board.png)
 
-程序由 Go 编写，内嵌 Web 界面、蓝图引擎和 SQLite。支持 Codex、Claude Code、Gemini CLI、OpenCode 及兼容 OpenAI Chat Completions 的模型。运行时无需单独部署前端、数据库或消息队列。
+VibeKanban 负责项目管理和外部代理编排，支持 Codex、Claude Code、Gemini CLI 和 OpenCode。模型调用、工具执行过程、上下文管理与压缩由各客户端负责。Go 可执行文件内嵌 Web 界面、蓝图引擎和 SQLite，无需单独部署前端、数据库或消息队列。
 
 [配置说明](docs/configuration.md) · [产品需求](docs/prd.md) · [实施设计](docs/design.md) · [接口契约](docs/design/openapi.yaml)
 
@@ -26,21 +26,19 @@ go build -o vibekanban .
 ./vibekanban
 ```
 
-打开 [本机看板](http://127.0.0.1:8080)。本机直连免登录。在「代理库」检查接入状态。未配置代理时，可以先停用「默认开发」，或试用下方无需代理的交互示例。
+打开 [本机看板](http://127.0.0.1:8080)，本机直连免登录。未配置代理时，可以先停用「默认开发」，或试用下方无需代理的交互示例。
 
-- **已有命令行代理**。让运行看板的用户能从 `PATH` 找到已登录的 `codex`、`claude`、`gemini` 或 `opencode`。「已检测到命令」只表示找到了程序。在「代理库」新建配置，可设为项目默认代理。
-- **只使用可执行文件**。为内置代理提供支持工具调用的模型即可。它能列出、读取、写入项目文件，调用 MCP 工具。需要运行终端命令时请选择命令行代理或接入相应的 MCP 服务。
+「代理中心」把连接模型的方式、运行的客户端、每项工作的配置分开管理。
 
-例如，连接已有的本地模型服务时，将模型名称和地址改为实际值。
+1. **供应商**　使用客户端已有登录时可跳过。使用自有接口时，添加供应商并填写密钥的环境变量名。按客户端选择协议、填写接口地址和模型。同一家网关可以给 Codex 和 Claude Code 各配一个地址。
+2. **客户端**　在看板所在机器或容器中安装客户端，点击「重新检测」。可指定默认供应商，保存和切换包含程序路径、原生配置及默认模型的启动方案。
+3. **代理配置**　选择客户端、模型、常用指令、MCP 服务和技能。供应商和启动方案可以跟随客户端，也能分别固定。将常用配置设为当前项目默认，其他项目仍可选用不同配置。
 
-```sh
-export VK_DEFAULT_AGENT=api
-export VK_API_BASE=http://127.0.0.1:11434/v1
-export VK_MODEL=你的模型名称
-./vibekanban
-```
+下图使用演示数据。「功能开发」跟随 Codex 的默认供应商，「代码审查」固定到另一家网关。两者可以并行执行。切换默认供应商只影响后续跟随它的调用，客户端全局文件保持原样。
 
-如果接口需要密钥，再设置 `VK_API_KEY`。直接运行时从进程环境读取参数，修改后重启。所有参数见[配置说明](docs/configuration.md)。
+![代理中心中两份 Codex 配置各自使用研发网关和审查专线，Claude Code 也复用研发网关](docs/agent-center.png)
+
+看板不会直接请求模型接口或回放历史对话。每次调用会启动一个新的客户端进程。如何选择外部代理、指定原生配置和迁移旧版配置，见[配置说明](docs/configuration.md#选择代理和模型)。
 
 ## Linux AppImage
 
@@ -67,14 +65,7 @@ chmod +x vibekanban-x86_64.AppImage
 2. 需要自动执行时，**取消对应参数行的注释**，再通过环境变量或同目录 `.env` 提供值。仅启动看板无需额外参数。模板只用相对路径映射，默认持久化到 `./data`。
 3. 运行 `docker compose up -d`，访问 [本机看板](http://127.0.0.1:8080)。查看启动日志可用 `docker compose logs -f vibekanban`。
 
-例如，使用内置代理连接本机免密模型时，启用 `VK_API_BASE` 和 `VK_MODEL` 两行，在 `.env` 填写下面的值。
-
-```dotenv
-VK_API_BASE=http://127.0.0.1:11434/v1
-VK_MODEL=你的模型名称
-```
-
-使用 Codex 时可改为启用 `VK_CLI` 和 `CODEX_API_KEY` 两行，设置 `VK_CLI=codex` 和自己的密钥。镜像首次启动按需安装 CLI，后续复用 `./data/cli`。更多例子见[容器与远程访问](docs/configuration.md)。
+例如，使用 Codex 时，启用 `VK_CLI` 和 `CODEX_API_KEY` 两行，在 `.env` 中设置 `VK_CLI=codex` 和客户端密钥。镜像首次启动按需安装 CLI，后续复用 `./data/cli`。启动方案填写容器内路径。更多例子见[容器与远程访问](docs/configuration.md#容器与远程访问)。
 
 模板采用[宿主机网络](https://docs.docker.com/engine/network/drivers/host/)，便于识别本机连接。适用于 Linux，Docker Desktop 4.34 及以上需在设置中启用 Host networking。远程访问须同时设置 `VK_USERNAME` 和 `VK_PASSWORD`，并通过 HTTPS 反向代理或调整 `VK_ADDR` 开放服务。
 
@@ -107,16 +98,16 @@ VK_MODEL=你的模型名称
 ![在蓝图中连接项目操作、分析代理、用户确认和任务创建](docs/blueprint.png)
 
 - **画布。** 点击「网页全屏」收起主导航。拖动面板标题可以移动面板，点击停靠按钮可把面板固定在画布旁。白色执行箭头集中在节点头部。有多个分支时，每个出口都标明去向，如「成功」「取消」「失败」。下方的彩线传递数据，方形引脚表示数组。点击未连线的输入值可修改默认值，点击已连接的来源可定位上游节点。
-- **代理和并发。** 在「代理库」保存常用配置。使用「调用 Agent」节点的代理引脚连接常量、变量或表单选择的代理。把主代理的输出交给多个分支，用「WaitGroup 汇合」收齐信号，再让主代理整合。所有项目共用 `VK_CONCURRENCY`，等待用户或等待汇合不占调用名额。可参考[并行审查](docs/design/examples/parallel-review.json)。
+- **代理和并发。** 在「代理中心」保存常用配置。使用「调用 Agent」节点的代理引脚连接常量、变量或表单选择的代理。把主代理的输出交给多个分支，用「WaitGroup 汇合」收齐信号，再让主代理整合。所有项目共用 `VK_CONCURRENCY`，等待用户或等待汇合不占调用名额。可参考[并行审查](docs/design/examples/parallel-review.json)。
 - **变量。** 在「变量」面板定义变量，选择蓝图共享、本次执行或当前分支。拖出后选择读取、整体赋值或指定属性。例如只修改审查代理的模型，保留指令、MCP 和技能。编辑共享变量的当前值立即影响后续读取，改常量或图结构需要保存。参见[切换审查模型](docs/design/examples/review-agent.json)。
 - **版本。** 只要同一蓝图仍有排队、工作、延时、等待条件、断点、等待回答或等待汇合的节点，新触发就继续用运行版。界面持续标明运行版和已保存版。全部执行结束后，直接切到最新保存版。历史画布始终展示当时的版本。
 - **失败恢复。** 重启后继续排队和等待。中断的外部调用保留记录，由用户决定是否重试。「从失败处继续」复用已经完成的步骤结果，「从头执行」会再次产生写文件、建卡等效果。原图已切版时，重试使用不监听事件的历史副本。
 
-### 导入 MCP 和 Skills
+### 管理 MCP 和 Skills
 
-在「扩展库 → 导入扩展」扫描后端机器，或上传配置、粘贴文本。支持 JSON、JSONC、TOML 和带 YAML 文件头的 `SKILL.md`。预览后按名称和来源勾选。扫描技能可以保留资源目录，单独上传技能文件只导入正文。
+打开「代理中心」的「MCP 服务」或「Skills」，直接新建并编辑，或点击「导入扩展」扫描后端机器、上传文件或粘贴配置。支持 JSON、JSONC、TOML 和带 YAML 文件头的 `SKILL.md`。预览后按名称和来源勾选。扫描技能可以保留资源目录，单独上传技能文件只导入正文。
 
-代理调用默认继承配置中的服务与技能，也能单独指定列表或明确清空。「调用 MCP 工具」可以直接选服务和工具，使用自动生成的参数引脚，无需调用模型。详见[扩展配置与权限](docs/configuration.md#扩展)。
+点击客户端名称可切换默认启用范围，也可以搜索后批量操作。代理配置可以叠加或单独指定服务与技能。调用时明确给出的列表优先，包括空列表。「调用 MCP 工具」可以直接选服务和工具，使用自动生成的参数引脚，无需调用模型。详见[扩展配置与权限](docs/configuration.md#扩展)。
 
 ## 开发与发布
 
@@ -129,7 +120,7 @@ docker compose config --quiet
 
 预构建的 X6、Markdown 渲染器和许可证位于 [web/vendor](web/vendor)。仅更新前端依赖时执行 `npm ci --prefix tools/web` 和 `npm run --prefix tools/web build`。
 
-测试使用临时 Git 仓库、本机模拟模型和 MCP 服务，无需真实模型账号。[构建工作流](.github/workflows/build.yml) 在拉取请求和主分支提交时验证代码、构建六种可执行文件并启动容器检查访问控制。Linux 程序会通过 [appimagetool](https://github.com/AppImage/appimagetool) 打包为两种架构的 AppImage，并在对应架构的运行器上启动，检查版本号。AppImage 与镜像还会运行[发行检查](tools/smoke.mjs)，实际创建临时项目、读取模板并执行蓝图。
+测试使用临时 Git 仓库、本机模拟客户端和 MCP 服务，无需真实模型账号。[构建工作流](.github/workflows/build.yml) 在拉取请求和主分支提交时验证代码、构建六种可执行文件并启动容器检查访问控制。Linux 程序会通过 [appimagetool](https://github.com/AppImage/appimagetool) 打包为两种架构的 AppImage，并在对应架构的运行器上启动，检查版本号。AppImage 与镜像还会运行[发行检查](tools/smoke.mjs)，实际创建临时项目、读取模板并执行蓝图。
 
 默认分支发布 Linux amd64、arm64 镜像及 `latest`。推送 `v*` 标签后发布同名 GHCR 镜像和 GitHub Release，附带六个可执行文件、两个 AppImage 及覆盖全部八个文件的 `SHA256SUMS`。
 
@@ -137,4 +128,5 @@ docker compose config --quiet
 
 - [Vibe Kanban](https://github.com/BloopAI/vibe-kanban) 的任务工作区与改动审阅流程。
 - [OpenAI Symphony 规范](https://github.com/openai/symphony/blob/main/SPEC.md) 的任务调度、并发限制与工作区生命周期。
-- [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) 提供内置代理和连接测试使用的客户端，[Agent Skills 规范](https://agentskills.io/specification) 定义技能文件结构。
+- [CC Switch](https://github.com/farion1231/cc-switch/blob/main/README_ZH.md) 的统一供应商管理、客户端切换和 MCP、Skills 按客户端启停。
+- [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) 用于工具发现、连接测试和独立 MCP 调用，[Agent Skills 规范](https://agentskills.io/specification) 定义技能文件结构。

@@ -13,6 +13,7 @@ import {
   showModal,
   empty,
   graphName,
+  byID,
   badge,
   patch,
   changed,
@@ -73,7 +74,7 @@ export function boardPage() {
  <div class="switch" role="group" aria-label="视图">${['board', 'list'].map((v, i) => iconButton('view', i ? '列表视图' : '看板视图', v, `data-view="${v}" aria-pressed="${S.view === v}"`)).join('')}</div></div>
  <div class="subline"><span id="project-requests"></span><span class="source" title="${esc(S.project.path)}">${esc(S.project.description || S.project.path)}</span>
  ${S.blueprints.some((h) => h.enabled) ? '' : '<a href="#blueprints">已停用全部蓝图 · 管理蓝图</a>'}
- ${!S.project.defaultProfileId ? '<button data-do="project-edit">尚未设置默认代理</button>' : ''}</div>
+ ${!S.project.defaultProfileId ? '<button data-do="project-edit">尚未设置默认代理</button>' : byID(S.profiles, S.project.defaultProfileId)?.value.provider === 'api' ? '<a href="#agents">默认代理已停用 · 更换代理</a>' : ''}</div>
  <section id="tasks" aria-label="项目任务"></section>`
 }
 

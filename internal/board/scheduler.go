@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
@@ -23,7 +22,6 @@ type work struct {
 	node    bp.Node
 	project Project
 	inputs  bp.Evaluation
-	turn    agent.Turn
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
@@ -296,12 +294,6 @@ func (b *Board) perform(w *work) {
 		}
 		if !delayDone {
 			if _, err = tx.Exec("UPDATE steps SET inputs_json=?,call_json=? WHERE id=?", encode(w.inputs), details, s.ID); err != nil {
-				return err
-			}
-		}
-		if external && w.turn.Reply != "" && out["sessionId"] != nil {
-			_, err = tx.Exec("INSERT INTO agent_sessions(id,project_id,provider,parent_id,step_id,context_json,created_at) VALUES(?,?,'api',?,?,?,?)", out["sessionId"], w.project.ID, optional(bp.Text(w.inputs.Values["sessionId"])), s.ID, encode(w.turn), now())
-			if err != nil {
 				return err
 			}
 		}

@@ -16,7 +16,12 @@
 | 变量 | `GET /blueprints/{blueprintId}/variables`，按变量 ID `PATCH`，或 `POST …/reset` | 返回改完的完整值。只更新实时面板，保留未保存的图 |
 | 执行 | `GET /runs/{runId}` → `GET /blueprints/{blueprintId}?version=…` → `GET /runs/{runId}/steps/{stepId}` | 第一个响应中的 `version` 决定第二次请求，选具体到达看日志。停止、重试作用于该 `runId` |
 | 交互 | `GET /requests` → `GET /requests/{requestId}` → `POST /requests/{requestId}/answer` | 用原问题、原候选值显示。关闭抽屉只离开页面，点击取消才发送决定 |
-| 代理和扩展 | `GET /providers`、`/profiles`、`/extensions`，`POST /extensions/{extensionId}/tools` | 显示实际能力，工具签名用于生成引脚，获取签名时传入项目 ID |
+| 供应商 | `GET / POST /suppliers`、`PUT / DELETE /suppliers/{supplierId}` | 一条记录共享名称、密钥变量名，按客户端维护协议、地址与模型。`missingKey` 提示缺失的变量，密钥原值不进入表单 |
+| 客户端 | `GET /providers`、`PUT /providers/{providerId}/supplier`、`PUT /providers/{providerId}/launches` | 根据 `protocols` 限定可选协议。分别更换默认供应商和启动方案，也可恢复原生设置 |
+| 代理配置 | `GET / POST /profiles`、`PUT /profiles/{profileId}` | 选择客户端后限定可用供应商、启动方案和模型建议，跟随默认时提示当前实际选择。项目默认使用 `PATCH /projects/{projectId}` 更新 |
+| MCP 和 Skills | `GET / POST /extensions`、`GET / PUT / DELETE /extensions/{extensionId}`、`PUT /extensions/activation` | 列表只读摘要，打开编辑器才读详情。单条与批量开关提交客户端和所选 ID。按项目查询独立工具签名仍用 `POST /extensions/{extensionId}/tools` |
+
+「代理中心」使用 `#agents`、`#agents/clients`、`#agents/suppliers`、`#extensions` 和 `#extensions/skills` 五个页签，可以在创建项目前完成配置。按名称和客户端筛选，扩展全选仅选当前结果。新建及更改配置均由后端通知已打开的页面。
 
 登记已有目录时传 `name, path`。传 `{"name":"订单中心","managed":true}` 会在数据目录的 `projects` 下新建目录，响应含绝对路径。`POST /projects/{projectId}/ports` 接收 `{"graph":…}`，用编译器生成各节点引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。`unhandledStepIds` 列出仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
 
@@ -24,7 +29,7 @@
 
 ### 联调请求
 
-下列例子使用已存在的示例 ID。客户端只提交用户操作，事件来源、前后值、执行 ID 和生效版本由服务端决定。无参项目操作用 `{"args":{}}`，任务操作额外传 `taskId`。表单选择的代理传完整五项代理值，选择的任务传 `{"resolve":"task","taskId":42}`，服务端在提交时按 ID 物化为任务快照。结构体按字段 ID、枚举按成员值、数组按顺序递归编码。交互选择单独传原候选下标，保证候选值始终来自发问时的快照。
+下列例子使用已存在的示例 ID。客户端只提交用户操作，事件来源、前后值、执行 ID 和生效版本由服务端决定。无参项目操作用 `{"args":{}}`，任务操作额外传 `taskId`。表单选择的代理传完整代理值，保留可选的供应商、启动方案及扩展继承设置，选择的任务传 `{"resolve":"task","taskId":42}`，服务端在提交时按 ID 物化为任务快照。结构体按字段 ID、枚举按成员值、数组按顺序递归编码。交互选择单独传原候选下标，保证候选值始终来自发问时的快照。
 
 | 目标 | 请求体示例 | 成功结果 |
 | --- | --- | --- |
@@ -71,7 +76,8 @@
 | 编辑画布 | 按需打开节点库、变量与节点属性，桌面端面板可浮动或停靠。可从引脚拖出搜索，拖入变量选择读取、赋值或具体属性 | 无效连线指向具体端点。未保存编辑只在本页，保存后根据返回的指针更新标识 |
 | 任务详情、待处理 | 说明、历史执行、成果、待回答。打开同一个请求抽屉 | 单选用单选框，多选显示可选数量与当前数。关闭后待处理数保持不变 |
 | 执行记录和画布 | 按事件分组，项目、任务、蓝图、日期、状态筛选。查看版本、分支、单次到达、输入输出、日志、耗时、上下游及重试链 | 高亮工作和等待位置。多次到达用分支和步骤号切换。等待汇合列出各输入计数，失败可定位到具体属性 |
-| 代理与扩展 | 新建命名代理、导入、测试连接、查看名称和来源 | 显示可设置选项、不可用能力及原因。节点继承、指定列表和清空分开显示 |
+| 代理中心 | 管理供应商、客户端及跨项目复用的代理配置，按客户端切换供应商和启动方案 | 跟随或固定可独立选择。程序检测、密钥状态单独标明。旧 API 配置显示「需更换代理」，可保留原标识编辑 |
+| MCP 服务和 Skills | 在代理中心新建、导入、编辑、搜索及批量启停，测试 MCP 连接、预览和下载技能 | 列表显示各客户端启用状态。代理配置可关闭继承，调用时显式列表优先 |
 
 ### 画布实现
 

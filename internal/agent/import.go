@@ -20,29 +20,31 @@ import (
 
 // 扩展列表和导入预览只发送摘要，连接参数、令牌和技能正文保存在服务端。
 type Summary struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Source      string `json:"source"`
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Source      string   `json:"source"`
+	Clients     []string `json:"clients,omitempty"`
+	Transport   string   `json:"transport,omitempty"`
 }
 
 type Extension struct {
 	Summary
-	Server  Server
-	Content string
-	Dir     string
+	Server  Server `json:"server,omitzero"`
+	Content string `json:"content,omitempty"`
+	Dir     string `json:"dir,omitempty"`
 }
 
 type Server struct {
-	Name      string
-	Transport string
-	Command   string
-	Args      []string
-	Dir       string
-	Env       map[string]string
-	URL       string
-	Headers   map[string]string
+	Name      string            `json:"name,omitempty"`
+	Transport string            `json:"transport"`
+	Command   string            `json:"command,omitempty"`
+	Args      []string          `json:"args,omitempty"`
+	Dir       string            `json:"dir,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	URL       string            `json:"url,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
 }
 
 type ImportFile struct {
@@ -194,7 +196,7 @@ func parseServers(source string, entries map[string]json.RawMessage) ([]Extensio
 			return nil, fmt.Errorf("MCP %q 缺少服务名、命令或地址", name)
 		}
 		result = append(result, Extension{
-			Summary: Summary{ID: "mcp:" + name, Kind: "mcp", Name: name, Description: map[string]string{
+			Summary: Summary{ID: "mcp:" + name, Kind: "mcp", Name: name, Transport: s.Transport, Description: map[string]string{
 				"http": "Streamable HTTP", "sse": "SSE", "stdio": "标准输入输出",
 			}[s.Transport], Source: source},
 			Server: s,

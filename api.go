@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/board"
 )
@@ -81,7 +83,16 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	route("PATCH /tasks/{id}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.ChangeTask("", taskID(r), v, false) }))
 	route("DELETE /tasks/{id}", 200, func(r *http.Request) (any, error) { return b.ChangeTask("", taskID(r), nil, true) })
 	route("GET /projects/{projectId}/catalog", 200, func(r *http.Request) (any, error) { return b.Catalog(r.PathValue("projectId")) })
-	route("GET /types", 200, func(r *http.Request) (any, error) { return bp.Builtins(), nil })
+	route("GET /types", 200, func(r *http.Request) (any, error) {
+		// 历史版本仍可解释旧代理值，供用户新选的类型只列出外部客户端。
+		types := slices.Clone(bp.Builtins())
+		for i, d := range types {
+			if d.ID == "provider" {
+				types[i].Members = slices.DeleteFunc(slices.Clone(d.Members), func(m bp.Member) bool { return m.ID == "api" })
+			}
+		}
+		return types, nil
+	})
 	route("POST /projects/{projectId}/types", 201, body(func(r *http.Request, t bp.TypeDef) (any, error) { return b.SaveType(r.PathValue("projectId"), "", t) }))
 	route("PUT /types/{typeId}", 200, body(func(r *http.Request, t bp.TypeDef) (any, error) { return b.SaveType("", r.PathValue("typeId"), t) }))
 	route("POST /projects/{projectId}/operations", 201, body(func(r *http.Request, o bp.Operation) (any, error) {
@@ -203,19 +214,57 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	route("GET /profiles", 200, func(r *http.Request) (any, error) { return b.Profiles() })
 	route("POST /profiles", 201, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile("", v) }))
 	route("PUT /profiles/{profileId}", 200, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile(r.PathValue("profileId"), v) }))
+	route("GET /suppliers", 200, func(r *http.Request) (any, error) { return b.Suppliers() })
+	route("POST /suppliers", 201, body(func(r *http.Request, s agent.Supplier) (any, error) { return b.SaveSupplier("", s) }))
+	route("PUT /suppliers/{supplierId}", 200, body(func(r *http.Request, s agent.Supplier) (any, error) {
+		return b.SaveSupplier(r.PathValue("supplierId"), s)
+	}))
+	route("DELETE /suppliers/{supplierId}", 200, func(r *http.Request) (any, error) {
+		id := r.PathValue("supplierId")
+		return bp.Values{"id": id}, b.RemoveSupplier(id)
+	})
+	route("PUT /providers/{providerId}/supplier", 200, body(func(r *http.Request, v struct {
+		SupplierID string `json:"supplierId"`
+	}) (any, error) {
+		return v, b.SetDefaultSupplier(r.PathValue("providerId"), v.SupplierID)
+	}))
 	route("GET /providers", 200, func(r *http.Request) (any, error) {
+		providers, err := b.Providers()
+		if err != nil {
+			return nil, err
+		}
 		items := []bp.Values{}
-		for _, p := range b.Providers() {
+		for _, p := range providers {
 			models := []string{}
-			if p.Model != "" {
-				models = append(models, p.Model)
+			if model := p.Launches.Current().Model; model != "" {
+				models = append(models, model)
 			}
-			builtin := p.ID == "api"
-			items = append(items, bp.Values{"id": p.ID, "name": p.Name, "available": p.Available, "models": models, "customModel": true, "sessions": builtin, "tools": true, "skills": true, "structured": "validated", "progress": true, "usage": builtin})
+			items = append(items, bp.Values{
+				"id": p.ID, "name": p.Name, "available": p.Available, "models": models,
+				"executable": p.Executable, "problem": p.Problem, "launches": p.Launches,
+				"protocols": agent.Protocols(p.ID), "defaultSupplierId": p.DefaultSupplierID,
+				"customModel": true, "sessions": false, "tools": true, "skills": true,
+				"structured": "validated", "progress": true, "usage": false,
+			})
 		}
 		return items, nil
 	})
+	route("PUT /providers/{providerId}/launches", 200, body(func(r *http.Request, set agent.LaunchSet) (any, error) {
+		return b.SaveLaunches(r.PathValue("providerId"), set)
+	}))
 	route("GET /extensions", 200, func(r *http.Request) (any, error) { return b.Extensions() })
+	route("POST /extensions", 201, body(func(r *http.Request, v agent.Extension) (any, error) { return b.SaveExtension("", v) }))
+	route("GET /extensions/{extensionId}", 200, func(r *http.Request) (any, error) { return b.Extension(r.PathValue("extensionId")) })
+	route("PUT /extensions/{extensionId}", 200, body(func(r *http.Request, v agent.Extension) (any, error) {
+		return b.SaveExtension(r.PathValue("extensionId"), v)
+	}))
+	route("DELETE /extensions/{extensionId}", 200, func(r *http.Request) (any, error) {
+		id := r.PathValue("extensionId")
+		return bp.Values{"id": id}, b.RemoveExtension(id)
+	})
+	route("PUT /extensions/activation", 200, body(func(r *http.Request, v board.ExtensionSelection) (any, error) {
+		return v, b.SetExtensions(v)
+	}))
 	route("POST /extensions/{extensionId}/tools", 200, body(func(r *http.Request, v struct{ ProjectID string }) (any, error) {
 		return b.Tools(r.Context(), v.ProjectID, r.PathValue("extensionId"))
 	}))

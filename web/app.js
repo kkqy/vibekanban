@@ -21,8 +21,6 @@ import {
 } from './ui.js'
 import { boardPage, onboarding, renderTasks, operationMenu, enableMoving } from './board.js'
 import {
-  agentsPage,
-  extensionsPage,
   requestsPage,
   historyPage,
   renderHistory,
@@ -36,9 +34,12 @@ import {
   taskEditor,
   triggerOperation,
   profileEditor,
+  launchEditor,
+  saveLaunches,
   answerRequest,
   importForm,
 } from './forms.js'
+import { renderManager, manageActions } from './manage.js'
 import { catalogPage, catalogActions } from './catalog.js'
 import { renderDetail } from './detail.js'
 
@@ -70,6 +71,7 @@ function connected(value) {
 function nav() {
   const active =
     {
+      extensions: 'agents',
       task: 'board',
       blueprint: 'blueprints',
       operations: 'blueprints',
@@ -108,16 +110,18 @@ async function load() {
           : page === 'task' && first
             ? 'tasks/' + id
             : ''
-  const [data, projects, profiles, providers, requests, extra, nodes, builtins] = await Promise.all([
-    api('board'),
-    request('projects'),
-    request('profiles'),
-    request('providers'),
-    request('requests'),
-    more ? request(more) : null,
-    S.loaded ? S.nodes : request('nodes'),
-    S.loaded ? S.builtins : request('types'),
-  ])
+  const [data, projects, profiles, providers, suppliers, requests, extra, nodes, builtins] =
+    await Promise.all([
+      api('board'),
+      request('projects'),
+      request('profiles'),
+      request('providers'),
+      request('suppliers'),
+      request('requests'),
+      more ? request(more) : null,
+      S.loaded ? S.nodes : request('nodes'),
+      S.loaded ? S.builtins : request('types'),
+    ])
   const linked =
     extra?.event?.projectId ||
     extra?.blueprint?.projectId ||
@@ -144,6 +148,7 @@ async function load() {
     project,
     profiles,
     providers,
+    suppliers,
     requests,
     blueprints,
     catalog,
@@ -177,6 +182,7 @@ async function load() {
           projects,
           catalog.operations,
           blueprints.map((h) => h.enabled),
+          byID(profiles, project.defaultProfileId)?.value.provider,
           S.archived,
           S.view,
         ])
@@ -194,10 +200,8 @@ async function load() {
         main.innerHTML = catalogPage()
         break
       case 'agents':
-        main.innerHTML = agentsPage()
-        break
       case 'extensions':
-        main.innerHTML = extensionsPage()
+        renderManager(main, first)
         break
       case 'requests':
         main.innerHTML = requestsPage()
@@ -325,11 +329,9 @@ const actions = {
     toast('已设置当前项目的默认代理')
     changed()
   },
+  'launch-edit': ({ agent }) => launchEditor(byID(S.providers, agent)),
   setup: ({ agent }) => setupAgent(agent),
-  kind: ({ kind }) => {
-    S.kind = kind
-    main.innerHTML = extensionsPage()
-  },
+  ...manageActions,
   import: () => importForm(),
   source: ({ source }) => importForm(source),
   test: async ({ ext }, el) => {
@@ -339,7 +341,7 @@ const actions = {
       const tools = await api('mcp/test?id=' + encodeURIComponent(ext), 'POST')
       showModal(
         '连接成功',
-        `<div class="modal-body"><p>${esc(ext.slice(4))} 提供 ${tools?.length || 0} 个工具</p>
+        `<div class="modal-body"><p>${esc(byID(S.data.extensions, ext).name)} 提供 ${tools?.length || 0} 个工具</p>
  <div class="choices">${(tools || []).map((t) => `<code>${esc(t)}</code>`).join('')}</div></div>`
       )
     } finally {
@@ -350,12 +352,12 @@ const actions = {
     if (
       !(await confirmAction(
         '移除扩展？',
-        '将从看板移除 ' + ext.slice(ext.indexOf(':') + 1) + '，不会修改原始文件。',
+        '将从看板移除「' + byID(S.data.extensions, ext).name + '」。已保存的原始文件会保留。',
         '移除'
       ))
     )
       return
-    await api('extensions?id=' + encodeURIComponent(ext), 'DELETE')
+    await request('extensions/' + encodeURIComponent(ext), 'DELETE')
     toast('已移除扩展')
     changed()
   },
@@ -390,6 +392,16 @@ document.addEventListener('change', async (e) => {
     S.archived = false
     if (S.page === 'history') location.hash = 'history'
     refresh()
+  }
+  if (el.dataset.launch) {
+    const provider = byID(S.providers, el.dataset.launch)
+    try {
+      await saveLaunches(provider, { ...provider.launches, activeId: el.value })
+      changed()
+    } catch (err) {
+      el.value = provider.launches.activeId
+      toast(err.message, true)
+    }
   }
   if (el.dataset.statusId) {
     try {

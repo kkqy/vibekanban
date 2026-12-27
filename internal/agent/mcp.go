@@ -23,7 +23,7 @@ func (s Server) resolve() (Server, error) {
 		return variable.ReplaceAllStringFunc(value, func(match string) string {
 			m := variable.FindStringSubmatch(match)
 			name := m[1] + m[3]
-			if name != "VK_PASSWORD" && name != "VK_USERNAME" && name != "VK_API_KEY" {
+			if clientVariable(name) {
 				if value, ok := os.LookupEnv(name); ok && value != "" {
 					return value
 				}

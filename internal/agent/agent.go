@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -11,16 +10,16 @@ import (
 
 // Agent 是看板可选的执行器。命令存在只表示已安装，登录状态由各自的 CLI 管理。
 type Agent struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Available bool   `json:"available"`
-	Model     string `json:"model,omitempty"`
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	Available         bool      `json:"available"`
+	Executable        string    `json:"executable,omitempty"`
+	Problem           string    `json:"problem,omitempty"`
+	DefaultSupplierID string    `json:"defaultSupplierId,omitempty"`
+	Launches          LaunchSet `json:"-"`
 }
 
 type Runner struct {
-	APIBase string
-	APIKey  string
-	Model   string
 	TempDir string
 }
 
@@ -32,29 +31,16 @@ func (r Runner) Agents() []Agent {
 		{ID: "opencode", Name: "OpenCode"},
 	}
 	for i, a := range items {
-		_, err := exec.LookPath(a.ID)
+		path, err := exec.LookPath(a.ID)
+		items[i].Executable = path
 		items[i].Available = err == nil
 	}
-	return append(items, Agent{
-		ID: "api", Name: "内置代理", Model: r.Model,
-		Available: r.Model != "" && (r.APIBase != "" || r.APIKey != ""),
-	})
-}
-
-type Turn struct {
-	Prompt string `json:"prompt"`
-	Reply  string `json:"reply"`
-}
-
-type Report struct {
-	Model string             `json:"model,omitempty"`
-	Usage map[string]float64 `json:"usage,omitempty"`
-	Tools []map[string]any   `json:"tools,omitempty"`
+	return items
 }
 
 type Request struct {
-	History    []Turn
-	Report     *Report
+	Supplier   Connection
+	Launch     Launch
 	Agent      string
 	Model      string
 	Dir        string
@@ -84,19 +70,19 @@ func (r Runner) Run(ctx context.Context, req Request) (string, error) {
 		}
 	}
 	req.Prompt = prompt.String()
-	if req.Agent == "api" {
-		req.Model = cmp.Or(req.Model, r.Model)
-		return r.chat(ctx, req, servers)
-	}
 	return r.cli(ctx, req, servers)
 }
 
-// 看板的访问凭据只用于 HTTP 鉴权。
+// 看板的访问凭据及旧版内置代理密钥不参与客户端配置。
+func clientVariable(name string) bool {
+	return name != "VK_PASSWORD" && name != "VK_USERNAME" && name != "VK_API_KEY"
+}
+
 func ChildEnv() []string {
 	var env []string
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if name != "VK_PASSWORD" && name != "VK_USERNAME" && name != "VK_API_KEY" {
+		if clientVariable(name) {
 			env = append(env, entry)
 		}
 	}

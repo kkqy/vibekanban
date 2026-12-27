@@ -1,4 +1,4 @@
--- VibeKanban 目标结构 v2。由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
+-- VibeKanban 目标结构 v4。由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
 -- 连接打开时在事务外启用 foreign_keys 和 WAL。旧 tasks、events 仅供历史读取。
 -- 时间为 UTC 毫秒。表外生成的不透明 ID 使用 TEXT，任务、步骤和日志使用递增整数。
 CREATE TABLE IF NOT EXISTS extensions (
@@ -11,6 +11,23 @@ CREATE TABLE agent_profiles (
     name TEXT NOT NULL,
     value_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
+);
+
+-- 每个外部客户端独立选择启动方案。只保存配置引用。
+CREATE TABLE agent_launches (
+    provider TEXT PRIMARY KEY,
+    settings_json TEXT NOT NULL
+);
+
+-- 供应商按客户端保存接口和模型。未设置默认供应商时，沿用客户端原生配置。
+CREATE TABLE suppliers (
+    id TEXT PRIMARY KEY,
+    body TEXT NOT NULL
+);
+
+CREATE TABLE agent_defaults (
+    provider TEXT PRIMARY KEY,
+    supplier_id TEXT NOT NULL REFERENCES suppliers(id)
 );
 
 CREATE TABLE projects (
@@ -172,14 +189,3 @@ CREATE TABLE run_logs (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX run_logs_step ON run_logs(step_id, id);
-
--- 内置代理按成功的对话轮次保存上下文，CLI 续接能力由适配器提供。
-CREATE TABLE agent_sessions (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    provider TEXT NOT NULL,
-    parent_id TEXT REFERENCES agent_sessions(id),
-    step_id INTEGER NOT NULL UNIQUE REFERENCES steps(id),
-    context_json TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);

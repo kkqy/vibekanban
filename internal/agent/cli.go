@@ -15,45 +15,141 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tidwall/jsonc"
 )
 
 func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string, error) {
 	var args []string
 	env := ChildEnv()
+	command := cmp.Or(req.Launch.Executable, req.Agent)
+	config := req.Launch.Config
+	s := req.Supplier
+	key := ""
+	if s.KeyEnv != "" {
+		key = os.Getenv(s.KeyEnv)
+		if key == "" {
+			return "", fmt.Errorf("供应商「%s」需要环境变量 %s", s.Name, s.KeyEnv)
+		}
+	}
+	model := req.Model
+	if model == "" && len(s.Models) > 0 {
+		model = s.Models[0]
+	}
+	var openCodeV2 bool
+	var settings map[string]any
+	if len(servers) > 0 && req.Agent != "codex" {
+		settings = mcpConfig(req.Agent, servers)
+	}
 	switch req.Agent {
 	case "codex":
 		args = []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--color", "never"}
+		if config != "" {
+			args = append(args, "--profile", config)
+		}
+		if s.ID != "" {
+			name := "vk-" + strings.ToLower(s.ID)
+			def := fmt.Sprintf(`{name=%q,base_url=%q,wire_api="responses"`, name, s.BaseURL)
+			if key != "" {
+				def += `,env_key="VK_SUPPLIER_KEY"`
+				env = append(env, "VK_SUPPLIER_KEY="+key)
+			}
+			args = append(args, "-c", "model_provider="+name, "-c", "model_providers."+name+"="+def+"}")
+		}
 	case "claude":
 		args = []string{"-p", "--permission-mode", "acceptEdits", "--output-format", "text"}
+		if config != "" {
+			args = append(args, "--settings", config)
+		}
+		if s.ID != "" {
+			env = withoutVars(env, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+			// Claude Code 默认优先采用设置文件中的供应商。为这次调用指定由宿主提供接入。
+			env = append(env, "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1", "ANTHROPIC_BASE_URL="+s.BaseURL)
+			if key != "" {
+				keyName := "ANTHROPIC_API_KEY"
+				if s.Auth == "bearer" {
+					keyName = "ANTHROPIC_AUTH_TOKEN"
+				}
+				env = append(env, keyName+"="+key)
+			}
+		}
 	case "gemini":
 		args = []string{"--approval-mode", "auto_edit", "-p", "请完成标准输入中的任务。"}
 		// 只在本次非交互会话中信任任务目录，不修改用户已信任的目录列表。
 		env = append(env, "GEMINI_CLI_TRUST_WORKSPACE=true")
+		auth := ""
+		if s.ID != "" {
+			env = withoutVars(env, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA")
+			env = append(env, "GOOGLE_GEMINI_BASE_URL="+s.BaseURL)
+			auth = "gateway"
+			if key != "" {
+				env = append(env, "GEMINI_API_KEY="+key)
+				auth = "gemini-api-key"
+			}
+		} else if os.Getenv("GEMINI_API_KEY") != "" {
+			auth = "gemini-api-key"
+		}
+		if len(servers) > 0 || s.ID != "" {
+			var err error
+			settings, err = geminiSettings(config, settings, auth)
+			if err != nil {
+				return "", err
+			}
+		} else if config != "" {
+			env = append(env, "GEMINI_CLI_HOME="+config)
+		}
 	case "opencode":
 		args = []string{"run"}
+		if config != "" {
+			env = append(env, "OPENCODE_CONFIG="+config)
+		}
 		// OpenCode 2 默认复用后台服务。独立进程才能读取每次任务各自的配置。
-		check := exec.CommandContext(ctx, "opencode", "--version")
+		check := exec.CommandContext(ctx, command, "--version")
+		check.Dir = req.Dir
 		check.Env = env
 		version, _ := check.Output()
-		if strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(string(version), "opencode "), "v"), "2.") {
+		openCodeV2 = strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(string(version), "opencode "), "v"), "2.")
+		if openCodeV2 {
 			args = append(args, "--standalone")
+			if len(servers) > 0 {
+				settings["mcp"] = map[string]any{"servers": settings["mcp"]}
+			}
+		}
+		if s.ID != "" {
+			if model == "" {
+				return "", errors.New("使用 OpenCode 供应商时需要指定模型")
+			}
+			if settings == nil {
+				settings = map[string]any{}
+			}
+			if key != "" {
+				env = append(env, "VK_SUPPLIER_KEY="+key)
+			}
+			model = s.openCode(settings, model, openCodeV2)
 		}
 	default:
 		return "", fmt.Errorf("未知代理 %q", req.Agent)
 	}
-	if req.Model != "" {
-		args = append(args, "--model", req.Model)
+	if model != "" {
+		args = append(args, "--model", model)
 	}
-	if len(servers) > 0 {
-		if req.Agent == "codex" {
-			for _, s := range servers {
-				if s.Transport == "sse" {
-					return "", fmt.Errorf("Codex 不支持 SSE，请为 %s 配置 Streamable HTTP", s.Name)
-				}
-				config, extraEnv := codexConfig(s)
-				args = append(args, config...)
-				env = append(env, extraEnv...)
+	if req.Agent == "codex" {
+		for _, s := range servers {
+			if s.Transport == "sse" {
+				return "", fmt.Errorf("Codex 不支持 SSE，请为 %s 配置 Streamable HTTP", s.Name)
 			}
+			flags, extraEnv := codexConfig(s)
+			args = append(args, flags...)
+			env = append(env, extraEnv...)
+		}
+	} else if settings != nil {
+		data, err := json.Marshal(settings)
+		if err != nil {
+			return "", err
+		}
+		if req.Agent == "opencode" && (config != "" || s.ID != "") {
+			// 原生文件继续由客户端加载，本次 MCP 条目使用独立的配置层。
+			env = append(env, "OPENCODE_CONFIG_CONTENT="+string(data))
 		} else {
 			dir, err := os.MkdirTemp(r.TempDir, "mcp-")
 			if err != nil {
@@ -61,24 +157,6 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 			}
 			defer os.RemoveAll(dir)
 			path := filepath.Join(dir, "mcp.json")
-			if req.Agent == "gemini" {
-				// 系统级配置要求管理员所有权。使用单次会话的用户配置，不改动项目文件。
-				if err := os.Mkdir(filepath.Join(dir, ".gemini"), 0700); err != nil {
-					return "", err
-				}
-				path = filepath.Join(dir, ".gemini", "settings.json")
-			}
-			config := mcpConfig(req.Agent, servers)
-			if req.Agent == "gemini" && os.Getenv("GEMINI_API_KEY") != "" {
-				config["security"] = map[string]any{"auth": map[string]string{"selectedType": "gemini-api-key"}}
-			}
-			data, err := json.Marshal(config)
-			if err != nil {
-				return "", err
-			}
-			if err := os.WriteFile(path, data, 0600); err != nil {
-				return "", err
-			}
 			switch req.Agent {
 			case "claude":
 				args = append(args, "--mcp-config", path)
@@ -86,13 +164,20 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 					args = append(args, "--allowedTools", "mcp__"+srv.Name)
 				}
 			case "gemini":
+				if err := os.Mkdir(filepath.Join(dir, ".gemini"), 0700); err != nil {
+					return "", err
+				}
+				path = filepath.Join(dir, ".gemini", "settings.json")
 				env = append(env, "GEMINI_CLI_HOME="+dir)
 			case "opencode":
 				env = append(env, "OPENCODE_CONFIG="+path)
 			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				return "", err
+			}
 		}
 	}
-	cmd := exec.CommandContext(ctx, req.Agent, args...)
+	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = req.Dir
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(req.Prompt)
@@ -111,6 +196,9 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 		return "", fmt.Errorf("找不到 %s，请安装并登录，或更换代理", req.Agent)
 	}
 	if err != nil {
+		if req.Agent == "gemini" && s.ID != "" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 41 {
+			return response, fmt.Errorf("Gemini CLI 认证失败，请核对供应商密钥和项目 .gemini/settings.json 中的 security.auth 设置：%s", cmp.Or(errLog.last, response))
+		}
 		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, cmp.Or(errLog.last, response))
 	}
 	if response == "" {
@@ -132,6 +220,45 @@ func (d *diagnostics) Write(p []byte) (int, error) {
 		d.log(msg)
 	}
 	return len(p), nil
+}
+
+// Gemini 的系统级配置要求管理员所有权。指定供应商或附加 MCP 时在临时用户目录合并设置，
+// 只读取方案指定的 settings.json，登录文件和会话仍由客户端自行管理。
+func geminiSettings(home string, selected map[string]any, auth string) (map[string]any, error) {
+	settings := map[string]any{}
+	if home != "" {
+		path := filepath.Join(home, ".gemini", "settings.json")
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if err = json.Unmarshal(jsonc.ToJSON(data), &settings); err != nil || settings == nil {
+				return nil, fmt.Errorf("无法解析 Gemini CLI 设置文件 %s，请检查 JSON 格式", path)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if selected != nil {
+		if servers, ok := settings["mcpServers"].(map[string]any); ok {
+			maps.Copy(servers, selected["mcpServers"].(map[string]any))
+		} else {
+			settings["mcpServers"] = selected["mcpServers"]
+		}
+	}
+	if auth != "" {
+		security, _ := settings["security"].(map[string]any)
+		if security == nil {
+			security = map[string]any{}
+			settings["security"] = security
+		}
+		authSettings, _ := security["auth"].(map[string]any)
+		if authSettings == nil {
+			authSettings = map[string]any{}
+		}
+		authSettings["selectedType"] = auth
+		authSettings["useExternal"] = auth == "gateway"
+		security["auth"] = authSettings
+	}
+	return settings, nil
 }
 
 func mcpConfig(provider string, servers []Server) map[string]any {

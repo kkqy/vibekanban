@@ -216,7 +216,7 @@ main.frame { min-height:calc(100dvh - 69px); display:flex; flex-direction:column
 .claude { background:#fce6da; color:#ab4822 }
 .gemini,.mcp { background:var(--blue-bg); color:var(--blue) }
 .opencode { background:var(--purple-bg); color:var(--purple) }
-.api,.skill { background:var(--mint); color:var(--primary) }
+.skill { background:var(--mint); color:var(--primary) }
 .list-wrap,.history-list { border-radius:13px; border:1px solid var(--line); overflow:hidden }
 .list-head,.list-card { padding:14px 20px; display:grid; gap:16px; grid-template-columns:66px minmax(0,1fr) 102px 104px 134px 100px 18px; width:100%; text-align:left; justify-items:start; align-items:center }
 .list-head { background:var(--soft); font-size:13px; color:var(--muted) }
@@ -238,6 +238,16 @@ main.frame { min-height:calc(100dvh - 69px); display:flex; flex-direction:column
 .agent-state { padding:0; overflow-wrap:anywhere; white-space:normal; min-width:0 }
 .agent-state.ok { color:var(--primary) }
 .agent-panel .spread { flex-wrap:wrap }
+.agent-panel h2,.agent-panel p,.client-grid small { overflow-wrap:anywhere }
+.agent-grid + .empty { padding:26px 15px; border:1px dashed var(--edge); border-radius:14px }
+.launch-hint { margin:-6px 0 16px }
+.client-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.client-grid .agent-panel { gap:12px }
+.client-grid select { min-width:0 }
+.client-path { flex:1; font:13px/1.6 var(--mono); overflow-wrap:anywhere; color:var(--muted) }
+.launch-toolbar { align-items:flex-end }
+.launch-toolbar .field { flex:1 }
+.launch-toolbar .btn { min-height:42px }
 .info-row { display:flex; align-items:center; gap:18px; margin-top:22px; padding:20px 24px; background:var(--soft); border-color:transparent; box-shadow:none }
 .info-row>svg { color:var(--primary) }
 .info-row p { margin-top:5px; color:var(--muted) }

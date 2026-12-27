@@ -23,7 +23,7 @@ import {
   changed,
   actionLink,
 } from './ui.js'
-import { agentFields, parameterForm, summary } from './fields.js'
+import { agentFields, launchOptions, profileOptions, parameterForm, summary } from './fields.js'
 
 function commandEditor(host, commands) {
   const presets = [
@@ -92,7 +92,7 @@ export function projectEditor(project) {
     'defaultProfileId',
     '默认代理',
     option('', editing ? '暂不设置' : '自动选择可用代理', project?.defaultProfileId) +
-      state.profiles.map((p) => option(p.id, p.name, project?.defaultProfileId)).join('')
+      profileOptions(project?.defaultProfileId)
   )
   const form = modalForm(
     editing ? '项目设置' : '新建项目',
@@ -184,17 +184,100 @@ export function profileEditor(profile) {
   const form = modalForm(
     profile?.id ? '编辑代理配置' : '新建代理配置',
     input('name', '配置名称', profile?.name, 'required autofocus placeholder="日常审查"') +
-      '<div class="profile-control"></div><p class="hint">未选择的扩展不会由看板附加。命令行代理还可能加载自己的配置。</p>',
+      '<div class="profile-control"></div><p class="hint">以上选择只影响看板附加的扩展。客户端还可能加载自己的配置。</p>',
     '保存配置',
     async (data) => {
       const body = { name: data.get('name'), value: fields.read() }
       if (profile?.id) await request('profiles/' + profile.id, 'PUT', body)
       else await post('profiles', body)
       toast('代理配置已保存')
-    }
+    },
+    'editor'
   )
-  const fields = agentFields(profile?.value)
+  const fields = agentFields(profile?.value, true)
   form.querySelector('.profile-control').append(fields)
+}
+
+export async function saveLaunches(provider, launches) {
+  const saved = await request('providers/' + provider.id + '/launches', 'PUT', launches)
+  const active = byID(saved.items, saved.activeId)
+  toast(provider.name + ' 已应用' + (active ? '「' + active.name + '」' : '客户端默认方案'))
+}
+
+export function launchEditor(provider) {
+  const launches = structuredClone(provider.launches)
+  const [configLabel, configHelp] = {
+    codex: ['原生配置名称', '填写 Codex 的 --profile 配置名，例如 work。'],
+    claude: ['设置文件路径', '填写 Claude Code 设置文件的绝对路径，例如 /config/claude/settings.json。'],
+    gemini: ['用户目录', '填写包含 .gemini 的目录绝对路径。可同时使用供应商和 MCP 服务。'],
+    opencode: ['配置文件路径', '填写 OpenCode 配置文件的绝对路径，例如 /config/opencode.json。'],
+  }[provider.id]
+  const form = modalForm(
+    provider.name + ' 启动方案',
+    '<p class="hint">保存后将更新该客户端的默认方案。固定其他方案的代理和正在执行的调用不受影响。</p>' +
+      '<div class="launch-toolbar row">' +
+      select('activeId', '启用方案', '') +
+      button('launch-new', '新增方案', 'plus', 'btn compact') +
+      '</div><div class="launch-fields stack"></div>',
+    '保存并应用',
+    () => saveLaunches(provider, launches)
+  )
+  const picker = form.elements.activeId
+  const holder = form.querySelector('.launch-fields')
+  function show(id) {
+    launches.activeId = id
+    picker.innerHTML = launchOptions(launches)
+    const item = byID(launches.items, id)
+    if (!item) {
+      holder.innerHTML =
+        '<p class="hint">自动查找 ' + esc(provider.id) + ' 程序。已保存的其他启动方案和所选供应商会保留。</p>'
+      return
+    }
+    holder.innerHTML =
+      input('name', '方案名称', item.name, 'required') +
+      input(
+        'executable',
+        '程序路径',
+        item.executable,
+        'placeholder="留空自动查找 ' + provider.id + '"',
+        '使用看板运行环境中的绝对路径。Docker 部署时请填写容器内路径。'
+      ) +
+      input('config', configLabel, item.config, 'placeholder="留空跟随客户端"', configHelp) +
+      input(
+        'model',
+        '默认模型',
+        item.model,
+        'placeholder="留空跟随客户端"',
+        '仅在调用和代理配置都未指定模型时使用。'
+      ) +
+      '<div class="row spread">' +
+      button('launch-copy', '复制方案', 'copy', 'text-btn') +
+      button('launch-remove', '删除方案', 'trash', 'btn compact red') +
+      '</div>'
+    holder.querySelector('[data-do=launch-copy]').onclick = () => add(item)
+    holder.querySelector('[data-do=launch-remove]').onclick = () => {
+      launches.items = launches.items.filter((v) => v.id !== id)
+      show('')
+    }
+  }
+  function add(source) {
+    const base = source ? source.name + ' 副本' : '方案'
+    let n = 1
+    while (launches.items.some((item) => item.name === base + ' ' + n)) n++
+    const item = { ...source, name: base + ' ' + n, id: uid() }
+    launches.items.push(item)
+    show(item.id)
+    form.elements.name.select()
+  }
+  holder.oninput = ({ target }) => {
+    const item = byID(launches.items, launches.activeId)
+    item[target.name] = target.value
+    if (target.name === 'name') picker.selectedOptions[0].textContent = target.value || '未命名方案'
+  }
+  picker.onchange = () => show(picker.value)
+  form.querySelector('[data-do=launch-new]').onclick = () => add()
+  if (launches.items.length) show(launches.activeId)
+  else add()
 }
 
 export async function triggerOperation(op, taskId) {
@@ -360,7 +443,7 @@ export function importForm(mode = 'scan') {
       const index = e.target.value
       if (e.target.checked) {
         for (const input of $$('#preview input:checked')) {
-          if (input !== e.target && items[index].id === items[input.value].id) input.checked = false
+          if (input !== e.target && items[index].target === items[input.value].target) input.checked = false
         }
       }
       next.textContent = '导入所选 (' + selected().length + ')'
@@ -381,6 +464,9 @@ export function importForm(mode = 'scan') {
         request.selected = selected().map((item) => item.source + '\n' + item.id)
         const response = await api('import', 'POST', request)
         $('#modal').close()
+        const kinds = new Set(selected().map((item) => item.kind))
+        if (state.page === 'extensions' && kinds.size === 1)
+          location.hash = kinds.has('skill') ? 'extensions/skills' : 'extensions'
         window.dispatchEvent(new Event('vk-change'))
         toast(`已导入 ${response.imported} 个扩展`)
         return
@@ -402,9 +488,12 @@ export function importForm(mode = 'scan') {
       const used = new Set()
       preview.innerHTML = `<h3>选择要导入的扩展</h3><div class="preview-list">${items
         .map((item, i) => {
-          const duplicate = used.has(item.id)
-          used.add(item.id)
-          const replace = state.data.extensions.some((ext) => ext.id === item.id)
+          const replace =
+            state.data.extensions.find((ext) => ext.name === item.name && ext.kind === item.kind) ||
+            byID(state.data.extensions, item.id)
+          item.target = replace?.id || item.id
+          const duplicate = used.has(item.target)
+          used.add(item.target)
           return `<label class="preview-item"><input type="checkbox" value="${i}" ${!duplicate && !replace ? 'checked' : ''}>
           ${icon(item.kind === 'skill' ? 'skill' : 'plug', 18)}
           <span><strong>${esc(item.name)}</strong> <small>${replace ? '覆盖已有配置' : item.kind === 'mcp' ? 'MCP' : 'Skill'}</small>

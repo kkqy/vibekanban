@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -95,6 +97,46 @@ func entry(id, op string) bp.Node {
 
 func link(a, b string) bp.Edge {
 	return bp.Edge{Kind: "exec", From: bp.Endpoint{a, "next"}, To: bp.Endpoint{b, "in"}}
+}
+
+func TestExternalProviderSelection(t *testing.T) {
+	c := newAPIClient(t)
+	// 不依赖机器上已安装的客户端，通过指定可执行文件验证检测和自动选择。
+	t.Setenv("PATH", t.TempDir())
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := agent.LaunchSet{ActiveID: "work", Items: []agent.Launch{{ID: "work", Name: "工作", Executable: exe, Config: "dev", Model: "selected"}}}
+	path := "providers/codex/launches"
+	request[any](c, "PUT", "providers/api/launches", set, 404)
+	request[any](c, "POST", "profiles", bp.Values{"name": "旧版", "value": bp.Values{"provider": "api", "model": "", "instructions": "", "mcpIds": []string{}, "skillIds": []string{}}}, 422)
+	request[agent.LaunchSet](c, "PUT", path, set, 200)
+	request[any](c, "PUT", path, agent.LaunchSet{ActiveID: "removed", Items: set.Items}, 422)
+	providers := request[[]struct {
+		ID        string
+		Available bool
+		Models    []string
+		Launches  agent.LaunchSet
+	}](c, "GET", "providers", nil, 200)
+	if len(providers) != 4 || providers[0].ID != "codex" || !providers[0].Available || !reflect.DeepEqual(providers[0].Launches, set) || !reflect.DeepEqual(providers[0].Models, []string{"selected"}) {
+		t.Fatal(providers)
+	}
+	for _, d := range request[[]bp.TypeDef](c, "GET", "types", nil, 200) {
+		if d.ID == "provider" && (len(d.Members) != 4 || slices.ContainsFunc(d.Members, func(m bp.Member) bool { return m.ID == "api" })) {
+			t.Fatal(d)
+		}
+	}
+	p := request[board.Project](c, "POST", "projects", bp.Values{"name": "自动选择", "managed": true}, 201)
+	if p.DefaultProfileID == "" {
+		t.Fatal("没有使用指定的客户端")
+	}
+	set.ActiveID = ""
+	request[agent.LaunchSet](c, "PUT", path, set, 200)
+	list, err := c.board.Providers()
+	if err != nil || list[0].Available || len(list[0].Launches.Items) != 1 {
+		t.Fatal(list, err)
+	}
 }
 
 func TestOperationEventAndListeners(t *testing.T) {
@@ -295,4 +337,66 @@ func TestRestoreInventoryKeepsConnections(t *testing.T) {
 	if actual := read(); !reflect.DeepEqual(actual, original) || actual.ListenerCount != 1 {
 		t.Fatalf("恢复后的参数与原入口不匹配 %+v", actual)
 	}
+}
+
+func TestSupplierReferencesAndDefaults(t *testing.T) {
+	c := newAPIClient(t)
+	t.Setenv("WORKSPACE_TOKEN", "")
+	create := agent.Supplier{Name: "团队网关", KeyEnv: "WORKSPACE_TOKEN", Clients: map[string]agent.Endpoint{
+		"claude": {Protocol: "anthropic", Auth: "bearer", BaseURL: "https://example.test", Models: []string{"assist"}},
+		"codex":  {Protocol: "responses", BaseURL: "https://example.test/v1/", Models: []string{" main ", "other", "main"}},
+	}}
+	s := request[board.SupplierInfo](c, "POST", "suppliers", create, 201)
+	if !s.MissingKey || !slices.Equal(s.Clients["codex"].Models, []string{"main", "other"}) || s.Clients["codex"].BaseURL != "https://example.test/v1" {
+		t.Fatal(s)
+	}
+	t.Setenv("WORKSPACE_TOKEN", "fixture")
+	if list := request[[]board.SupplierInfo](c, "GET", "suppliers", nil, 200); len(list) != 1 || list[0].MissingKey {
+		t.Fatal(list)
+	}
+	path := "suppliers/" + s.ID
+	defaultPath := "providers/claude/supplier"
+	binding := bp.Values{"supplierId": s.ID}
+	request[any](c, "PUT", "providers/gemini/supplier", binding, 422)
+	request[any](c, "PUT", defaultPath, binding, 200)
+	request[any](c, "DELETE", path, nil, 422)
+	delete(create.Clients, "claude")
+	request[any](c, "PUT", path, create, 422)
+	request[any](c, "PUT", defaultPath, bp.Values{"supplierId": ""}, 200)
+	request[any](c, "PUT", path, create, 200)
+	request[any](c, "PUT", "providers/codex/launches", agent.LaunchSet{Items: []agent.Launch{{ID: "work", Name: "团队"}}}, 200)
+	v := bp.Values{"provider": "codex", "model": "", "instructions": "", "mcpIds": []string{}, "skillIds": []string{}, "supplierId": s.ID, "launchId": "work"}
+	params := bp.Values{"name": "开发", "value": v}
+	p := request[board.Profile](c, "POST", "profiles", params, 201)
+	request[any](c, "DELETE", path, nil, 422)
+	request[any](c, "PUT", "providers/codex/launches", agent.LaunchSet{Items: []agent.Launch{}}, 422)
+	v["supplierId"], v["launchId"] = "native", "native"
+	request[any](c, "PUT", "profiles/"+p.ID, params, 200)
+	request[any](c, "DELETE", path, nil, 200)
+	v["supplierId"] = s.ID
+	request[any](c, "POST", "profiles", params, 422)
+	create.Clients["codex"] = agent.Endpoint{Protocol: "openai", BaseURL: "https://example.test/v1"}
+	request[any](c, "POST", "suppliers", create, 422)
+}
+
+func TestExtensionEditingHidesStoredValues(t *testing.T) {
+	c := newAPIClient(t)
+	body := bp.Values{"kind": "mcp", "name": "docs", "server": bp.Values{"transport": "stdio", "command": "node", "env": bp.Values{"SECRET": "private", "PUBLIC": "${TOKEN}"}}}
+	item := request[agent.Summary](c, "POST", "extensions", body, 201)
+	path := "extensions/" + item.ID
+	request[any](c, "PUT", "extensions/activation", board.ExtensionSelection{IDs: []string{item.ID}, Client: "codex", Enabled: true}, 200)
+	list := request[[]bp.Values](c, "GET", "extensions", nil, 200)
+	if len(list) != 1 || list[0]["server"] != nil || list[0]["transport"] != "stdio" {
+		t.Fatal(list)
+	}
+	detail := request[agent.Extension](c, "GET", path, nil, 200)
+	if detail.Server.Env["SECRET"] != "••••••" || detail.Server.Env["PUBLIC"] != "${TOKEN}" || !slices.Equal(detail.Clients, []string{"codex"}) {
+		t.Fatal(detail)
+	}
+	detail.Name = "new-docs"
+	if got := request[agent.Summary](c, "PUT", path, detail, 200); got.ID != item.ID || got.Name != detail.Name {
+		t.Fatal(got)
+	}
+	request[any](c, "DELETE", path, nil, 200)
+	request[any](c, "GET", path, nil, 404)
 }

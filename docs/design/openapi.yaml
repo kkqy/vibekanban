@@ -471,12 +471,81 @@ paths:
         default: {"$ref": "#/components/responses/Error"}
   /providers:
     get:
-      summary: 列出本机接入能力
+      summary: 列出外部客户端、启动方案和接入能力
       operationId: listProviders
       responses:
         "200":
           description: 操作成功
           content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Provider"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /providers/{providerId}/launches:
+    put:
+      summary: 替换一个外部客户端的启动方案列表和当前选择
+      description: 所有跟随该客户端默认方案的代理从下一次调用开始使用所选方案。客户端原生配置文件保持原样。
+      operationId: saveProviderLaunches
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema: {"$ref": "#/components/schemas/ProviderId"}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LaunchSet"}}}}
+      responses:
+        "200": {"description": "已保存", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LaunchSet"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /providers/{providerId}/supplier:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: {"$ref": "#/components/schemas/ProviderId"}
+    put:
+      summary: 选择该客户端的默认供应商，留空恢复原生配置
+      operationId: setDefaultSupplier
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DefaultSupplier"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DefaultSupplier"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /suppliers:
+    get:
+      summary: 列出统一供应商和环境变量配置状态
+      operationId: listSuppliers
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Supplier"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 新建供应商并为各客户端配置接口
+      operationId: createSupplier
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SupplierInput"}}}}
+      responses:
+        "201": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Supplier"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /suppliers/{supplierId}:
+    parameters:
+      - {"$ref": "#/components/parameters/supplierId"}
+    put:
+      summary: 更新供应商及接口，保留正在引用的客户端
+      operationId: updateSupplier
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SupplierInput"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Supplier"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: 移除未被客户端默认值或代理配置引用的供应商
+      operationId: deleteSupplier
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemovedItem"}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -523,6 +592,53 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 创建 MCP 服务或技能
+      operationId: createExtension
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExtensionInput"}}}}
+      responses:
+        "201": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Extension"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /extensions/{extensionId}:
+    parameters:
+      - {"$ref": "#/components/parameters/extensionId"}
+    get:
+      summary: 查看扩展详情，MCP 环境变量和请求头中的明文值以圆点替代
+      operationId: extensionDetail
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExtensionDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    put:
+      summary: 编辑现有扩展，保持条目标识和原导入来源
+      operationId: updateExtension
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExtensionInput"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Extension"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: 从看板中移除扩展
+      operationId: deleteExtension
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemovedItem"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /extensions/activation:
+    put:
+      summary: 批量设置同一客户端的默认扩展，任意一项不兼容时整批不变
+      operationId: activateExtensions
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExtensionActivation"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExtensionActivation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /extensions/{extensionId}/tools:
     parameters:
       - {"$ref": "#/components/parameters/extensionId"}
@@ -561,6 +677,7 @@ components:
     runId: {"in": "path", "name": "runId", "required": true, "schema": {"type": "string"}}
     stepId: {"in": "path", "name": "stepId", "required": true, "schema": {"type": "integer"}}
     requestId: {"in": "path", "name": "requestId", "required": true, "schema": {"type": "string"}}
+    supplierId: {"in": "path", "name": "supplierId", "required": true, "schema": {"type": "string"}}
     profileId: {"in": "path", "name": "profileId", "required": true, "schema": {"type": "string"}}
     extensionId: {"in": "path", "name": "extensionId", "required": true, "schema": {"type": "string"}}
   schemas:
@@ -724,11 +841,103 @@ components:
         task: {"$ref": "#/components/schemas/Task"}
         events: {"type": "array", "items": {"$ref": "#/components/schemas/Dispatch"}}
       additionalProperties: false
-    AgentValue:
+    ProviderId:
+      type: string
+      enum: ["codex", "claude", "gemini", "opencode"]
+    RemovedItem:
       type: object
+      required: ["id"]
+      properties:
+        id: {"type": "string"}
+      additionalProperties: false
+    DefaultSupplier:
+      type: object
+      required: ["supplierId"]
+      properties:
+        supplierId: {"type": "string", "description": "供应商 ID。空字符串或 native 表示使用客户端原生配置。"}
+      additionalProperties: false
+    SupplierProtocol:
+      type: string
+      enum: ["responses", "openai", "anthropic", "gemini"]
+      description: 依次为 OpenAI Responses、OpenAI Chat Completions、Anthropic Messages、Gemini API。
+    ClientEndpoint:
+      type: object
+      required: ["protocol", "baseUrl"]
+      properties:
+        protocol: {"$ref": "#/components/schemas/SupplierProtocol"}
+        baseUrl: {"type": "string", "description": "按客户端协议提供 HTTP 或 HTTPS 根地址，不含认证信息、查询参数和片段"}
+        models: {"type": "array", "items": {"type": "string"}, "description": "按顺序去重，首项为默认模型。OpenCode 至少一个模型。"}
+        auth: {"type": "string", "enum": ["api-key", "bearer"], "description": "仅适用于 Claude Code，默认 api-key"}
+      additionalProperties: false
+    SupplierInput:
+      type: object
+      required: ["name", "clients"]
+      properties:
+        name: {"type": "string", "minLength": 1}
+        keyEnv: {"type": "string", "description": "读取密钥的环境变量名。留空表示没有单独提供密钥。"}
+        clients:
+          type: object
+          minProperties: 1
+          propertyNames: {"$ref": "#/components/schemas/ProviderId"}
+          additionalProperties: {"$ref": "#/components/schemas/ClientEndpoint"}
+      additionalProperties: false
+    Supplier:
+      type: object
+      required: ["id", "name", "clients", "missingKey"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string", "minLength": 1}
+        keyEnv: {"type": "string", "description": "读取密钥的环境变量名。留空表示没有单独提供密钥。"}
+        clients:
+          type: object
+          minProperties: 1
+          propertyNames: {"$ref": "#/components/schemas/ProviderId"}
+          additionalProperties: {"$ref": "#/components/schemas/ClientEndpoint"}
+        missingKey: {"type": "boolean", "description": "指定了密钥变量但当前进程没有可用的值"}
+      additionalProperties: false
+    SupplierSnapshot:
+      type: object
+      required: ["id", "name", "protocol", "baseUrl"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        protocol: {"$ref": "#/components/schemas/SupplierProtocol"}
+        baseUrl: {"type": "string"}
+      additionalProperties: false
+    Launch:
+      type: object
+      required: ["id", "name"]
+      properties:
+        id: {"type": "string", "minLength": 1}
+        name: {"type": "string", "minLength": 1}
+        executable: {"type": "string", "description": "可执行文件绝对路径，留空按 PATH 查找"}
+        config: {"type": "string", "description": "Codex 配置名、Claude Code 或 OpenCode 配置文件路径、Gemini CLI 用户目录。路径使用后端绝对路径"}
+        model: {"type": "string", "description": "调用和代理值均未指定模型时采用的模型"}
+      additionalProperties: false
+    LaunchSet:
+      type: object
+      required: ["activeId", "items"]
+      properties:
+        activeId: {"type": "string", "description": "选择的方案 ID，空字符串表示跟随客户端默认设置"}
+        items: {"type": "array", "items": {"$ref": "#/components/schemas/Launch"}, "description": "同一客户端内名称、ID 各自唯一"}
+      additionalProperties: false
+    AgentValue:
+      allOf:
+        - {"$ref": "#/components/schemas/StoredAgentValue"}
+        - {"type": "object", "properties": {"provider": {"$ref": "#/components/schemas/ProviderId"}}}
+    StoredAgentValue:
+      type: object
+      description: 旧版 API 代理仅用于查看历史和原地更换配置。
       required: ["provider", "model", "instructions", "mcpIds", "skillIds"]
       properties:
-        provider: {"type": "string", "enum": ["codex", "claude", "gemini", "opencode", "api"]}
+        provider:
+          oneOf:
+            - {"$ref": "#/components/schemas/ProviderId"}
+            - {"type": "string", "const": "api", "deprecated": true}
+        supplierId: {"type": "string", "description": "省略或留空跟随客户端，native 固定原生配置，其他值固定引用供应商"}
+        launchId: {"type": "string", "description": "省略或留空跟随客户端，native 固定自动查找，其他值固定引用启动方案"}
+        mcpOnly: {"type": "boolean", "default": false, "description": "仅使用明确选择的 MCP 服务"}
+        skillOnly: {"type": "boolean", "default": false, "description": "仅使用明确选择的技能"}
         model: {"type": "string"}
         instructions: {"type": "string"}
         mcpIds: {"type": "array", "items": {"type": "string"}}
@@ -747,7 +956,7 @@ components:
       properties:
         id: {"type": "string"}
         name: {"type": "string"}
-        value: {"$ref": "#/components/schemas/AgentValue"}
+        value: {"$ref": "#/components/schemas/StoredAgentValue"}
       additionalProperties: false
     Provider:
       type: object
@@ -755,6 +964,11 @@ components:
         - id
         - name
         - available
+        - executable
+        - problem
+        - launches
+        - protocols
+        - defaultSupplierId
         - models
         - customModel
         - sessions
@@ -764,7 +978,12 @@ components:
         - progress
         - usage
       properties:
-        id: {"type": "string", "enum": ["codex", "claude", "gemini", "opencode", "api"]}
+        id: {"$ref": "#/components/schemas/ProviderId"}
+        executable: {"type": "string", "description": "检测到的程序路径，找不到时为空"}
+        problem: {"type": "string", "description": "所选方案的程序或配置路径错误"}
+        launches: {"$ref": "#/components/schemas/LaunchSet"}
+        protocols: {"type": "array", "items": {"$ref": "#/components/schemas/SupplierProtocol"}}
+        defaultSupplierId: {"type": "string", "description": "默认供应商 ID，空表示原生配置"}
         name: {"type": "string"}
         available: {"type": "boolean"}
         models: {"type": "array", "items": {"type": "string"}}
@@ -785,7 +1004,63 @@ components:
         kind: {"type": "string", "enum": ["skill", "mcp"]}
         name: {"type": "string"}
         description: {"type": "string"}
+        clients: {"type": "array", "items": {"$ref": "#/components/schemas/ProviderId"}, "description": "默认启用此扩展的客户端列表。省略时只供按需选择。"}
         source: {"type": "string"}
+        transport: {"type": "string", "enum": ["stdio", "http", "sse"]}
+      additionalProperties: false
+    ExtensionInput:
+      type: object
+      required: ["kind", "name"]
+      properties:
+        kind: {"type": "string", "enum": ["skill", "mcp"]}
+        name: {"type": "string"}
+        description: {"type": "string"}
+        clients: {"type": "array", "items": {"$ref": "#/components/schemas/ProviderId"}, "description": "默认启用此扩展的客户端列表。省略时只供按需选择。"}
+        server: {"$ref": "#/components/schemas/MCPServer"}
+        content: {"type": "string", "description": "技能正文，不包含 YAML 文件头"}
+      oneOf:
+        - {"properties": {"kind": {"const": "mcp"}}, "required": ["server"]}
+        - {"properties": {"kind": {"const": "skill"}}, "required": ["content"]}
+      additionalProperties: false
+    ExtensionDetail:
+      type: object
+      required: ["id", "kind", "name", "source"]
+      properties:
+        id: {"type": "string"}
+        kind: {"type": "string", "enum": ["skill", "mcp"]}
+        name: {"type": "string"}
+        description: {"type": "string"}
+        clients: {"type": "array", "items": {"$ref": "#/components/schemas/ProviderId"}, "description": "默认启用此扩展的客户端列表。省略时只供按需选择。"}
+        source: {"type": "string"}
+        transport: {"type": "string", "enum": ["stdio", "http", "sse"]}
+        server: {"$ref": "#/components/schemas/MCPServer"}
+        content: {"type": "string", "description": "技能正文，不包含 YAML 文件头"}
+        dir: {"type": "string", "description": "扫描技能时发现的资源目录"}
+      additionalProperties: false
+    MCPServer:
+      type: object
+      required: ["transport"]
+      description: 编辑 headers 或 env 时，将已有键的值保持为 •••••• 表示沿用原值。
+      properties:
+        name: {"type": "string", "description": "与扩展同名，保存时自动设置"}
+        transport: {"type": "string", "enum": ["stdio", "http", "sse"]}
+        command: {"type": "string"}
+        args: {"type": "array", "items": {"type": "string"}}
+        dir: {"type": "string"}
+        env: {"type": "object", "additionalProperties": {"type": "string"}}
+        url: {"type": "string"}
+        headers: {"type": "object", "additionalProperties": {"type": "string"}}
+      oneOf:
+        - {"properties": {"transport": {"const": "stdio"}}, "required": ["command"]}
+        - {"properties": {"transport": {"enum": ["sse", "http"]}}, "required": ["url"]}
+      additionalProperties: false
+    ExtensionActivation:
+      type: object
+      required: ["ids", "client", "enabled"]
+      properties:
+        ids: {"type": "array", "minItems": 1, "items": {"type": "string"}}
+        client: {"$ref": "#/components/schemas/ProviderId"}
+        enabled: {"type": "boolean"}
       additionalProperties: false
     Tool:
       type: object
@@ -1466,7 +1741,10 @@ components:
         source: {"type": "string", "enum": ["project", "profile", "wire", "literal"]}
         profileId: {"type": "string"}
         profileName: {"type": "string"}
-        agent: {"$ref": "#/components/schemas/AgentValue"}
+        agent: {"$ref": "#/components/schemas/StoredAgentValue"}
+        supplier: {"$ref": "#/components/schemas/SupplierSnapshot"}
+        launch: {"$ref": "#/components/schemas/Launch"}
+        executable: {"type": "string"}
         nodeModel: {"type": "string"}
         effectiveModel: {"type": "string"}
         mcpMode: {"type": "string", "enum": ["inherit", "replace"]}
@@ -1502,6 +1780,7 @@ components:
                 tool: {"type": "string"}
               additionalProperties: false
         reported:
+          description: 保留旧版调用报告，当前外部客户端不提供此字段。
           type: object
           properties:
             model: {"type": "string"}

@@ -57,9 +57,9 @@ func readConfig() (config, error) {
 	if err != nil || cfg.Timeout <= 0 {
 		return cfg, errors.New("VK_TIMEOUT 应为正时长，例如 30m 或 2h")
 	}
-	cfg.Runner = agent.Runner{
-		APIBase: os.Getenv("VK_API_BASE"), APIKey: os.Getenv("VK_API_KEY"),
-		Model: os.Getenv("VK_MODEL"), TempDir: filepath.Join(cfg.DataDir, ".tmp"),
+	cfg.Runner.TempDir = filepath.Join(cfg.DataDir, ".tmp")
+	if cfg.DefaultAgent == "api" {
+		return cfg, errors.New("已移除内置代理，请取消 VK_DEFAULT_AGENT=api 或改为 codex、claude、gemini、opencode")
 	}
 	if cfg.DefaultAgent != "" {
 		for _, a := range cfg.Runner.Agents() {

@@ -20,11 +20,11 @@ export const state = {
   view: localStorage.getItem('vk-view') || 'board',
   search: '',
   archived: false,
-  kind: '',
   data: {},
   projects: [],
   profiles: [],
   providers: [],
+  suppliers: [],
   requests: [],
   cards: [],
   project: null,
@@ -38,8 +38,7 @@ export const pages = {
   blueprints: ['蓝图', 'network'],
   requests: ['待处理', 'inbox'],
   history: ['执行记录', 'history'],
-  agents: ['代理库', 'robot'],
-  extensions: ['扩展库', 'blocks'],
+  agents: ['代理中心', 'robot'],
 }
 export const stages = [
   { id: 'todo', title: '未完成', icon: 'todo' },
@@ -71,7 +70,8 @@ export const taskEvents = {
   'task.deleted': '任务删除',
 }
 export const byID = (items, id) => items?.find((t) => t.id === id)
-export const providerName = (id) => byID(state.providers, id)?.name || id || '未配置'
+export const providerName = (id) =>
+  byID(state.providers, id)?.name || (id === 'api' ? '旧版 API 代理（已停用）' : id || '未配置')
 export const graphName = (id) => byID(state.blueprints, id)?.name || '蓝图'
 export const projectName = (id) => byID(state.projects, id)?.name || '项目'
 export const uid = () => crypto.getRandomValues(new Uint32Array(2)).join('-')
@@ -90,7 +90,7 @@ export const projectPath = (path) => `projects/${state.project.id}/${path}`
 export const option = (value, label, selected, disabled = false) =>
   `<option value="${esc(value)}" ${selected === value ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`
 export const agentMark = (id) =>
-  `<span class="agent-mark ${esc(id || 'none')}" aria-hidden="true">${{ codex: 'C', claude: 'Cl', gemini: 'G', opencode: 'O', api: 'V' }[id] || icon('robot', 14)}</span>`
+  `<span class="agent-mark ${esc(id || 'none')}" aria-hidden="true">${{ codex: 'C', claude: 'Cl', gemini: 'G', opencode: 'O' }[id] || icon('robot', 14)}</span>`
 export const date = (time) =>
   new Date(time).toLocaleString('zh-CN', {
     month: 'numeric',

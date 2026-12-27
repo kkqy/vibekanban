@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -164,20 +163,6 @@ func collect[T any](q queryer, stmt string, scan func(scanner) (T, error), args 
 	return list, rows.Err()
 }
 
-func (b *Board) Providers() []agent.Agent { return b.runner.Agents() }
-
-func (b *Board) defaultAgent() string {
-	if b.config.DefaultAgent != "" {
-		return b.config.DefaultAgent
-	}
-	for _, a := range b.Providers() {
-		if a.Available {
-			return a.ID
-		}
-	}
-	return ""
-}
-
 func (b *Board) ActiveAgents() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -191,51 +176,3 @@ func (b *Board) ActiveAgents() int {
 }
 
 func (b *Board) Concurrency() int { return b.config.Concurrency }
-
-func (b *Board) Extensions() ([]agent.Summary, error) {
-	return collect(b.db, "SELECT body FROM extensions ORDER BY id", func(s scanner) (agent.Summary, error) {
-		var ext agent.Extension
-		var raw []byte
-		if err := s.Scan(&raw); err != nil {
-			return ext.Summary, err
-		}
-		err := json.Unmarshal(raw, &ext)
-		return ext.Summary, err
-	})
-}
-
-func extension(q queryer, id string) (agent.Extension, error) {
-	var ext agent.Extension
-	var raw []byte
-	if err := q.QueryRow("SELECT body FROM extensions WHERE id=?", id).Scan(&raw); err != nil {
-		return ext, fmt.Errorf("找不到扩展 %s %w", id, err)
-	}
-	err := json.Unmarshal(raw, &ext)
-	return ext, err
-}
-
-func (b *Board) Import(items []agent.Extension) error {
-	return b.update(func(tx *sql.Tx) error {
-		for _, item := range items {
-			if _, err := tx.Exec("INSERT OR REPLACE INTO extensions(id,body) VALUES(?,?)", item.ID, encode(item)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (b *Board) TestMCP(ctx context.Context, id string) ([]string, error) {
-	ext, err := extension(b.db, id)
-	if err != nil || ext.Kind != "mcp" {
-		return nil, errors.New("未找到 MCP 服务")
-	}
-	return ext.Server.Test(ctx, filepath.Join(b.config.DataDir, ".tmp"))
-}
-
-func (b *Board) RemoveExtension(id string) error {
-	return b.update(func(tx *sql.Tx) error {
-		_, err := tx.Exec("DELETE FROM extensions WHERE id=?", id)
-		return err
-	})
-}

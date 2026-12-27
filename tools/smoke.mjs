@@ -14,7 +14,13 @@ async function api(path, data) {
   assert.ok(response.ok, path + ' ' + JSON.stringify(json))
   return json
 }
-for (const path of ['/blueprint/studio.js', '/vendor/graph.js', '/vendor/markdown.js']) {
+for (const path of [
+  '/blueprint/studio.js',
+  '/vendor/graph.js',
+  '/vendor/markdown.js',
+  '/manage.js',
+  '/manage-forms.js',
+]) {
   const response = await fetch(base + path)
   assert.ok(response.ok, path)
   assert.match(response.headers.get('content-type'), /javascript/)

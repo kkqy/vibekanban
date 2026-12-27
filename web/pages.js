@@ -4,13 +4,10 @@ import {
   $,
   esc,
   button,
-  iconButton,
   empty,
-  agentMark,
   date,
   showModal,
   projectName,
-  providerName,
   byID,
   actionLink,
   select,
@@ -23,105 +20,25 @@ import {
 } from './ui.js'
 import { projectPicker, requestButton } from './board.js'
 import { jsonPanel } from './detail.js'
-import { providerCapabilities } from './fields.js'
-export const install = {
+
+const install = {
   codex: 'npm install -g @openai/codex\ncodex login',
   claude: 'npm install -g @anthropic-ai/claude-code\nclaude auth login',
   gemini: 'npm install -g @google/gemini-cli\ngemini',
   opencode: 'npm install -g opencode-ai\nopencode auth login',
-  api: 'VK_API_BASE=https://api.openai.com/v1\nVK_API_KEY=你的密钥\nVK_MODEL=模型名称',
-}
-const hints = {
-  codex: '使用 Codex CLI 执行工作区任务。',
-  claude: '使用 Claude Code 编辑和检查文件。',
-  gemini: '使用 Gemini CLI 处理需求。',
-  opencode: '使用 OpenCode 中配置的模型。',
-  api: '连接兼容 OpenAI 的模型，支持文件和 MCP 工具。',
-}
-
-export function agentsPage() {
-  const { project, profiles, providers } = state
-  return `<div class="page-title"><div class="title-group"><h1>代理库</h1><span class="total">${profiles.length}</span></div>
- ${button('profile-new', '新建代理配置', 'plus', 'btn primary')}</div>
- <div class="toolbar">${project ? projectPicker() : ''}<p class="hint">配置可跨项目使用，蓝图还可为单次调用指定模型和扩展。</p></div>
- <div class="agent-grid">${profiles
-   .map((p) => {
-     const v = p.value
-     const current = project?.defaultProfileId === p.id
-     const attrs = `data-id="${p.id}"`
-     return `<section class="panel agent-panel">
- <div class="row">${agentMark(v.provider)}<h2>${esc(p.name)}</h2>${current ? '<span class="badge done">项目默认</span>' : ''}</div>
- <p>${esc(providerName(v.provider))} · ${esc(v.model || '默认模型')}<br>${v.mcpIds.length} 个 MCP 服务 · ${v.skillIds.length} 项技能</p>
- <div class="row spread">${byID(providers, v.provider)?.available ? '<span class="agent-state ok"><span class="dot"></span>可用</span>' : '<small>待配置接入</small>'}
- <div class="actions">${project && !current ? button('profile-default', '设为默认', '', 'text-btn', attrs) : ''}
- ${iconButton('profile-copy', '复制代理配置', 'copy', attrs)}${button('profile-edit', '编辑', 'edit', 'btn compact', attrs)}</div></div></section>`
-   })
-   .join('')}</div>
- ${profiles.length ? '' : empty('robot', '还没有代理配置', '安装命令行代理或配置兼容接口后，创建一份可在不同任务中复用的配置。')}
- <div class="section-title row spread"><h2>可用接入</h2>${button('reload', '重新检测', 'refresh', 'btn compact')}</div>
- <div class="agent-grid">${providers
-   .map(
-     (a) => `<section class="panel agent-panel">
- <div class="row">${agentMark(a.id)}<h3>${esc(a.name)}</h3></div>
- <p>${esc(hints[a.id])}<br>${a.sessions ? '支持显式续接会话' : '当前接入每次新建会话'} · ${a.usage ? '可报告用量' : '用量未提供'}</p>${providerCapabilities(a)}
- <div class="row spread"><span class="agent-state ${a.available ? 'ok' : ''}"><span class="dot"></span>${a.id === 'api' ? (a.available ? esc(a.models[0]) : '待配置') : a.available ? '已检测到命令' : '未安装'}</span>
- ${button('setup', a.available ? '使用说明' : '配置说明', '', 'btn compact', `data-agent="${a.id}"`)}</div></section>`
-   )
-   .join('')}</div>`
 }
 
 export function setupAgent(id) {
-  const a = state.data.agents.find((item) => item.id === id)
+  const a = byID(state.providers, id)
   showModal(
-    a.name,
+    esc(a.name),
     `<div class="modal-body guide">
-    <p>${
-      id === 'api'
-        ? '在运行看板的环境里设置模型参数后重启。接口需支持 Chat Completions 和工具调用。本地免密模型可省略密钥。'
-        : '在看板所在环境中安装命令行工具并登录。安装后，回到代理库重新检测。'
-    }</p>
+    <p>在运行看板的环境中安装客户端。使用原生账号时按下方命令登录，使用自定义接口时在「供应商」配置。Docker 部署需要在容器内安装。</p>
     <pre>${esc(install[id])}</pre>
-    ${id !== 'api' ? '<p>若使用容器，请在容器中配置代理凭据。检测到命令只表示程序已安装。</p>' : ''}
-    <p>代理配置和蓝图均可指定模型、MCP 服务和技能。蓝图会根据具名输出检查回复的字段和类型。</p>
-    <p>${id === 'api' ? '通过连线传入会话标识可继续对话，模型和用量以接口返回为准。' : '当前命令行接入逐次启动，暂不支持续接会话和获取用量。'}</p>
+    <p>回到代理中心的客户端页面重新检测，或在启动方案中指定程序路径。检测只检查程序和配置路径，不验证登录状态。</p>
+    <p>每次调用会启动新的客户端进程。上下文和压缩策略由客户端管理，看板不回放历史对话。</p>
   </div><footer>${button('close', '知道了', '', 'btn primary')}</footer>`
   )
-}
-
-export function extensionsPage() {
-  const all = state.data.extensions
-  const items = all.filter((ext) => !state.kind || ext.kind === state.kind)
-  const tabs = [
-    ['', '全部'],
-    ['mcp', 'MCP 服务'],
-    ['skill', 'Skills'],
-  ]
-  return `<div class="page-title"><div class="title-group"><h1>扩展库</h1><span class="total">${all.length}</span></div>
-      ${button('import', '导入扩展', 'plus', 'btn primary')}</div>
-    <p class="subtitle">从已有代理导入工具和技能，在代理配置和蓝图中按需选用。</p>
-    <div class="tabs">${tabs.map(([id, label]) => `<button data-do="kind" data-kind="${id}" aria-pressed="${state.kind === id}">${label} <small>${all.filter((e) => !id || e.kind === id).length}</small></button>`).join('')}</div>
-    ${
-      items.length
-        ? `<div class="ext-grid">${items
-            .map((ext) => {
-              const mcp = ext.kind === 'mcp'
-              return `<section class="panel ext-panel">
-        <div class="row"><span class="ext-icon ${ext.kind}">${icon(mcp ? 'plug' : 'skill', 21)}</span><h2>${esc(ext.name)}</h2>
-          <div class="space"></div>${iconButton('remove-ext', '移除扩展', 'trash', `data-ext="${esc(ext.id)}"`)}
-        </div>
-        <p>${esc(ext.description || '自定义技能')}</p>
-        <div class="row spread"><span class="source" title="${esc(ext.source)}">${esc(ext.source)}</span>
-          ${mcp ? button('test', '测试连接', 'activity', 'btn compact', `data-ext="${esc(ext.id)}"`) : '<span class="badge">Skill</span>'}</div>
-        </section>`
-            })
-            .join('')}</div>`
-        : empty(
-            'blocks',
-            '还没有' + (state.kind === 'mcp' ? ' MCP 服务' : state.kind === 'skill' ? '技能' : '扩展'),
-            '可扫描本机配置，也可以上传 JSON、TOML 或 SKILL.md 文件。',
-            button('import', '从已有代理导入', 'download')
-          )
-    }`
 }
 
 export function requestsPage() {

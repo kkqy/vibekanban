@@ -52,7 +52,7 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 		if !strings.Contains(call.Prompt, "分页") {
 			t.Fatal("没有接到主代理的检查要点")
 		}
-		if call.Agent == "api" {
+		if call.Agent == "claude" {
 			call.reply <- `{"passed":false,"failures":["缺少表头"]}`
 		} else {
 			call.reply <- `{"verdict":"reject","issues":["缺少分页"]}`
@@ -378,7 +378,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, h := operationGraph(t, b, p.ID, "多路检查", `{"format":1,
- "variables":[{"id":"reviewer","name":"审查助手","type":"agent","initial":{"provider":"api","model":"模型甲","instructions":"","skillIds":[],"mcpIds":[]}}],
+ "variables":[{"id":"reviewer","name":"审查助手","type":"agent","initial":{"provider":"claude","model":"模型甲","instructions":"","skillIds":[],"mcpIds":[]}}],
  "nodes":[
  {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b"]}},
@@ -450,7 +450,7 @@ func TestNestedAgentUpdatesAreIndependentOfBranchOrder(t *testing.T) {
 	settings := must(b.SaveType(p.ID, "", bp.TypeDef{Name: "审查设置", Kind: "struct", Fields: []bp.Field{
 		{ID: "label", Name: "用途", Type: "text"}, {ID: "reviewer", Name: "审查代理", Type: "agent"},
 	}}))
-	initial := object{"label": "登录页面", "reviewer": object{"provider": "api", "model": "模型甲", "instructions": "核对流程", "skillIds": []any{"skill:orig"}, "mcpIds": []any{"mcp:orig"}}}
+	initial := object{"label": "登录页面", "reviewer": object{"provider": "claude", "model": "模型甲", "instructions": "核对流程", "skillIds": []any{"skill:orig"}, "mcpIds": []any{"mcp:orig"}}}
 	h := must(b.CreateBlueprint(p.ID, "嵌套配置", false, bp.Graph{Format: 1, Variables: []bp.Variable{{ID: "settings", Name: "设置", Type: "struct:" + settings.ID, Initial: initial}}}))
 	for _, order := range [][]string{{"model", "skillIds"}, {"skillIds", "model"}} {
 		must(b.SetVariable(h.ID, "settings", nil, nil, true))
@@ -542,9 +542,9 @@ func TestAgentInputsKeepVersionAndAssignmentSnapshots(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	pr := sampleProject(t, b)
 	op, h := operationGraph(t, b, pr.ID, "审查模型", `{"format":1,
- "variables":[{"id":"v","name":"审查代理","type":"agent","initial":{"provider":"api","model":"","instructions":"","mcpIds":[],"skillIds":[]}}],
+ "variables":[{"id":"v","name":"审查代理","type":"agent","initial":{"provider":"claude","model":"","instructions":"","mcpIds":[],"skillIds":[]}}],
  "nodes":[{"id":"entry","kind":"event.operation","config":{"operationId":"OPERATION"}},
- {"id":"base","kind":"constant","config":{"type":"agent","value":{"provider":"api","model":"基础","instructions":"保留指令","mcpIds":[],"skillIds":[]}}},
+ {"id":"base","kind":"constant","config":{"type":"agent","value":{"provider":"claude","model":"基础","instructions":"保留指令","mcpIds":[],"skillIds":[]}}},
  {"id":"set","kind":"variable.set","config":{"variableId":"v","path":[]}},
  {"id":"patch","kind":"variable.set","config":{"variableId":"v","path":["model"]},"inputs":{"value":{"default":"甲"}}},
  {"id":"current","kind":"variable.get","config":{"variableId":"v"}},
@@ -594,7 +594,7 @@ func TestParallelAgentPropertiesDistinguishMissingAndEmpty(t *testing.T) {
 		{ID: "skills", Name: "选择技能", Type: "text[]", Rule: object{"optional": true}},
 	}}, false))
 	var graph bp.Graph
-	raw := `{"format":1,"variables":[{"id":"v","name":"审查代理","type":"agent","initial":{"provider":"api","model":"旧模型","instructions":"核对结果","mcpIds":["服务"],"skillIds":["原有技能"]}}],
+	raw := `{"format":1,"variables":[{"id":"v","name":"审查代理","type":"agent","initial":{"provider":"claude","model":"旧模型","instructions":"核对结果","mcpIds":["服务"],"skillIds":["原有技能"]}}],
  "nodes":[{"id":"entry","kind":"event.operation","config":{"operationId":"` + op.ID + `"}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b"]}},
  {"id":"model","kind":"variable.set","config":{"variableId":"v","path":["model"]},"inputs":{"value":{"default":"新模型"}}},
