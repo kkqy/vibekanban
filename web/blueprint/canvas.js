@@ -1,217 +1,12 @@
 import { Graph, Selection, MiniMap } from '../vendor/graph.js'
-import { state as S, $, byID, statusNames, toast } from '../ui.js'
-import { typeName, summary } from '../fields.js'
-import { connect, keyOf, portAt, source, visibleGraph, realIDs, properties } from './document.js'
+import { $, byID, toast } from '../ui.js'
+import { connect, portAt, visibleGraph, realIDs } from './document.js'
 import { addNode, closePicker, showPicker } from './palette.js'
+import { nodeShape, pinColor } from './cards.js'
 
-const width = 244
+// 旧蓝图按 244 像素宽度排布。只在视图中拉开列距，写回文档时换回原坐标。
+const columnScale = 1.5
 const curve = { name: 'smooth', args: { direction: 'H' } }
-const colors = {
-  event: '#c96638',
-  action: '#3679bf',
-  function: '#07836c',
-  constant: '#9463bd',
-  variable: '#9463bd',
-  composite: '#536284',
-}
-const categories = {
-  event: '事件',
-  action: '动作',
-  function: '函数',
-  constant: '常量',
-  variable: '变量',
-  composite: '组合',
-}
-export function pinColor(p) {
-  if (p.kind === 'exec') return p.id === 'fail' ? '#e26e67' : 'var(--second)'
-  const t = p.type || ''
-  if (t.endsWith('[]')) return '#b47932'
-  if (t === 'bool') return '#d45361'
-  if (t === 'agent') return '#8f60cf'
-  if (t === 'task') return '#2781c7'
-  if (t.startsWith('enum:')) return '#5481a0'
-  if (t.startsWith('struct:')) return '#2e9ba5'
-  if (t === 'text') return '#0f9879'
-  return '#af762d'
-}
-
-function clip(str, n) {
-  const text = String(str || '').replaceAll('\n', ' ')
-  let score = 0
-  for (let i = 0; i < text.length; i++) {
-    score += text.charCodeAt(i) > 255 ? 1 : 0.56
-    if (score > n) return text.slice(0, i) + '…'
-  }
-  return text
-}
-function nodeState(s, node) {
-  const ids = node.members || [node.id]
-  const steps = s.steps.filter((st) => ids.includes(st.nodeId) || ids.includes(st.error?.nodeId))
-  const active = steps.filter((st) => !st.finishedAt)
-  if (active.length) {
-    const st = active.at(-1)
-    const phase =
-      st.phase === 'waiting'
-        ? st.requestId
-          ? '待回答'
-          : '待汇合'
-        : st.phase === 'ready'
-          ? '排队中'
-          : '工作中'
-    return {
-      label: phase + (active.length > 1 ? ' × ' + active.length : ''),
-      color: st.phase === 'waiting' ? 'var(--gold)' : 'var(--blue)',
-    }
-  }
-  if (steps.some((st) => st.error))
-    return { label: steps.at(-1).phase === 'interrupted' ? '已中断' : '失败', color: 'var(--red)' }
-  if (steps.length) return { label: statusNames[steps.at(-1).phase], color: 'var(--primary)' }
-  if (s.issues?.some((d) => ids.includes(d.nodeId))) return { label: '需修改', color: 'var(--red)' }
-  return {}
-}
-
-function caption(s, n) {
-  const conf = n.config || {}
-  switch (n.kind) {
-    case 'constant':
-      return summary(conf.type, conf.value, s.catalog)
-    case 'field':
-      return (
-        properties(conf.of, false, s.catalog).find(
-          (p) => JSON.stringify(p.path) === JSON.stringify(conf.path)
-        )?.name || typeName(conf.of, s.catalog)
-      )
-    case 'equals':
-    case 'task.edit':
-    case 'task.create': {
-      const key = n.kind === 'equals' ? 'right' : 'status'
-      const input = portAt(n, 'in:' + key)
-      if (!source(s.g, [n.id, key]) && input?.rule?.default != null)
-        return summary(input.type, input.rule.default, s.catalog)
-      return ''
-    }
-    case 'agent.profile':
-      return byID(S.profiles, conf.profileId)?.name
-    case 'mcp.call':
-      return conf.tool
-    case 'math':
-      return { add: '加法', sub: '减法', mul: '乘法', div: '除法' }[conf.op]
-    case 'agent.call': {
-      const src = source(s.g, [n.id, 'agent'])
-      return src ? s.layout[src[0]]?.name : summary('agent', portAt(n, 'in:agent')?.rule?.default)
-    }
-    case 'composite':
-      return n.members.length + ' 个节点'
-    default:
-      return ''
-  }
-}
-function nodeShape(s, n) {
-  const markup = [],
-    attrs = {}
-  function shape(tagName, selector, a) {
-    markup.push({ tagName, selector })
-    attrs[selector] = a
-  }
-  function text(id, x, y, value, opts = {}) {
-    shape('text', id, {
-      refX: 0,
-      refY: 0,
-      x,
-      y,
-      text: value,
-      fontFamily: 'var(--sans)',
-      textVerticalAnchor: 'middle',
-      textAnchor: 'start',
-      fill: 'var(--ink)',
-      fontSize: 12,
-      pointerEvents: 'none',
-      ...opts,
-    })
-  }
-  const count = { in: 0, out: 0 }
-  const total = Math.max(1, ...['in', 'out'].map((dir) => n.ports.filter((p) => p.direction === dir).length))
-  const color = colors[n.category]
-  const note = caption(s, n)
-  const height = 58 + total * 35
-  const state = nodeState(s, n)
-  shape('rect', 'body', {
-    width,
-    height,
-    rx: 11,
-    fill: 'var(--paper)',
-    stroke: state.color || 'var(--edge)',
-    strokeWidth: state.color ? 2.5 : 1.4,
-  })
-  shape('path', 'accent', {
-    d: 'M12 13v17',
-    stroke: color,
-    strokeWidth: 4,
-    strokeLinecap: 'round',
-    pointerEvents: 'none',
-  })
-  shape('path', 'split', { d: 'M1 43H243', stroke: 'var(--line)', pointerEvents: 'none' })
-  const title = n.name || n.kind
-  text('title', 23, 21, clip(title, note ? 9 : 12), { fontSize: 14, fontWeight: 650 })
-  text('sub', width - 10, 21, clip(state.label || note || categories[n.category], 7), {
-    textAnchor: 'end',
-    fontSize: 11,
-    fontWeight: 550,
-    fill: state.color || 'var(--muted)',
-  })
-  const items = []
-  n.ports.forEach((pin, i) => {
-    const right = pin.direction === 'out'
-    const x = right ? width : 0,
-      y = 65 + count[pin.direction]++ * 35
-    const exec = pin.kind === 'exec'
-    const fill = pinColor(pin)
-    const options = { textAnchor: right ? 'end' : 'start' }
-    text('pin' + i, right ? width - 13 : 13, y - (exec ? 0 : 6), clip(pin.name, 8), options)
-    if (!exec)
-      text('type' + i, right ? width - 13 : 13, y + 8, clip(typeName(pin.type, s.catalog), 9), {
-        ...options,
-        fontSize: 10,
-        fill: 'var(--muted)',
-      })
-    const shape = exec ? { tagName: 'path', selector: 'mark' } : { tagName: 'circle', selector: 'mark' }
-    const tip = pin.name + (exec ? '' : ' · ' + typeName(pin.type, s.catalog))
-    items.push({
-      id: keyOf(pin),
-      group: 'fixed',
-      args: { x, y },
-      markup: [shape, { tagName: 'circle', selector: 'hit' }, { tagName: 'title', selector: 'tip' }],
-      attrs: {
-        tip: { text: tip },
-        hit: {
-          magnet: !s.readonly,
-          r: 11,
-          fill: 'transparent',
-          cursor: s.readonly ? 'default' : 'crosshair',
-        },
-        mark: {
-          ...(exec ? { d: 'M-5 -7L7 0L-5 7Z' } : { r: 5.8 }),
-          fill,
-          stroke: 'var(--paper)',
-          strokeWidth: 1.5,
-          pointerEvents: 'none',
-        },
-      },
-    })
-  })
-  return {
-    id: n.id,
-    x: n.at[0],
-    y: n.at[1],
-    width,
-    height,
-    shape: 'rect',
-    markup,
-    attrs,
-    zIndex: 3,
-    ports: { groups: { fixed: { position: 'absolute' } }, items },
-  }
-}
 
 function groupShape(c, nodes) {
   const children = c.members.map((id) => nodes.find((n) => n.id === id))
@@ -229,12 +24,11 @@ function groupShape(c, nodes) {
     zIndex: 0,
     attrs: {
       body: {
+        class: 'bp-group',
         rx: 16,
-        stroke: 'var(--ring)',
-        strokeDasharray: '5 4',
-        strokeWidth: 1,
-        fill: 'var(--mint)',
-        fillOpacity: 0.55,
+        stroke: '#7285b6',
+        strokeWidth: 1.5,
+        fill: '#536da81f',
       },
       label: {
         text: c.name,
@@ -244,7 +38,7 @@ function groupShape(c, nodes) {
         textAnchor: 'start',
         textVerticalAnchor: 'middle',
         fontWeight: 650,
-        fill: 'var(--primary)',
+        fill: '#dce5ff',
       },
     },
   }
@@ -256,8 +50,7 @@ export function setupCanvas(s) {
     container,
     autoResize: true,
     async: false,
-    background: { color: 'var(--soft)' },
-    grid: { visible: true, size: 10, type: 'dot', args: { color: '#95a8a680', thickness: 1 } },
+    grid: 10,
     panning: { enabled: true, eventTypes: ['leftMouseDown', 'mouseWheelDown'] },
     mousewheel: { enabled: true, zoomAtMousePosition: true, minScale: 0.15, maxScale: 2, factor: 1.12 },
     interacting: s.readonly
@@ -273,36 +66,55 @@ export function setupCanvas(s) {
       connectionPoint: 'anchor',
       snap: { radius: 14 },
       connector: curve,
-      createEdge: () =>
-        graph.createEdge({
+      createEdge: ({ sourceCell, sourcePort }) => {
+        const pin = portAt(s.view.nodes.get(sourceCell.id), sourcePort)
+        return graph.createEdge({
           data: { draft: true },
-          attrs: { line: { stroke: 'var(--primary)', strokeWidth: 2, targetMarker: null } },
-        }),
+          attrs: {
+            line: {
+              stroke: pin ? pinColor(pin) : '#e6edf9',
+              strokeWidth: 2.7,
+              strokeDasharray: '6 6',
+              targetMarker: null,
+            },
+          },
+        })
+      },
     },
   })
   graph.use(new MiniMap({ container: $('#minimap'), width: 186, height: 108, padding: 6, scalable: false }))
-  graph.use(
-    new Selection({
-      enabled: true,
-      rubberband: !s.readonly,
-      modifiers: 'shift',
-      multiple: !s.readonly,
-      multipleSelectionModifiers: ['ctrl', 'meta', 'shift'],
-      rubberEdge: false,
-      showNodeSelectionBox: false,
-      showEdgeSelectionBox: false,
-      selectNodeOnMoved: true,
-      content: false,
-      pointerEvents: 'none',
-      movable: !s.readonly,
-    })
-  )
+  const modifiers = ['ctrl', 'meta', 'shift']
+  const selection = new Selection({
+    enabled: true,
+    rubberband: !s.readonly,
+    modifiers: 'shift',
+    multiple: !s.readonly,
+    multipleSelectionModifiers: modifiers,
+    rubberEdge: false,
+    showNodeSelectionBox: false,
+    showEdgeSelectionBox: false,
+    selectNodeOnMoved: true,
+    content: false,
+    pointerEvents: 'none',
+    movable: !s.readonly,
+  })
+  graph.use(selection)
   let updating = false
+  let positions
   function draw() {
     updating = true
     s.view = visibleGraph(s.g, s.layout, s.inside)
+    s.view.links = new Map()
+    for (const n of s.view.nodes.values()) {
+      n.at = [n.at[0] * columnScale, n.at[1]]
+      s.view.links.set(n.id, new Map())
+    }
+    for (const edge of s.view.edges) {
+      for (const [id, key] of [edge.from, edge.to]) s.view.links.get(id).set(key, edge)
+    }
     const nodes = [...s.view.nodes.values()].map((n) => nodeShape(s, n))
     const groups = s.view.groups.map((g) => groupShape(g, nodes))
+    positions = new Map([...groups, ...nodes].map((n) => [n.id, n]))
     // 相邻节点用横向曲线，跨节点和回连的线避开中间节点。分组背景不挡线。
     const detour = {
       name: 'manhattan',
@@ -310,7 +122,7 @@ export function setupCanvas(s) {
         startDirections: ['right'],
         endDirections: ['left'],
         excludeNodes: groups.map((g) => g.id),
-        padding: 6,
+        padding: 14,
         step: 16,
         maxLoopCount: 5000,
       },
@@ -318,8 +130,19 @@ export function setupCanvas(s) {
     const edges = s.view.edges.map((edge, i) => {
       const [from, pin] = edge.from
       const node = s.view.nodes.get(from)
-      const gap = s.view.nodes.get(edge.to[0]).at[0] - node.at[0] - width
-      const around = gap < 0 || gap > width
+      const a = positions.get(from),
+        b = positions.get(edge.to[0])
+      const gap = b.x - a.x - a.width
+      const around =
+        gap <= 14 ||
+        (gap > 228 &&
+          nodes.some(
+            (c) =>
+              c.x > a.x + a.width &&
+              c.x + c.width < b.x &&
+              c.y <= Math.max(a.y + a.height, b.y + b.height) &&
+              c.y + c.height >= Math.min(a.y, b.y)
+          ))
       const color = pinColor(portAt(node, pin))
       const exec = edge.kind === 'exec'
       return {
@@ -329,36 +152,32 @@ export function setupCanvas(s) {
         source: { cell: from, port: pin },
         target: { cell: edge.to[0], port: edge.to[1] },
         router: around ? detour : undefined,
-        connector: around ? { name: 'rounded', args: { radius: 15 } } : curve,
+        connector: around ? { name: 'rounded', args: { radius: 24 } } : curve,
         data: { edgeIndex: i },
         attrs: {
+          wrap: { strokeWidth: 16, vectorEffect: 'non-scaling-stroke' },
           line: {
             stroke: color,
-            strokeWidth: exec ? 2.3 : 1.8,
-            strokeOpacity: exec ? 0.95 : 0.73,
-            targetMarker: exec ? { name: 'block', width: 7, height: 8 } : null,
+            strokeWidth: exec ? 3.2 : 2.7,
+            strokeLinecap: 'round',
+            targetMarker: null,
           },
         },
       }
     })
+    // 重画会替换 X6 节点对象。先清空旧对象，确保同名节点重新获得选中高亮。
+    graph.resetSelection([])
     graph.fromJSON({ nodes: [...groups, ...nodes], edges })
     s.ids = s.ids.filter((id) => graph.getCellById(id))
     graph.resetSelection(s.ids)
     $('#blank-graph').hidden = nodes.length !== 0
-    $('#minimap').hidden = nodes.length < 4
+    $('#minimap').hidden = !s.minimap || !nodes.length
     updating = false
   }
   function states() {
     for (const n of s.view.nodes.values()) {
       const node = graph.getCellById(n.id)
-      const state = nodeState(s, n)
-      node?.attr({
-        body: { stroke: state.color || 'var(--edge)', strokeWidth: state.color ? 2.5 : 1.4 },
-        sub: {
-          text: clip(state.label || caption(s, n) || categories[n.category], 7),
-          fill: state.color || 'var(--muted)',
-        },
-      })
+      node.attr({ content: nodeShape(s, n).attrs.content })
     }
   }
   graph.on('selection:changed', () => {
@@ -370,7 +189,8 @@ export function setupCanvas(s) {
       edge?.getData().edgeIndex
     )
   })
-  graph.on('node:dblclick', ({ node }) => {
+  graph.on('node:dblclick', ({ node, e }) => {
+    if (e.target.closest('button')) return
     if (byID(s.g.composites, node.id)) s.enter(node.id)
     else if (!s.readonly) s.configure(node.id)
   })
@@ -386,15 +206,10 @@ export function setupCanvas(s) {
     if (!moved.includes(node)) moved.push(node)
     const changes = new Map()
     for (const item of moved) {
-      const old =
-        s.view.nodes.get(item.id)?.at ||
-        groupShape(
-          byID(s.g.groups, item.id),
-          [...s.view.nodes.values()].map((n) => nodeShape(s, n))
-        )
+      const old = positions.get(item.id)
       const { x, y } = item.position()
-      const dx = x - (old.x ?? old[0]),
-        dy = y - (old.y ?? old[1])
+      const dx = (x - old.x) / columnScale,
+        dy = y - old.y
       if (!dx && !dy) continue
       for (const child of realIDs(s.g, [item.id])) changes.set(child, [dx, dy])
     }
@@ -429,27 +244,118 @@ export function setupCanvas(s) {
     })
   })
   function zoomLabel() {
-    $('#scale').textContent = Math.round(graph.zoom() * 100) + '%'
+    const scale = graph.zoom()
+    $('#scale').textContent = Math.round(scale * 100) + '%'
+    const spacing = scale * (scale < 0.45 ? 40 : 20)
+    container.style.backgroundSize = spacing + 'px ' + spacing + 'px'
   }
-  graph.on('scale', zoomLabel)
+  // 只在自动取景时跟随面板和窗口大小重新排布视野，保留用户手动缩放或平移后的视角。
+  let framing
+  graph.on('scale', () => {
+    framing = null
+    zoomLabel()
+  })
+  graph.on('translate', ({ tx, ty }) => {
+    framing = null
+    container.style.backgroundPosition = tx + 'px ' + ty + 'px'
+  })
+  // 适应画布和定位节点都以浮窗之外最宽的一段为中心。
+  function space() {
+    const { left, width, height } = container.getBoundingClientRect()
+    const panels = [...$('#workspace').querySelectorAll('aside:not(.docked)')]
+      .map((p) => p.getBoundingClientRect())
+      .filter((r) => r.width)
+      .sort((a, b) => a.left - b.left)
+    let x = 0,
+      free = 0,
+      cursor = 0
+    for (const panel of panels) {
+      if (panel.left - left - cursor > free) {
+        x = cursor
+        free = panel.left - left - cursor
+      }
+      cursor = Math.max(cursor, panel.right - left)
+    }
+    if (width - cursor > free) {
+      x = cursor
+      free = width - cursor
+    }
+    if (free < 280) {
+      x = 0
+      free = width
+    }
+    return { x: x + 22, y: 66, width: free - 44, height: Math.max(80, height - 132) }
+  }
   function fit(initial = false) {
-    if (graph.getNodes().length) graph.zoomToFit({ padding: 42, minScale: 0.16, maxScale: 1 })
-    else graph.translate(40, 40)
-    if (initial && graph.zoom() < 0.73) {
-      const focal = s.steps.find((st) => !st.finishedAt)?.nodeId
-      graph.zoomTo(0.9)
-      const box = graph.getContentArea()
-      graph.translate(
-        40 - box.x * 0.9,
-        Math.max(42, (container.clientHeight - box.height * 0.9) / 2) - box.y * 0.9
+    if (!positions.size) {
+      graph.translate(40, 40)
+      zoomLabel()
+      return
+    }
+    const area = space()
+    const box = graph.getContentArea()
+    let width = box.width,
+      height = box.height,
+      left = area.x
+    let scale = Math.min(1, area.width / width, area.height / height)
+    // 长蓝图初次打开时，先展示能看清文字的前几列。点「显示全部节点」仍可总览全图。
+    if (initial && scale < 0.73) {
+      const nodes = [...positions.values()]
+      const first = nodes.filter((n) => n.x + n.width - box.x <= area.width / 0.76)
+      width = Math.max(1, ...first.map((n) => n.x + n.width - box.x))
+      height = Math.max(1, ...first.map((n) => n.y + n.height - box.y))
+      scale = Math.min(1, area.width / width, Math.max(0.76, area.height / height))
+      const next = Math.min(...nodes.map((n) => n.x - box.x).filter((x) => x > width))
+      // 窗口高度限制缩放时，留足右侧间距，避免只露出下一列的一条边。
+      left = Math.max(area.x, area.x + area.width + 30 - next * scale)
+      left = Math.min(left, area.x + area.width - width * scale)
+    }
+    graph.zoomTo(Math.max(0.15, scale))
+    scale = graph.zoom()
+    graph.translate(
+      Math.max(left, area.x + (area.width - width * scale) / 2) - box.x * scale,
+      area.y + Math.max(0, (area.height - height * scale) / 2) - box.y * scale
+    )
+    const active = initial && s.steps.find((st) => !st.finishedAt)
+    if (active) {
+      const node = [...s.view.nodes.values()].find(
+        (n) => n.id === active.nodeId || n.members?.includes(active.nodeId)
       )
-      if (focal) center(focal)
+      if (node) revealNode(node.id)
     }
     zoomLabel()
+    framing = initial ? 'initial' : 'all'
   }
+  function adjust() {
+    if (framing) fit(framing === 'initial')
+    else if (s.ids.length === 1) revealNode(s.ids[0])
+  }
+  graph.on('resize', adjust)
   function center(id) {
-    const cell = graph.getCellById(id)
-    if (cell) graph.centerCell(cell)
+    const node = positions.get(id)
+    if (!node) return
+    const area = space()
+    const scale = graph.zoom()
+    graph.translate(
+      area.x + area.width / 2 - (node.x + node.width / 2) * scale,
+      area.y + area.height / 2 - (node.y + node.height / 2) * scale
+    )
+  }
+  function revealNode(id) {
+    const node = positions.get(id)
+    if (!node) return
+    const area = space()
+    const rect = container.getBoundingClientRect()
+    const p = graph.localToClient(node.x, node.y)
+    const x = p.x - rect.left,
+      y = p.y - rect.top
+    if (
+      x < area.x - 4 ||
+      x + node.width * graph.zoom() > area.x + area.width + 4 ||
+      y < area.y - 4 ||
+      y + node.height * graph.zoom() > area.y + area.height + 4
+    )
+      center(id)
   }
   function middle() {
     const rect = container.getBoundingClientRect()
@@ -458,9 +364,10 @@ export function setupCanvas(s) {
   }
   function freeSpot() {
     const [x, y] = middle()
+    const width = 342
     let point = [x - width / 2, y - 72]
-    const last = s.view.nodes.get(s.ids.at(-1))
-    if (last) point = [last.at[0] + 315, last.at[1]]
+    const last = positions.get(s.ids.at(-1))
+    if (last) point = [last.x + last.width + 86, last.y]
     const nodes = graph.getNodes()
     while (
       nodes.some((n) => n.getBBox().intersectsWithRect({ x: point[0], y: point[1], width, height: 164 }))
@@ -487,9 +394,18 @@ export function setupCanvas(s) {
     draw,
     states,
     center,
+    revealNode,
+    adjust,
     fit,
     middle,
     freeSpot,
+    toDocument: ([x, y]) => [x / columnScale, y],
+    multi(active) {
+      graph.setRubberbandModifiers(active ? null : 'shift')
+      selection.options.multipleSelectionModifiers = active ? null : modifiers
+      if (active) graph.disablePanning()
+      else graph.enablePanning()
+    },
     select(ids) {
       updating = true
       graph.resetSelection(ids)

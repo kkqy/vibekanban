@@ -54,6 +54,28 @@ const paths = {
   activity: '<path d="M2 12h5l3-9 4 18 3-9h5"/>',
   network:
     '<rect x="9" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="15" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M12 9v3m-6 3v-3h12v3"/>',
+  workflow:
+    '<rect x="3" y="3" width="8" height="6" rx="1"/><rect x="13" y="15" width="8" height="6" rx="1"/><path d="M11 6h6v9M7 9v9h6"/>',
+  cube: '<path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm-9 5 9 5 9-5m-9 5v10M7.5 4.5l9 5V15"/>',
+  expand: '<path d="M4 10V4h6m4 0h6v6M4 14v6h6m10-6v6h-6"/>',
+  fullscreen: '<path d="M4 9V4h5m6 0h5v5M4 15v5h5m11-5v5h-5M4 4l6 6m4 4 6 6"/>',
+  shrink: '<path d="M10 5v5H5m9-5v5h5M5 14h5v5m4 0v-5h5M4 4l6 6m4 4 6 6"/>',
+  cursor: '<path d="M8 4H4v4m7-4h3m3 0h3v4M4 11v3m0 3v3h4M20 12l-10-2 3 10 2-4 4 4 1-1-4-4z"/>',
+  dock: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M15 4v16m-8-8h5m-2-2 2 2-2 2"/>',
+  float:
+    '<rect x="3" y="4" width="18" height="16" rx="1.5"/><rect x="10" y="4" width="11" height="9" rx="1.5"/><path d="m4 19 6-6"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',
+  grid: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>',
+  paste: '<rect x="8" y="3" width="8" height="4" rx="1.5"/><path d="M8 5H5v16h14V5h-3m-7 7h6m-6 4h4"/>',
+  undo: '<path d="M8 4 3 9l5 5M3 9h12a5 5 0 0 1 0 10h-3"/>',
+  redo: '<path d="m16 4 5 5-5 5m5-5H9a5 5 0 0 0 0 10h3"/>',
+  save: '<path d="M4 3h12l5 5v13H3V3h1zm3 0v6h9V3M7 21v-8h10v8"/>',
+  minus: '<path d="M5 12h14"/>',
+  left: '<path d="M20 12H4m7-7-7 7 7 7"/>',
+  branch: '<path d="m5 12 7-7 7 7-7 7-7-7Zm14 0h3M2 12h3m7 7v2h7M12 5V3h7"/>',
+  braces:
+    '<path d="M9 3H8a2 2 0 0 0-2 2v4q0 3-3 3 3 0 3 3v4a2 2 0 0 0 2 2h1M15 3h1a2 2 0 0 1 2 2v4q0 3 3 3-3 0-3 3v4a2 2 0 0 1-2 2h-1"/>',
   layers: '<path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/>',
 }
 

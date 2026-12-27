@@ -13,6 +13,7 @@ import {
   post,
   projectPath,
   badge,
+  option,
 } from '../ui.js'
 import { icon } from '../icons.js'
 import {
@@ -34,35 +35,94 @@ const drafts = new Map()
 const snap = (g) => JSON.stringify(g)
 
 function structure(s) {
-  const tabs = s.readonly ? ['步骤', '变量'] : ['节点', '变量']
+  const steps = s.readonly ? '执行步骤' : '节点库'
+  const right = s.readonly ? '执行详情' : '节点属性'
+  const glyph = s.readonly ? 'activity' : 'layers'
+  const back = s.readonly ? '返回执行记录' : '返回蓝图列表'
+  const tool = (action, name, image, attr = '') =>
+    button(
+      action,
+      `<span>${name}</span>`,
+      image,
+      'studio-tool',
+      `title="${name}" aria-label="${name}" ${attr}`
+    )
+  const panelHead = (name, image, side) => `<div class="side-head">
+    <div class="panel-grip"><b>${icon(image, 17)}${name}</b><i class="bp-grip"></i></div>
+    ${iconButton('dock', '停靠面板', 'dock')}${iconButton(side, '关闭面板', 'close')}
+  </div>`
   return `<div class="studio-bar">
- ${actionLink(s.readonly ? 'history' : 'blueprints', s.readonly ? '执行记录' : '蓝图', 'list', 'btn compact')}
- <div class="graph-title"><div class="row"><h1></h1><span id="enabled"></span><b id="dirty"></b></div><div id="version"></div></div>
- <span class="space"></span><div id="studio-actions" class="actions wrap"></div>
- </div>
- <div id="workspace" class="workspace">
- <aside id="library" aria-label="${s.readonly ? '步骤和变量' : '节点和变量'}">
- <div class="tabs">${tabs.map((name, i) => button('side', name, '', '', `aria-pressed="${!i}" data-panel="${i}"`)).join('')}${iconButton('left', '收起侧栏', 'close')}</div>
- <div id="${s.readonly ? 'timeline' : 'palette'}" class="side-scroll"></div><div id="variables" class="side-scroll stack" hidden></div></aside>
- <section id="viewport" aria-label="蓝图画布">
- <div id="graph"></div><div id="minimap" aria-hidden="true"></div>
- <div class="zoom-tools floating">
- ${iconButton('left', s.readonly ? '查看步骤' : '节点库', 'layers')}
- ${s.readonly ? '' : iconButton('add', '添加节点', 'plus') + iconButton('undo', '撤销', 'history') + iconButton('redo', '重做', 'refresh') + iconButton('paste', '粘贴', 'copy')}
- <button data-do="zoom-out" class="icon-btn" aria-label="缩小">−</button>
- <button data-do="zoom-reset" id="scale" title="恢复原始大小">100%</button>
- <button data-do="zoom-in" class="icon-btn" aria-label="放大">＋</button>
- ${iconButton('fit', '显示全部节点', 'board')}${iconButton('right', s.readonly ? '执行详情' : '节点属性', 'settings')}
- </div>
- <div id="breadcrumb" class="floating" hidden></div>
- <div id="blank-graph" hidden>${icon('network', 38)}<h2>${s.readonly ? '没有可显示的节点' : '从一个事件开始'}</h2>
- ${s.readonly ? '' : '<p>从左侧选择节点，或双击空白处添加。</p>' + button('add', '添加节点', 'plus', 'btn primary')}</div>
- <div id="issues" class="floating" hidden></div>
- </section>
- <aside id="inspector" aria-label="${s.readonly ? '执行详情' : '节点属性'}">
- <div class="row spread side-head"><b>${s.readonly ? '执行详情' : '属性'}</b>${iconButton('right', '收起属性', 'close')}</div>
- <div id="inspection" class="side-scroll stack"></div></aside>
- </div>`
+   <a class="studio-back" href="#${s.readonly ? 'history' : 'blueprints'}" aria-label="${back}" title="${back}">${icon('left', 17)}<span>${icon('workflow', 19)}</span></a>
+   <div class="graph-title"><div class="row"><h1></h1><span id="enabled"></span><b id="dirty"></b></div><div id="version"></div></div>
+   <div id="studio-actions" class="actions wrap"></div>
+  </div>
+  <div class="studio-tools" role="group" aria-label="蓝图工具">
+    ${tool('side', steps, glyph, 'aria-pressed="false" data-panel="0" aria-controls="library"')}
+    ${tool('side', '变量', 'cube', 'aria-pressed="false" data-panel="1" aria-controls="library"')}
+    ${tool('right', right, 'list', 'aria-pressed="false" aria-controls="inspector"')}
+    ${s.readonly ? '' : `<a class="studio-tool" href="#history?blueprintId=${esc(s.bid)}" title="执行记录" aria-label="执行记录">${icon('clock', 17)}<span>执行记录</span></a>`}
+    <div class="space"></div>
+    ${tool('fullscreen', '网页全屏', 'fullscreen', 'aria-pressed="false"')}
+  </div>
+  <div id="workspace" class="workspace">
+    <aside id="library" aria-label="${steps}">
+      ${panelHead(steps, glyph, 'left')}
+      <div id="${s.readonly ? 'timeline' : 'palette'}" class="side-scroll"></div>
+      <div id="variables" class="side-scroll stack" hidden></div>
+    </aside>
+    <section id="viewport" aria-label="蓝图画布">
+      <div id="graph"></div><div id="minimap" aria-hidden="true" hidden></div>
+      <div class="canvas-top">
+        ${
+          s.readonly
+            ? ''
+            : `<div class="edit-tools floating" role="group" aria-label="编辑操作">
+          ${iconButton('add', '添加节点', 'plus')}
+          ${iconButton('undo', '撤销', 'undo')}${iconButton('redo', '重做', 'redo')}<i></i>
+          ${tool('multi', '多选', 'cursor', 'aria-pressed="false"')}
+          ${tool('group', '分组', 'layers')}
+          ${tool('copy-nodes', '复制', 'copy')}
+          ${tool('paste', '粘贴', 'paste')}
+          ${tool('delete-nodes', '删除', 'trash')}
+        </div>`
+        }
+        <div id="breadcrumb" class="floating" hidden></div>
+      </div>
+      <div class="zoom-tools floating" role="group" aria-label="视图控制">
+        ${iconButton('zoom-out', '缩小', 'minus')}
+        <button data-do="zoom-reset" id="scale" title="恢复原始大小">100%</button>
+        ${iconButton('zoom-in', '放大', 'plus')}<i></i>
+        ${iconButton('fit', '显示全部节点', 'expand')}
+        ${iconButton('minimap', '缩略图', 'grid', 'aria-pressed="false" aria-controls="minimap"')}
+        ${iconButton('help', '画布说明', 'info', 'aria-expanded="false" aria-controls="canvas-help"')}
+      </div>
+      <div id="canvas-help" class="floating" hidden>
+        <b>画布操作</b>
+        <p>拖动空白处平移，滚轮缩放。点击节点查看详情。</p>
+        ${s.readonly ? '' : '<p>双击空白处添加节点，双击节点编辑配置。拖出引脚可连接或添加匹配的节点。</p><p>按住 Shift 拖动框选，按 Delete 删除所选内容。</p>'}
+        <div><i class="pin exec"></i> 白色箭头决定执行顺序</div>
+        <div><i class="pin"></i> 彩色引脚传递数据，方形表示数组</div>
+      </div>
+      <div class="jump">${icon('target', 16)}<select name="locate" aria-label="定位节点"></select></div>
+      <div id="blank-graph" hidden>${icon('workflow', 38)}<h2>${s.readonly ? '没有可显示的节点' : '从一个事件开始'}</h2>
+       ${s.readonly ? '' : '<p>打开节点库，或双击空白处添加节点。</p>' + button('add', '添加节点', 'plus', 'btn primary')}</div>
+      <div id="issues" hidden></div>
+    </section>
+    <aside id="inspector" aria-label="${right}">
+      ${panelHead(right, 'list', 'right')}
+      <div id="inspection" class="side-scroll stack"></div>
+    </aside>
+  </div>`
+}
+
+function editTools(s) {
+  if (s.readonly) return
+  $('.edit-tools [data-do=undo]').disabled = !s.undo.length
+  $('.edit-tools [data-do=redo]').disabled = !s.redo.length
+  $('.edit-tools [data-do=paste]').disabled = !s.clip
+  $('.edit-tools [data-do=copy-nodes]').disabled = !s.ids.length
+  $('.edit-tools [data-do=delete-nodes]').disabled = !s.ids.length && s.edge == null
+  $('.edit-tools [data-do=group]').disabled = s.ids.length < 2 || !s.ids.every((id) => byID(s.g.nodes, id))
 }
 
 function header(s) {
@@ -71,7 +131,7 @@ function header(s) {
   $('.graph-title h1').textContent = h.name
   $('#enabled').innerHTML = s.readonly
     ? badge(s.detail.run.status)
-    : `<small>${h.enabled ? '已启用' : '已停用'}</small>`
+    : `<small class="${h.enabled ? 'is-enabled' : ''}">${h.enabled ? '已启用' : '已停用'}</small>`
   const status = $('#version')
   status.classList.toggle('pending', pending)
   if (s.readonly) {
@@ -120,10 +180,8 @@ function header(s) {
         `data-id="${h.id}"`
       ) +
       button('validate', '检查', 'check', 'btn compact') +
-      button('save', '保存蓝图', 'check', 'btn primary compact')
-    $('[data-do=undo]').disabled = !s.undo.length
-    $('[data-do=redo]').disabled = !s.redo.length
-    $('[data-do=paste]').disabled = !s.clip
+      button('save', '保存蓝图', 'save', 'btn primary compact')
+    editTools(s)
   }
   const inside = byID(s.g.composites, s.inside)
   $('#breadcrumb').hidden = !inside
@@ -169,19 +227,77 @@ async function liveState(s) {
   s.live = await live
   if (s.readonly && (s.version !== s.head.activeVersion || s.detail.run.finishedAt)) s.live = []
 }
-function setSide(s, index) {
-  const library = $('#library')
-  const tabs = library.querySelectorAll('[data-do=side]')
-  tabs.forEach((el, i) => el.setAttribute('aria-pressed', Number(index) === i))
-  library.querySelector('.side-scroll').hidden = Number(index) !== 0
-  $('#variables').hidden = Number(index) !== 1
-}
 function reveal(panel, show) {
-  const el = $('#workspace')
-  if (show == null) el.classList.toggle('with-' + panel)
-  else el.classList.toggle('with-' + panel, show)
-  if (el.classList.contains('with-' + panel) && window.innerWidth < 880)
-    el.classList.remove('with-' + (panel === 'left' ? 'right' : 'left'))
+  const workspace = $('#workspace')
+  const open = show ?? !workspace.classList.contains('with-' + panel)
+  workspace.classList.toggle('with-' + panel, open)
+  if (open && window.innerWidth < 880)
+    workspace.classList.remove('with-' + (panel === 'left' ? 'right' : 'left'))
+  for (const tab of document.querySelectorAll('.studio-tools [data-do=side]')) {
+    const current = tab.dataset.panel === ($('#variables').hidden ? '0' : '1')
+    tab.setAttribute('aria-pressed', current && workspace.classList.contains('with-left'))
+  }
+  $('.studio-tools [data-do=right]').setAttribute('aria-pressed', workspace.classList.contains('with-right'))
+}
+
+function setSide(panel) {
+  const variables = panel === '1'
+  const tab = $('.studio-tools [data-panel="' + panel + '"]')
+  const open = tab.getAttribute('aria-pressed') !== 'true'
+  $('#library').setAttribute('aria-label', tab.title)
+  $('#library .panel-grip b').innerHTML = tab.innerHTML
+  $('#library .side-scroll').hidden = variables
+  $('#variables').hidden = !variables
+  reveal('left', open)
+}
+
+function dock(panel) {
+  const docked = panel.classList.toggle('docked')
+  const btn = panel.querySelector('[data-do=dock]')
+  const label = docked ? '浮动面板' : '停靠面板'
+  btn.title = label
+  btn.setAttribute('aria-label', label)
+  btn.innerHTML = icon(docked ? 'float' : 'dock')
+}
+
+function setupPanels(s) {
+  const workspace = $('#workspace')
+  for (const panel of workspace.querySelectorAll('aside')) {
+    panel.querySelector('[data-do=dock]').onclick = () => dock(panel)
+    const grip = panel.querySelector('.panel-grip')
+    grip.onpointerdown = (e) => {
+      if (panel.classList.contains('docked') || window.innerWidth < 880) return
+      const x = panel.offsetLeft - e.clientX,
+        y = panel.offsetTop - e.clientY
+      grip.setPointerCapture(e.pointerId)
+      grip.onpointermove = (ev) => {
+        panel.style.setProperty('--panel-x', x + ev.clientX + 'px')
+        panel.style.setProperty('--panel-y', y + ev.clientY + 'px')
+      }
+      grip.onlostpointercapture = () => {
+        grip.onpointermove = null
+      }
+    }
+  }
+  if (s.readonly && window.innerWidth >= 880) {
+    dock($('#inspector'))
+    reveal('right', true)
+  }
+  const locate = $('.jump select')
+  locate.onchange = () => {
+    s.focus(locate.value)
+    locate.value = ''
+  }
+}
+
+function fullscreen() {
+  const active = $('#workspace').classList.toggle('fullscreen')
+  const el = $('[data-do=fullscreen]')
+  const label = active ? '退出网页全屏' : '网页全屏'
+  el.title = label
+  el.setAttribute('aria-pressed', active)
+  el.setAttribute('aria-label', label)
+  el.innerHTML = icon(active ? 'shrink' : 'fullscreen', 17) + '<span>' + label + '</span>'
 }
 
 async function describe(s, graph) {
@@ -216,13 +332,16 @@ export async function openStudio(root, page, id, tab, data) {
     ...(draft || {}),
   }
   root.innerHTML = structure(s)
-  if (window.innerWidth >= 880) reveal('right', true)
-  if (window.innerWidth >= 1080) reveal('left', true)
+  setupPanels(s)
   const [layout] = await Promise.all([describe(s, s.g), liveState(s)])
   s.layout = layout
   function draw(fit = false, menu = false) {
     if (!byID(s.g.composites, s.inside)) s.inside = null
     s.canvas.draw()
+    const locate = $('.jump select')
+    locate.innerHTML =
+      option('', '定位节点') + s.g.nodes.map((n) => option(n.id, s.layout[n.id]?.name || n.kind)).join('')
+    locate.disabled = !s.g.nodes.length
     if (fit) s.canvas.fit(true)
     if (!readonly && menu) renderPalette(s)
     if (readonly) timeline(s)
@@ -240,8 +359,17 @@ export async function openStudio(root, page, id, tab, data) {
       timeline(s)
     }
     $('#inspection').scrollTop = 0
-    if (ids.length || edge != null) reveal('right', true)
+    if (ids.length || edge != null) {
+      if (!s.multi || window.innerWidth >= 880) reveal('right', true)
+    } else if (!readonly && !$('#inspector').classList.contains('docked')) reveal('right', false)
+    editTools(s)
     inspect(s)
+    if (ids.length === 1 && !s.multi) s.canvas.revealNode(ids[0])
+  }
+  s.added = (id, pos) => {
+    if (window.innerWidth < 880) reveal('left', false)
+    if (pos) s.canvas.revealNode(id)
+    else s.canvas.center(id)
   }
   s.selected = selected
   s.enter = (id) => {
@@ -358,18 +486,43 @@ export async function openStudio(root, page, id, tab, data) {
   }
   const actions = {
     ...inspectActions(s),
-    left: () => reveal('left'),
-    right: () => reveal('right'),
-    side: ({ panel }) => setSide(s, panel),
+    left: () => {
+      reveal('left', false)
+      s.canvas.adjust()
+    },
+    right: () => {
+      reveal('right')
+      s.canvas.adjust()
+    },
+    side: ({ panel }) => {
+      setSide(panel)
+      s.canvas.adjust()
+    },
+    fullscreen,
+    multi: () => {
+      s.multi = !s.multi
+      s.canvas.multi(s.multi)
+      $('[data-do=multi]').setAttribute('aria-pressed', s.multi)
+    },
+    minimap: () => {
+      s.minimap = !s.minimap
+      $('#minimap').hidden = !s.minimap || !s.view.nodes.size
+      $('[data-do=minimap]').setAttribute('aria-pressed', s.minimap)
+    },
+    help: () => {
+      const box = $('#canvas-help')
+      box.hidden = !box.hidden
+      $('[data-do=help]').setAttribute('aria-expanded', !box.hidden)
+    },
     'variable-new': () => variableForm(s),
     'variable-config': ({ id }) => variableForm(s, id),
     'variable-live': ({ id }) => liveForm(s, id),
-    'variable-add': ({ id }) => showPicker(s, s.canvas.middle(), null, id),
+    'variable-add': ({ id }) => showPicker(s, null, null, id),
     'zoom-in': () => s.canvas.graph.zoom(0.12, { maxScale: 2 }),
     'zoom-out': () => s.canvas.graph.zoom(-0.12, { minScale: 0.15 }),
     'zoom-reset': () => s.canvas.graph.zoomTo(1),
     fit: () => s.canvas.fit(),
-    add: () => showPicker(s, s.canvas.middle()),
+    add: () => showPicker(s),
     undo: () => history(s.undo, s.redo),
     redo: () => history(s.redo, s.undo),
     'copy-nodes': () => {
@@ -412,7 +565,10 @@ export async function openStudio(root, page, id, tab, data) {
   }
   s.key = (e) => {
     if (e.key === 'Escape') {
-      closePicker()
+      if ($('#node-picker')) closePicker()
+      else if (!$('#canvas-help').hidden) actions.help()
+      else if (s.multi) actions.multi()
+      else if ($('#workspace').classList.contains('fullscreen')) fullscreen()
       return true
     }
     if (readonly) return false

@@ -15,19 +15,20 @@ import {
 import { icon } from '../icons.js'
 import { typeName, summary, definition } from '../fields.js'
 import { properties, compatible, connect } from './document.js'
+import { cardLayout, nodeIcon } from './cards.js'
 
 const sections = {
-  事件入口: ['bolt', 'event'],
-  任务和交互: ['inbox', 'action'],
-  控制流程: ['network', 'action'],
-  代理和工具: ['robot', 'action'],
-  触发操作: ['play', 'action'],
-  变量: ['layers', 'variable'],
-  项目和文件: ['folder', 'function'],
-  常量: ['flag', 'constant'],
-  计算与数组: ['blocks', 'function'],
-  读取属性: ['list', 'function'],
-  构造结构体: ['layers', 'function'],
+  事件入口: 'event',
+  任务和交互: 'action',
+  控制流程: 'action',
+  代理和工具: 'action',
+  触发操作: 'action',
+  变量: 'variable',
+  项目和文件: 'function',
+  常量: 'constant',
+  计算与数组: 'function',
+  读取属性: 'function',
+  构造结构体: 'function',
 }
 function defaultValue(type) {
   if (type.endsWith('[]')) return []
@@ -143,13 +144,16 @@ function library(list, open = []) {
     if (!groups.has(o.group)) groups.set(o.group, [])
     groups.get(o.group)
       .push(`<button type="button" draggable="true" class="palette-item" data-index="${i}" title="${esc(o.name)}">
- <span class="pin-kind ${sections[o.group][1]}"></span><span>${esc(o.name)}${o.join ? `<small>${esc(o.join.name)}${o.join.type ? ' · ' + esc(typeName(o.join.type)) : ''}</small>` : ''}</span></button>`)
+ <span class="palette-symbol bp-${sections[o.group]}">${nodeIcon(o.kind)}</span><span>${esc(o.name)}${o.join ? `<small>${esc(o.join.name)}${o.join.type ? ' · ' + esc(typeName(o.join.type)) : ''}</small>` : ''}</span></button>`)
   }
   return (
     [...groups]
       .map(
-        ([name, buttons]) => `<details class="palette-group" ${open.includes(name) ? 'open' : ''}>
- <summary>${icon(sections[name][0], 16)}${name}${icon('down', 13)}</summary>${buttons.join('')}</details>`
+        ([
+          name,
+          buttons,
+        ]) => `<details class="palette-group" data-kind="${['event', 'action'].includes(sections[name]) ? 'flow' : 'data'}" ${open.includes(name) ? 'open' : ''}>
+ <summary>${name}${icon('down', 13)}</summary><div class="palette-options">${buttons.join('')}</div></details>`
       )
       .join('') || '<p class="hint">没有可连接的节点</p>'
   )
@@ -158,6 +162,9 @@ function bindSearch(box, items, add) {
   const input = box.querySelector('input[type=search]')
   function update() {
     const term = input.value.trim().toLowerCase()
+    const tabs = box.querySelector('.palette-tabs')
+    const current = tabs?.querySelector('[aria-pressed=true]')?.dataset.kind
+    if (tabs) tabs.hidden = !!term
     for (const group of box.querySelectorAll('details')) {
       const buttons = [...group.querySelectorAll('button')]
       for (const btn of buttons)
@@ -165,15 +172,24 @@ function bindSearch(box, items, add) {
           !btn.textContent.toLowerCase().includes(term) &&
           !items[btn.dataset.index].kind.includes(term) &&
           !group.querySelector('summary').textContent.includes(term)
-      group.hidden = !buttons.some((b) => !b.hidden)
+      group.hidden = !term && current ? current !== group.dataset.kind : !buttons.some((b) => !b.hidden)
       if (term) group.open = true
     }
+    box.querySelector('.no-results').hidden = !term || !!box.querySelector('details:not([hidden])')
   }
   input.oninput = update
+  for (const btn of box.querySelectorAll('.palette-tabs button')) {
+    btn.onclick = () => {
+      for (const tab of btn.parentElement.children) tab.setAttribute('aria-pressed', btn === tab)
+      update()
+      box.scrollTop = 0
+    }
+  }
   input.onkeydown = (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Escape' && box.id === 'node-picker') closePicker()
+    if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault()
-      box.querySelector('button[data-index]:not([hidden])')?.click()
+      box.querySelector('details[open]:not([hidden]) button[data-index]:not([hidden])')?.click()
     }
   }
   box.onclick = (e) => {
@@ -188,7 +204,7 @@ function bindSearch(box, items, add) {
     }
   }
 }
-const search = `<label class="search">${icon('search', 15)}<input placeholder="搜索节点" type="search" aria-label="搜索节点" autocomplete="off"></label>`
+const search = `<label class="search">${icon('search', 15)}<input placeholder="搜索节点" type="search" aria-label="搜索节点" autocomplete="off"></label><p class="hint no-results" hidden>没有找到匹配的节点</p>`
 
 export function renderPalette(s) {
   const box = $('#palette')
@@ -196,12 +212,19 @@ export function renderPalette(s) {
   const scroll = box.scrollTop
   const open = box.childElementCount
     ? [...box.querySelectorAll('details[open] summary')].map((x) => x.textContent.trim())
-    : ['事件入口', '任务和交互']
+    : ['事件入口', '任务和交互', '变量', '常量', '项目和文件']
   const items = palette(s)
-  box.innerHTML = search + library(items, open)
+  const data = !!box.querySelector('.palette-tabs [data-kind=data][aria-pressed=true]')
+  box.innerHTML =
+    `<div class="palette-tabs" role="group" aria-label="节点分类">
+    <button type="button" data-kind="flow" aria-pressed="${!data}">${icon('workflow', 16)}流程</button>
+    <button type="button" data-kind="data" aria-pressed="${data}">${icon('braces', 16)}数据</button>
+  </div>` +
+    search +
+    library(items, open)
   bindSearch(box, items, (item) => addNode(s, item))
   box.querySelector('input').value = input
-  if (input) box.querySelector('input').oninput()
+  box.querySelector('input').oninput()
   box.scrollTop = scroll
 }
 
@@ -220,7 +243,8 @@ export async function showPicker(s, pos, tail, variableId) {
     search +
     '<div class="pick-list"><small>正在加载…</small></div>'
   holder.append(popup)
-  const p = s.canvas.graph.localToClient(pos[0], pos[1])
+  const [x, y] = pos || s.canvas.middle()
+  const p = s.canvas.graph.localToClient(x, y)
   popup.style.left = Math.max(6, Math.min(p.x - rect.left, rect.width - popup.offsetWidth - 8)) + 'px'
   popup.style.top = Math.max(6, Math.min(p.y - rect.top, rect.height - 400)) + 'px'
   popup.querySelector('button').onclick = closePicker
@@ -231,9 +255,9 @@ export async function showPicker(s, pos, tail, variableId) {
     const graph = { ...blankGraph(), nodes, variables: s.g.variables }
     const layout = await post(projectPath('ports'), { graph })
     items = items.flatMap((o, i) =>
-      layout[i].ports
-        .filter((p) => compatible(tail.pin, p) && !(o.reader && p.direction === 'in'))
-        .map((join) => ({ ...o, join }))
+      cardLayout(layout[i])
+        .pins.filter(({ pin }) => compatible(tail.pin, pin) && !(o.reader && pin.direction === 'in'))
+        .map(({ pin, x, y }) => ({ ...o, join: pin, offset: [x, y] }))
     )
   }
   if (!popup.isConnected) return
@@ -246,9 +270,10 @@ export async function showPicker(s, pos, tail, variableId) {
 }
 
 export async function addNode(s, item, pos, tail) {
-  const id = uid(),
-    at = pos || s.canvas.freeSpot()
-  if (tail && tail.pin.direction === 'in') at[0] -= 242
+  const id = uid()
+  const [x, y] = pos || s.canvas.freeSpot()
+  // 从任意方向拉线时，都让选中的引脚落在松手位置。
+  const at = s.canvas.toDocument(tail ? [x - item.offset[0], y - item.offset[1]] : [x, y])
   const node = { id, kind: item.kind, at, config: structuredClone(item.config) }
   const extra = []
   if (item.reader) {
@@ -270,7 +295,7 @@ export async function addNode(s, item, pos, tail) {
       },
       [id]
     )
-    if (!pos) s.canvas.center(id)
+    s.added(id, pos)
     if (['constant', 'mcp.call'].includes(item.kind)) s.configure(id)
   } catch (err) {
     toast(err.message, true)

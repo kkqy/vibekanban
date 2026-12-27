@@ -18,6 +18,26 @@ const {
 const data = (id, direction, type = 'text') => ({ id, name: id, direction, kind: 'data', type })
 const edge = (from, to) => ({ kind: 'data', from, to })
 
+test('组合只给同侧可见的重名分支编号，保留原始名称和内部连线目标', () => {
+  const ports = ['a', 'b', 'c'].map((id) => ({
+    id,
+    direction: 'out',
+    kind: 'exec',
+    name: '失败',
+    hidden: id === 'b',
+    targets: [[id, 'fail']],
+  }))
+  const group = { id: 'group', members: ['a', 'b', 'c'], ports }
+  const g = normalize({ nodes: group.members.map((id) => ({ id, at: [0, 0] })), composites: [group] })
+  const shown = visibleGraph(g, {}).nodes.get(group.id).ports
+  assert.deepEqual(
+    shown.map((p) => p.name),
+    ['失败 1', '失败 2']
+  )
+  assert.deepEqual(shown[1].targets, [['c', 'fail']])
+  assert.equal(ports[2].name, '失败')
+})
+
 test('合并输入只合并外观，展开后仍有两份独立的真实连线与默认值', () => {
   const group = { id: 'pair', name: '测试和审查', members: ['a', 'b'], ports: [] }
   const g = normalize({ nodes: ['a', 'b', 'source'].map((id) => ({ id, at: [0, 0] })), composites: [group] })

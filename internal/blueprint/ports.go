@@ -88,14 +88,14 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		d.Category = "action"
 		exec("in", "in", "执行")
 	}
-	next := func() { exec("out", "next", "继续") }
+	success := func() { exec("out", "next", "成功") }
 	value := func(typ string) { output("value", "值", typ) }
 	typ := n.Str("type")
 	item := n.Str("itemType")
 	switch n.Kind {
 	case "event.task":
 		d.Category = "event"
-		next()
+		exec("out", "next", "继续")
 		if Events[n.Str("event")] == "" {
 			return d, fmt.Errorf("请选择任务事件")
 		}
@@ -107,10 +107,11 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		emit := n.Kind == "operation.emit"
 		if emit {
 			action()
+			success()
 		} else {
 			d.Category = "event"
+			exec("out", "next", "继续")
 		}
-		next()
 		op, ok := c.Operation(n.Str("operationId"))
 		if !ok || emit && op.Target != "project" {
 			return d, fmt.Errorf("请选择当前项目的操作")
@@ -137,7 +138,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		write := n.Kind == "variable.set"
 		if write {
 			action()
-			next()
+			success()
 		} else {
 			d.Category = "variable"
 		}
@@ -231,7 +232,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		}
 	case "task.create", "task.edit", "task.archive", "task.restore", "task.delete":
 		action()
-		next()
+		success()
 		if n.Kind != "task.create" {
 			input("task", "目标任务", "task")
 		}
@@ -269,7 +270,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		for i := range count {
 			exec("in", fmt.Sprintf("in%d", i), fmt.Sprintf("输入 %d", i+1))
 		}
-		next()
+		exec("out", "next", "继续")
 	case "foreach":
 		action()
 		input("items", "数组", item+"[]")
@@ -280,7 +281,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 
 	case "agent.call":
 		action()
-		next()
+		success()
 		input("agent", "代理", "agent", Values{"resolve": "projectAgent"})
 		input("model", "模型", "text")
 		input("prompt", "提示词", "text")
@@ -297,7 +298,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		output("sessionId", "会话标识", "text")
 	case "mcp.call":
 		action()
-		next()
+		success()
 		in, _ := n.Config["inputSchema"].(Values)
 		properties, _ := in["properties"].(Values)
 		bindings := Decode[map[string]string](n.Config["inputTypes"])
@@ -320,11 +321,11 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		output("raw", "原始结果", "text")
 	case "ui.show":
 		action()
-		next()
+		success()
 		input("text", "内容", "text", "")
 	case "ui.input", "ui.choose":
 		action()
-		next()
+		success()
 		exec("out", "cancel", "取消")
 		input("prompt", "提示语", "text", "")
 		if n.Kind == "ui.input" {

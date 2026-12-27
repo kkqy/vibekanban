@@ -25,7 +25,7 @@ import { summary, typeName, providerCapabilities } from '../fields.js'
 import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
 import { connect, keyOf, pair, same, source, portAt, compatible } from './document.js'
-import { pinColor } from './canvas.js'
+import { pinColor } from './cards.js'
 import { ruleForm, boundaryForm, groupForm } from './config.js'
 import { icon } from '../icons.js'
 
@@ -107,7 +107,7 @@ function pinRow(s, n, p) {
   const linkedElsewhere = !from && s.inside && input && source(s.g, actual[0])
   const meta = n.kind === 'mcp.call' && input ? n.config.inputSchema?.properties?.[p.id] : null
   return `<div class="pin-row">
- <div class="row"><span class="pin ${p.kind}" style="--pin:${pinColor(p)}"></span><b>${esc(p.name)}</b>
+ <div class="row"><span class="pin ${p.kind}${p.type?.endsWith('[]') ? ' array' : ''}" style="--pin:${pinColor(p)}"></span><b>${esc(p.name)}</b>
  <small>${p.kind === 'exec' ? '执行线' : esc(typeName(p.type, s.catalog))}</small><div class="space"></div>
  ${!s.readonly && !(one && edges.length) ? iconButton('link', '连接' + p.name, 'network', attr) : ''}</div>
  ${p.targets ? `<small>${esc(p.targets.map((t) => title(s, t[0])).join('、'))}</small>` : ''}
@@ -116,11 +116,16 @@ function pinRow(s, n, p) {
 }
 
 function ports(s, n) {
-  return ['in', 'out']
-    .map((dir) => {
-      const pins = n.ports.filter((p) => p.direction === dir)
+  return [
+    ['exec', 'in', '执行入口'],
+    ['exec', 'out', '执行出口'],
+    ['data', 'in', '数据输入'],
+    ['data', 'out', '数据输出'],
+  ]
+    .map(([kind, dir, label]) => {
+      const pins = n.ports.filter((p) => p.kind === kind && p.direction === dir)
       return pins.length
-        ? `<div class="port-list"><h4>${dir === 'in' ? '输入' : '输出'}</h4>${pins.map((p) => pinRow(s, n, p)).join('')}</div>`
+        ? `<div class="port-list"><h4>${label}</h4>${pins.map((p) => pinRow(s, n, p)).join('')}</div>`
         : ''
     })
     .join('')
@@ -204,10 +209,8 @@ export function inspect(s) {
     }
   } else if (s.readonly) html = overview(s)
   else
-    html = `<h3>节点属性</h3><p class="hint">选择节点查看输入和输出。双击节点编辑配置，从引脚拖到空白处添加匹配的节点。</p>
- <div class="helper"><p><kbd>Shift</kbd> + 拖动可框选</p><p>拖动空白处平移，滚轮缩放</p>
- <p>执行线 ${icon('play', 14)} 决定先后</p><p>数据线 <i class="pin"></i> 传递取值</p></div>
- ${s.g.nodes.length ? select('locate', '定位节点', option('', '选择节点') + s.g.nodes.map((n) => option(n.id, title(s, n.id))).join('')) : ''}
+    html = `<h3>${esc(s.head.name)}</h3><p class="hint">选择节点查看输入和输出，双击节点编辑配置。</p>
+    <div class="helper"><p>${s.g.nodes.length} 个节点 · ${s.g.edges.length} 条连线 · ${s.g.variables.length} 个变量</p></div>
  ${actionLink('operations', '管理操作', 'bolt', 'text-btn')}${actionLink('types', '管理类型', 'blocks', 'text-btn')}
  ${s.head.busy ? actionLink('history?blueprintId=' + s.bid, '查看正在运行的执行', 'activity', 'text-btn') : ''}`
   const open = [...host.querySelectorAll('details[open] summary')].map((el) => el.textContent)
@@ -216,11 +219,6 @@ export function inspect(s) {
     if (open.includes(el.querySelector('summary')?.textContent)) el.open = true
   host.scrollTop = offset
   if ($('#step-output')) stepDetails(s, $('#step-output'), offset, open)
-  const locate = host.querySelector('[name=locate]')
-  if (locate)
-    locate.onchange = () => {
-      if (locate.value) s.focus(locate.value)
-    }
   const visit = host.querySelector('[name=visit]')
   if (visit) visit.onchange = () => s.chooseStep(Number(visit.value))
 }
@@ -309,7 +307,7 @@ async function stepDetails(s, holder, offset, open) {
 export function timeline(s) {
   const host = $('#timeline')
   const scroll = host.scrollTop
-  host.innerHTML = `<div class="row spread"><b>执行步骤</b><small>${s.steps.length} 次到达</small></div>
+  host.innerHTML = `<small>共 ${s.steps.length} 次到达</small>
  ${s.steps
    .map(
      (
@@ -332,7 +330,7 @@ export function inspectActions(s) {
     )
   return {
     configure: () => s.configure(s.ids[0]),
-    rule: ({ pin }) => ruleForm(s, s.ids[0], portAt(node(), pin)),
+    rule: ({ pin, id = s.ids[0] }) => ruleForm(s, id, portAt(s.view.nodes.get(id), pin)),
     link: ({ pin }) => wire(s, node(), portAt(node(), pin)),
     unlink: ({ edge }) =>
       s.change(

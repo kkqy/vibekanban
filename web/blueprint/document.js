@@ -70,12 +70,19 @@ export function visibleGraph(g, layout, inside) {
       if (!members.length) continue
       const at = [Math.min(...members.map((n) => n.at[0])), Math.min(...members.map((n) => n.at[1]))]
       for (const n of members) wrappers.set(n.id, c)
+      const ports = c.ports.filter((p) => !p.hidden)
+      const branches = ports.filter((p) => p.kind === 'exec')
       visible.set(c.id, {
         ...c,
         at,
         category: 'composite',
         kind: 'composite',
-        ports: c.ports.filter((p) => !p.hidden),
+        // 多个内部动作可能各有一个「失败」出口。仅在视图中给同侧重名分支编号。
+        ports: ports.map((p) => {
+          if (p.kind !== 'exec') return p
+          const peers = branches.filter((b) => b.direction === p.direction && b.name === p.name)
+          return peers.length > 1 ? { ...p, name: p.name + ' ' + (peers.indexOf(p) + 1) } : p
+        }),
       })
     }
   for (const n of g.nodes) {
