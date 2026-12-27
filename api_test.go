@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -84,6 +85,43 @@ func (c apiClient) wait(id, status string) runView {
 func (c apiClient) project(name string) string {
 	p := request[board.Project](c, "POST", "projects", bp.Values{"managed": true, "name": name}, 201)
 	return "projects/" + p.ID + "/"
+}
+
+func TestProjectDirectoryPreviewAndConflicts(t *testing.T) {
+	c := newAPIClient(t)
+	root := request[board.DirectoryList](c, "GET", "project-directories", nil, 200)
+	plan := request[board.ProjectPreview](c, "POST", "projects/preview", bp.Values{"mode": "blank", "name": "订单"}, 200)
+	if plan.Path != filepath.Join(root.Path, "订单") || len(root.Directories) != 0 {
+		t.Fatal(root, plan)
+	}
+	// 预览后目录被占用，提交时不能覆盖，也不能悄悄改到另一个位置。
+	if err := os.Mkdir(plan.Path, 0755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(plan.Path, "readme")
+	if err := os.WriteFile(file, []byte("原内容"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	in := bp.Values{"mode": "clone", "name": plan.Name, "path": plan.Path, "repository": "git@example.com:team/orders.git"}
+	request[any](c, "POST", "projects", in, 409)
+	suggestion := request[board.ProjectPreview](c, "POST", "projects/preview", in, 200)
+	if suggestion.Conflict == "" || suggestion.Path != plan.Path+"-2" || suggestion.Name != plan.Name {
+		t.Fatal(suggestion)
+	}
+	folder := request[board.DirectoryList](c, "GET", "project-directories?path=订单", nil, 200)
+	if folder.Path != plan.Path || folder.Parent != root.Path || len(folder.Directories) != 0 {
+		t.Fatal(folder)
+	}
+	p := request[board.Project](c, "POST", "projects", bp.Values{"mode": "existing", "path": "订单"}, 201)
+	again := request[board.ProjectPreview](c, "POST", "projects/preview", bp.Values{"mode": "existing", "path": plan.Path}, 200)
+	if p.Name != plan.Name || again.ExistingID != p.ID {
+		t.Fatal(p, again)
+	}
+	request[any](c, "POST", "projects", bp.Values{"name": "另一个名字", "path": plan.Path}, 409)
+	request[any](c, "POST", "projects", bp.Values{"mode": "blank", "name": p.Name, "path": "另一个目录"}, 409)
+	if data, err := os.ReadFile(file); err != nil || string(data) != "原内容" {
+		t.Fatal("原目录被修改", err)
+	}
 }
 
 func (c apiClient) addGraph(path, name string, enabled bool, nodes []bp.Node, edges ...bp.Edge) board.Blueprint {

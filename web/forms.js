@@ -1,3 +1,4 @@
+import { projectSetup } from './project-setup.js'
 import { icon } from './icons.js'
 import {
   state,
@@ -96,56 +97,30 @@ export function projectEditor(project) {
   )
   const form = modalForm(
     editing ? '项目设置' : '新建项目',
-    input('name', '项目名称', project?.name, 'required autofocus placeholder="如，订单服务"') +
-      (editing
-        ? ''
-        : select(
-            'mode',
-            '工作目录',
-            option('existing', '使用已有目录', 'existing') + option('managed', '在数据目录中新建独立文件夹')
-          )) +
-      input(
-        'path',
-        editing ? '项目目录' : '目录路径',
-        project?.path,
-        'required placeholder="如，/home/user/orders" spellcheck="false"',
-        '填写后端可访问的目录。相对路径从 ' + state.data.projectsDir + ' 开始。'
-      ) +
-      area(
-        'description',
-        '项目说明',
-        project?.description,
-        'rows="3" placeholder="简要说明项目的用途和范围"'
-      ) +
+    '<section class="project-setup stack"></section><fieldset class="project-options stack">' +
+      area('description', '项目说明', project?.description, 'rows="2" placeholder="可选，简要说明项目的用途和范围"') +
       picker +
       '<section class="project-commands stack"></section>' +
-      '<p class="hint">代理将直接在项目目录工作。新项目会启用默认开发蓝图，可在蓝图页停用。</p>',
+      '<p class="hint">代理将直接在项目目录工作。新项目会启用默认开发蓝图，可在蓝图页停用。</p></fieldset>',
     editing ? '保存设置' : '创建项目',
     async (data) => {
-      const body = { name: data.get('name'), description: data.get('description'), commands: commands() }
-      if (data.get('mode') === 'managed') body.managed = true
-      else body.path = data.get('path')
+      const body = { description: data.get('description'), commands: commands() }
       if (editing || data.get('defaultProfileId'))
         body.defaultProfileId = data.get('defaultProfileId') || null
-      const saved = editing ? await patch('projects/' + project.id, body) : await post('projects', body)
+      const saved = await save(body)
+      if (!saved) return false
       localStorage.setItem('vk-project', saved.id)
       if (!editing) {
         state.search = ''
         state.archived = false
         location.hash = 'board'
       }
-      toast(editing ? '项目设置已保存' : '项目已创建')
+      toast(editing ? '项目设置已保存' : '已打开项目「' + saved.name + '」')
     },
     'editor'
   )
+  const save = projectSetup(form, project)
   const commands = commandEditor(form.querySelector('.project-commands'), project?.commands || [])
-  if (!editing) {
-    const mode = form.elements.mode,
-      path = form.elements.path
-    mode.onchange = () => {
-      path.disabled = path.closest('.field').hidden = mode.value === 'managed'
-    }
-  }
 }
 
 export function taskEditor(task, status = 'todo') {

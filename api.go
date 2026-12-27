@@ -40,7 +40,7 @@ func failure(err error) (int, bp.Values) {
 		status, code = 400, "bad_request"
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, board.ErrMissing):
 		status, code, msg = 404, "not_found", board.ErrMissing.Error()
-	case errors.Is(err, board.ErrConflict):
+	case errors.Is(err, board.ErrConflict), errors.Is(err, board.ErrProjectConflict):
 		status, code = 409, "conflict"
 	case errors.As(err, &issues):
 		code, details = "invalid_graph", issues
@@ -70,7 +70,15 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 		})
 	}
 	route("GET /projects", 200, func(r *http.Request) (any, error) { return b.Projects() })
-	route("POST /projects", 201, body(func(r *http.Request, v bp.Values) (any, error) { return b.SaveProject("", v) }))
+	route("GET /project-directories", 200, func(r *http.Request) (any, error) {
+		return b.ProjectDirectories(r.URL.Query().Get("path"))
+	})
+	route("POST /projects/preview", 200, body(func(r *http.Request, v bp.Values) (any, error) {
+		return b.PreviewProject(v)
+	}))
+	route("POST /projects", 201, body(func(r *http.Request, v bp.Values) (any, error) {
+		return b.CreateProject(r.Context(), v)
+	}))
 	route("GET /projects/{projectId}", 200, func(r *http.Request) (any, error) { return b.Project(r.PathValue("projectId")) })
 	route("PATCH /projects/{projectId}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.SaveProject(r.PathValue("projectId"), v) }))
 	route("GET /projects/{projectId}/board", 200, func(r *http.Request) (any, error) {

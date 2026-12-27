@@ -20,6 +20,7 @@ for (const path of [
   '/vendor/markdown.js',
   '/manage.js',
   '/manage-forms.js',
+  '/project-setup.js',
 ]) {
   const response = await fetch(base + path)
   assert.ok(response.ok, path)
@@ -27,7 +28,7 @@ for (const path of [
   assert.ok((await response.text()).length > 0)
 }
 
-const { id } = await api('projects', { name: '发行检查', managed: true })
+const { id } = await api('projects', { name: '发行检查', mode: 'blank' })
 const project = 'projects/' + id + '/'
 const templates = await api(project + 'blueprints')
 assert.deepEqual(templates.map((t) => t.name).sort(), ['默认开发', '项目盘点'].sort())

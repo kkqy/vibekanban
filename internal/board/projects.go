@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
@@ -140,13 +139,7 @@ func (b *Board) projectDir(path string) (string, error) {
 	if path == "" {
 		return "", errors.New("请填写项目目录")
 	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(b.config.ProjectsDir, path)
-	}
-	dir, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
+	dir := b.projectPath(path)
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		return "", fmt.Errorf("项目目录不可用，请确认后端可以访问 %s", dir)
@@ -155,86 +148,78 @@ func (b *Board) projectDir(path string) (string, error) {
 }
 
 func (b *Board) SaveProject(id string, patch object) (Project, error) {
+	if id == "" {
+		return b.CreateProject(b.ctx, patch)
+	}
 	var p Project
-	if id == "" && patch["managed"] == true {
-		if strings.TrimSpace(bp.Text(patch["name"])) == "" {
-			return p, errors.New("请填写项目名称")
-		}
-		dir := filepath.Join(b.config.DataDir, "projects", uid())
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return p, err
-		}
-		patch["path"] = dir
-	}
-	if path, has := patch["path"]; has || id == "" {
-		dir, err := b.projectDir(bp.Text(path))
-		if err != nil {
-			return p, err
-		}
-		patch["path"] = dir
-	}
 	err := b.update(func(tx *sql.Tx) error {
-		if id != "" {
-			var err error
-			p, err = project(tx, id)
+		current, err := project(tx, id)
+		if err != nil {
+			return err
+		}
+		p = current
+		if v, ok := patch["name"]; ok {
+			p.Name = strings.TrimSpace(bp.Text(v))
+			if p.Name == "" {
+				return errors.New("请填写项目名称")
+			}
+		}
+		if v, ok := patch["path"]; ok {
+			p.Path, err = b.projectDir(bp.Text(v))
 			if err != nil {
 				return err
 			}
 		}
-		if v, ok := patch["name"]; ok {
-			p.Name = strings.TrimSpace(bp.Text(v))
-		}
-		if p.Name == "" {
-			return errors.New("请填写项目名称")
-		}
-		if v, ok := patch["path"]; ok {
-			p.Path = bp.Text(v)
-		}
-		if v, ok := patch["description"]; ok {
-			p.Description = bp.Text(v)
-		}
-		if v, ok := patch["commands"]; ok {
-			var commands []ProjectCommand
-			if err := json.Unmarshal([]byte(encode(v)), &commands); err != nil || commands == nil {
-				return errors.New("请检查项目命令的参数和超时时间")
-			}
-			p.Commands = commands
-			ids := map[string]bool{}
-			for i := range p.Commands {
-				cmd := &p.Commands[i]
-				cmd.Name = strings.TrimSpace(cmd.Name)
-				cmd.Program = strings.TrimSpace(cmd.Program)
-				if cmd.ID == "" {
-					cmd.ID = uid()
-				}
-				if cmd.Name == "" || cmd.Program == "" || cmd.Timeout < 0 || ids[cmd.ID] {
-					return fmt.Errorf("请检查第 %d 条项目命令的名称、程序、标识和超时", i+1)
-				}
-				ids[cmd.ID] = true
-			}
-		}
-		if v, ok := patch["defaultProfileId"]; ok {
-			next := bp.Text(v)
-			if next != "" && next != p.DefaultProfileID {
-				selected, err := profile(tx, next)
-				if err != nil {
-					return err
-				}
-				if selected.Value["provider"] == "api" {
-					return errors.New("请先在代理中心将此配置更换为外部代理")
-				}
-			}
-			p.DefaultProfileID = next
-		}
-		if id == "" {
-			var err error
-			p, err = b.insertProject(tx, p)
+		if err := b.checkProjectLocation(tx, current, p); err != nil {
 			return err
 		}
-		_, err := tx.Exec("UPDATE projects SET name=?,path=?,description=?,default_profile_id=?,commands_json=?,updated_at=? WHERE id=?", p.Name, p.Path, p.Description, optional(p.DefaultProfileID), encode(p.Commands), now(), id)
+		if err := applyProjectOptions(tx, &p, patch); err != nil {
+			return err
+		}
+		_, err = tx.Exec("UPDATE projects SET name=?,path=?,description=?,default_profile_id=?,commands_json=?,updated_at=? WHERE id=?", p.Name, p.Path, p.Description, optional(p.DefaultProfileID), encode(p.Commands), now(), id)
 		return err
 	})
 	return p, err
+}
+
+func applyProjectOptions(q queryer, p *Project, patch object) error {
+	if v, ok := patch["description"]; ok {
+		p.Description = bp.Text(v)
+	}
+	if v, ok := patch["commands"]; ok {
+		var commands []ProjectCommand
+		if err := json.Unmarshal([]byte(encode(v)), &commands); err != nil || commands == nil {
+			return errors.New("请检查项目命令的参数和超时时间")
+		}
+		p.Commands = commands
+		ids := map[string]bool{}
+		for i := range p.Commands {
+			cmd := &p.Commands[i]
+			cmd.Name = strings.TrimSpace(cmd.Name)
+			cmd.Program = strings.TrimSpace(cmd.Program)
+			if cmd.ID == "" {
+				cmd.ID = uid()
+			}
+			if cmd.Name == "" || cmd.Program == "" || cmd.Timeout < 0 || ids[cmd.ID] {
+				return fmt.Errorf("请检查第 %d 条项目命令的名称、程序、标识和超时", i+1)
+			}
+			ids[cmd.ID] = true
+		}
+	}
+	if v, ok := patch["defaultProfileId"]; ok {
+		next := bp.Text(v)
+		if next != "" && next != p.DefaultProfileID {
+			selected, err := profile(q, next)
+			if err != nil {
+				return err
+			}
+			if selected.Value["provider"] == "api" {
+				return errors.New("请先在代理中心将此配置更换为外部代理")
+			}
+		}
+		p.DefaultProfileID = next
+	}
+	return nil
 }
 
 func (b *Board) insertProject(tx *sql.Tx, p Project) (Project, error) {

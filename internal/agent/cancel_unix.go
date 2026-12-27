@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-// 取消时一并终止 CLI 启动的命令，避免任务停止后仍有进程在写工作目录。
-func handleCancel(cmd *exec.Cmd) {
+// CancelWithChildren 让命令在取消时一并终止其启动的子进程。
+func CancelWithChildren(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

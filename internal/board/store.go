@@ -30,18 +30,19 @@ type Runner interface {
 }
 
 type Board struct {
-	config  Config
-	db      *sql.DB
-	legacy  bool
-	runner  Runner
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-	mu      sync.Mutex
-	changed chan struct{}
-	wake    chan struct{}
-	active  map[int64]runningCall
-	plans   sync.Map
+	config           Config
+	db               *sql.DB
+	legacy           bool
+	runner           Runner
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wg               sync.WaitGroup
+	mu               sync.Mutex
+	changed          chan struct{}
+	wake             chan struct{}
+	active           map[int64]runningCall
+	creatingProjects map[string]string // 创建完成前占用的目录和项目名，由 mu 保护。
+	plans            sync.Map
 }
 
 type runningCall struct {
@@ -75,7 +76,11 @@ func Open(parent context.Context, cfg Config, runner Runner) (*Board, error) {
 	}
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithCancel(parent)
-	b := &Board{config: cfg, db: db, runner: runner, ctx: ctx, cancel: cancel, changed: make(chan struct{}), wake: make(chan struct{}, 1), active: map[int64]runningCall{}}
+	b := &Board{
+		config: cfg, db: db, runner: runner, ctx: ctx, cancel: cancel,
+		changed: make(chan struct{}), wake: make(chan struct{}, 1),
+		active: map[int64]runningCall{}, creatingProjects: map[string]string{},
+	}
 	if err = b.migrate(); err == nil {
 		err = b.update(b.recoverRuns)
 	}

@@ -63,6 +63,7 @@ flowchart LR
 | [store.go](../internal/board/store.go) | `Board` 作为用例入口，数据库连接、写入串行化、变更通知 | 启动依次迁移、恢复、调度。表中保存运行事实，内存只持有编译缓存、唤醒信号和取消句柄 |
 | [tasks.go](../internal/board/tasks.go)、[execute.go](../internal/board/execute.go) | 任务读写入口、进程取消与全局并发额度 | 以任务变更、事件分发和执行推进取代按任务出队及固定分工。按 `runId` 停止，主、子代理均由图调用 |
 | [workspace.go](../internal/board/workspace.go) | 旧工作树、文件和补丁查看 | 项目可以是普通目录，默认工作目录为项目自身。保留旧成果的读取路径 |
+| [project_setup.go](../internal/board/project_setup.go) · [project-setup.js](../web/project-setup.js) | 新建、打开或克隆项目 | 浏览服务端目录，预览名称与路径，确认手填值冲突时的建议，准备目录后再登记项目 |
 | [internal/blueprint](../internal/blueprint) | 纯 Go，输入是定义、类型目录和值 | 编译图、校验引脚、按需解释数据线、拼装提示词和校验具名输出。通过调用参数接收读取函数，不依赖 HTTP、SQL 或具体代理 |
 | [internal/agent](../internal/agent) | 四种外部客户端、供应商接入、启动方案、导入器和工具连接 | 按原生方式启动进程并保留原始回复，支持独立调用 MCP 工具 |
 | [web/](../web) | 原生模块、路由、表单与局部刷新 | 项目看板、图编辑器、执行画布、代理中心和待处理请求共用同一类型描述 |
@@ -96,6 +97,6 @@ flowchart LR
 
 - 保留独立 Go 二进制、Linux 两种架构 AppImage 和 GHCR 镜像。画布资源在构建前本地准备好，嵌入 `web`。用户无需 Node 构建环境或在线 CDN。
 - [构建工作流](../.github/workflows/build.yml)继续校验 Go、浏览器脚本、Compose 和打包产物。检查范围涵盖蓝图子目录和本地打包依赖。保持 `GET /api/board` 的 `version` 供现有打包冒烟检查读取，另校验新版项目列表与画布资源。
-- [Compose](../compose.yaml)保留 GHCR 地址、相对路径绑定和最小启动参数，其余选项继续注释并解释。数据保存在同一数据目录，项目路径填写容器内可见路径。沿用单实例、单数据目录，无需增加外部队列、独立工作进程或新必填环境变量。
+- [Compose](../compose.yaml)保留 GHCR 地址、相对路径绑定和最小启动参数，其余选项继续注释并解释。默认挂载 `./data` 保存运行数据，挂载 `./projects` 保存项目，项目路径填写容器内可见路径。沿用单实例、单数据目录，无需增加外部队列、独立工作进程或新必填环境变量。
 - `VK_CONCURRENCY` 只限制实际工作的 Agent，`VK_TIMEOUT` 计单次 Agent 或独立 MCP 调用，从开始调用到返回，不计排队、人机交互和汇合。`VK_DEFAULT_AGENT` 用于初始化项目默认配置。`VK_PROJECTS_DIR` 用于相对项目路径解析，普通目录同样可登记。
 - 保持现有本机直连、远程凭据和跨站写入策略。页面、接口、实时流及成果下载沿用同一处理链。

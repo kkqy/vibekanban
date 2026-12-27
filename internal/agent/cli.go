@@ -182,7 +182,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	cmd.WaitDelay = 2 * time.Second
-	handleCancel(cmd)
+	CancelWithChildren(cmd)
 	var out bytes.Buffer
 	errLog := &diagnostics{log: req.Log}
 	cmd.Stdout = &out

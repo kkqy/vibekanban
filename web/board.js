@@ -32,7 +32,7 @@ export function onboarding() {
  ${button('system', '运行中代理 <b>' + S.data.activeAgents + ' / ' + S.data.concurrency + '</b>', 'activity', 'capacity')}</div>
  <section class="welcome">
  <div><h2>从一个项目开始</h2>
- <p>选择工作目录，写下需求。蓝图会安排代理执行并更新看板。</p>
+ <p>新建空白项目、打开已有目录，或克隆 Git 仓库。写下需求后，蓝图会安排代理执行。</p>
  <div class="actions">${button('project-new', '新建项目', 'plus', 'btn primary')}
  ${actionLink('agents', '配置代理', 'robot', 'link')}</div></div>
  <img src="/welcome.svg" width="590" height="212" alt=""></section>

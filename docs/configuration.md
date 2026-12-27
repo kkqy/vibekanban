@@ -11,12 +11,20 @@
 | `VK_ADDR` | `127.0.0.1:8080` | HTTP 监听地址和端口 |
 | `VK_USERNAME` | 空 | 远程访问用户名 |
 | `VK_PASSWORD` | 空 | 远程访问密码，任一凭据为空时远程访问返回 403 |
-| `VK_DATA_DIR` | `./data` | SQLite 数据库、新建项目的独立文件夹、旧工作区和调用临时文件 |
-| `VK_PROJECTS_DIR` | `./projects` | 登记已有项目时相对路径的起点，普通目录和 Git 仓库均可使用 |
+| `VK_DATA_DIR` | `./data` | SQLite 数据库、旧项目和工作区、调用临时文件 |
+| `VK_PROJECTS_DIR` | `./projects` | 新建和克隆项目的默认上级目录，也是填写项目相对路径时的起点 |
 | `VK_IMPORT_DIR` | 当前用户的主目录 | 点击「扫描本机」时查找已有代理配置与技能的根目录 |
 | `VK_CONCURRENCY` | `3` | 所有项目中同时工作的 Agent 上限。普通节点、独立 MCP 工具、等待交互与汇合均不占用 Agent 名额 |
 | `VK_TIMEOUT` | `30m` | 单次 Agent 或独立 MCP 调用的时限，不计算排队、等待用户与汇合的时间。支持 `90m`、`2h` 等 |
 | `VK_DEFAULT_AGENT` | 首个可用代理 | 新建项目未指定配置时使用。留空时按 `codex`、`claude`、`gemini`、`opencode` 的顺序检查当前方案。已有项目在项目设置中选择默认配置 |
+
+### 项目目录与 Git
+
+新建空白项目只需填写项目名。默认在 `VK_PROJECTS_DIR` 下建立同名文件夹，也可以浏览上级目录或输入新的完整路径。打开已有项目时选择服务端目录，可直接使用普通文件夹。相对路径统一从 `VK_PROJECTS_DIR` 开始。修改项目设置中的路径只会改变关联，不会搬移文件。
+
+克隆时可填写 HTTP(S)、SSH 地址（如 `git@example.com:team/orders.git`）、服务端本地仓库的绝对路径或 `file://` 地址。分支留空时跟随远端默认分支。看板调用后端的 [Git 克隆命令](https://git-scm.com/docs/git-clone)，Git 会保留远端地址。看板拒绝带用户信息的 HTTP(S) 链接、含密码的 SSH 链接及带查询参数或片段的链接。私有仓库请预先为运行看板的系统用户配置 [Git 凭据](https://git-scm.com/docs/gitcredentials)或 SSH 密钥，并确认能在服务端非交互访问。
+
+项目名称不区分大小写。系统同时检查已登记的名称、项目路径和磁盘上已有的文件与目录。克隆时自动生成的名称和路径使用首个可用编号，如 `orders`、`orders-2`、`orders-3`。手填值冲突时需要确认建议或自行修改。相同仓库可克隆多次，分别关联独立的目录和看板。
 
 ### 选择代理和模型
 
@@ -50,7 +58,7 @@
 
 ## 容器与远程访问
 
-镜像带有 Git、Node.js、npm 和 CA 证书。Web 资源和数据库驱动已编入 Go 程序。仅管理任务时无需安装 CLI。要运行代理，请在容器内安装并配置对应客户端。Compose 中所有持久化均使用相对路径的绑定挂载。
+镜像带有 Git、SSH 客户端、Node.js、npm 和 CA 证书。Web 资源和数据库驱动已编入 Go 程序。仅管理任务时无需安装代理 CLI。要运行代理，请在容器内安装并配置对应客户端。Compose 中所有持久化均使用相对路径的绑定挂载。
 
 | 变量 | 用途 |
 | --- | --- |
@@ -72,7 +80,7 @@ CODEX_API_KEY=替换为你的密钥
 ANTHROPIC_API_KEY=替换为你的密钥
 ```
 
-首次安装需要访问 npm。容器的主目录为 `/app/data/home`，已安装的 CLI 位于 `/app/data/cli`，与任务数据一同保存在 `./data`。容器只会使用其中配置的账号和传入的密钥。挂载项目时启用 `./projects:/app/projects`，配置导入时启用 `./imports:/app/imports:ro` 和 `VK_IMPORT_DIR`。修改容器内数据路径时还要同步修改对应的挂载路径。
+首次安装需要访问 npm。容器的主目录为 `/app/data/home`，已安装的 CLI 位于 `/app/data/cli`，与任务数据一同保存在 `./data`。容器只会使用其中配置的账号和传入的密钥。模板默认挂载 `./projects:/app/projects`，配置导入时启用 `./imports:/app/imports:ro` 和 `VK_IMPORT_DIR`。修改容器内数据路径时还要同步修改对应的挂载路径。
 
 ### 访问规则
 
@@ -84,7 +92,9 @@ ANTHROPIC_API_KEY=替换为你的密钥
 
 ### 持久化
 
-每个数据目录同时供一个实例使用。SQLite 数据库 `data/board.db` 保存项目、任务、蓝图版本、变量、交互请求、供应商、代理配置、扩展及执行历史。在看板中新建的独立项目位于 `data/projects/<目录编号>`。登记已有项目时，填写运行后端能够直接读写的路径，文件仍保存在原处。容器通过 `./projects:/app/projects` 挂载后，填写 `orders` 就会使用 `/app/projects/orders`。
+每个数据目录同时供一个实例使用。SQLite 数据库 `data/board.db` 保存项目、任务、蓝图版本、变量、交互请求、供应商、代理配置、扩展及执行历史。旧版创建的 `data/projects/<目录编号>` 继续使用原路径。新项目默认使用 `projects/<项目名>`。Compose 中填写 `orders` 会使用容器的 `/app/projects/orders`，对应宿主机的 `./projects/orders`。
+
+使用旧版 Compose 模板升级时，请在宿主机创建可写的 `./projects`，启用 `./projects:/app/projects` 映射并重建容器。若已自行映射项目，请保留原有映射和路径。新项目指定其他位置时，应将该位置一并映射到宿主机。
 
 卡片的「成果」收集展示信息、代理回复与工具结果。代理直接使用项目目录，同项目的并行调用能看到彼此的文件。备份时停止看板，再一起保存数据目录和关联项目。恢复时沿用原路径，旧 Git 工作树会引用项目的 `.git`。
 

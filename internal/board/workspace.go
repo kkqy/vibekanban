@@ -18,6 +18,10 @@ func git(ctx context.Context, dir, index string, args ...string) ([]byte, error)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = agent.ChildEnv()
+	if args[0] == "clone" {
+		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=http:https:ssh:file")
+		agent.CancelWithChildren(cmd)
+	}
 	if index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 	}

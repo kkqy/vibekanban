@@ -23,9 +23,21 @@
 
 「代理中心」使用 `#agents`、`#agents/clients`、`#agents/suppliers`、`#extensions` 和 `#extensions/skills` 五个页签，可以在创建项目前完成配置。按名称和客户端筛选，扩展全选仅选当前结果。新建及更改配置均由后端通知已打开的页面。
 
-登记已有目录时传 `name, path`。传 `{"name":"订单中心","managed":true}` 会在数据目录的 `projects` 下新建目录，响应含绝对路径。`POST /projects/{projectId}/ports` 接收 `{"graph":…}`，用编译器生成各节点引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。`unhandledStepIds` 列出仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
+`POST /projects/{projectId}/ports` 接收 `{"graph":…}`，用编译器生成各节点引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。`unhandledStepIds` 列出仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
 
 `GET /runs` 支持 `projectId, blueprintId, taskId, eventId, status, from, to` 组合查询，时间按创建时间左闭右开。`GET /events` 用于按操作分组。按创建时间和 ID 倒序，`limit` 默认 50，返回的 `nextCursor` 原样传到下一页 `cursor`，省略表示到末尾。一个事件的不同入口及其重试在同一组内显示。通过 `parentRunId, parentStepId, childEventIds` 双向查看蓝图间的触发关系。
+
+### 项目创建
+
+使用 `GET /project-directories?path=…` 浏览服务端目录，返回当前目录、上级目录和直接子目录的绝对路径。省略路径时从默认项目位置或最近的已有上级目录开始。
+
+| 创建方式 | `POST /projects/preview` 与 `POST /projects` 请求示例 |
+| --- | --- |
+| 新建空白项目 | `{"mode":"blank","name":"订单中心","initGit":true}` |
+| 打开已有项目 | `{"mode":"existing","path":"team/orders"}` |
+| 克隆 Git 仓库 | `{"mode":"clone","repository":"git@example.com:team/orders.git","branch":"dev"}` |
+
+预览只检查本地记录和文件系统。省略目标路径时，使用 `parent` 或 `VK_PROJECTS_DIR` 作为上级目录。自动编号时 `adjusted` 为真。出现 `conflict` 时保留手填值，用户可接受建议的 `name` 和 `path`，或在有 `existingId` 时直接切换。界面提交预览中确认的名称和路径，若提交时被占用，返回 409 并刷新建议。旧版的 `name, path` 仍登记已有目录，`managed: true` 对应空白项目。成功响应包含项目绝对路径。
 
 ### 联调请求
 

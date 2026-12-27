@@ -123,6 +123,7 @@
 | [接口用例](../../api_test.go)与[访问控制](../../http_test.go) | 多入口分发、操作复制与恢复、任务请求隔离、本机与远程访问、跨站写入、导入凭据 |
 | [图求值](../../internal/blueprint/eval_test.go)与[编辑器文档](../../tools/web/document.test.mjs) | 单次取参缓存、默认值、名义类型、字段引用、输出校验、组合边界、复制及参数变更 |
 | [调度与恢复](../../internal/board/runtime_test.go) | 并发与汇合、嵌套遍历、交互恢复、版本生效、失败重试、属性赋值和任务快照 |
+| [项目创建](../../internal/board/project_setup_test.go)与[项目接口](../../api_test.go) | 浏览目录、重复打开、指定分支、并发重名、预览后目标被占用、失败重试、取消下载和仓库地址校验 |
 | [看板与旧库](../../internal/board/board_test.go) | 默认开发图、停用行为、旧状态迁移、工作树和历史文件 |
 | [接入](../../internal/agent/agent_test.go)与[运行记录](../../internal/board/external_test.go) | 模拟四种外部客户端、启动方案与配置快照、旧配置迁移、MCP 和技能、项目盘点 |
 | [发行检查](../../tools/smoke.mjs)与[构建工作流](../../.github/workflows/build.yml) | 在已启动的发行物上检查静态资源，创建项目、匹配入口、执行并读取结果。无需模型密钥 |

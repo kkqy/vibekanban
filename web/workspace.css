@@ -58,6 +58,116 @@ nav a {
 .stack p {
   overflow-wrap: anywhere;
 }
+/* 新建项目与服务端目录选择 */
+.project-options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 16px;
+}
+.project-modes,
+.clone-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.project-mode {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 46px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  color: var(--second);
+  font-weight: 550;
+}
+.project-mode:hover,
+.directory-list button:hover {
+  background: var(--hover);
+}
+.project-mode[aria-pressed='true'] {
+  background: var(--mint);
+  border-color: var(--ring);
+  color: var(--strong);
+}
+.clone-fields {
+  grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.project-setup input,
+.directory-picker input {
+  min-width: 0;
+}
+.project-location small,
+.project-suggestion,
+.directory-list {
+  overflow-wrap: anywhere;
+}
+.project-location .btn,
+.directory-picker .row .btn {
+  min-height: 42px;
+}
+.project-suggestion:not(:empty) {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: var(--mint);
+  color: var(--strong);
+  font-size: 13px;
+}
+.project-suggestion.conflict {
+  color: var(--gold);
+  background: var(--gold-bg);
+}
+.project-suggestion span {
+  display: flex;
+  gap: 8px;
+}
+.project-suggestion b {
+  flex: none;
+}
+.directory-list {
+  height: min(40dvh, 320px);
+  overflow: auto;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  padding: 6px;
+  color: var(--muted);
+}
+.directory-list button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 11px 10px;
+  color: var(--second);
+  text-align: left;
+  gap: 10px;
+  border-radius: 6px;
+}
+.directory-list button span {
+  flex: 1;
+}
+.directory-list button svg:first-child {
+  color: var(--primary);
+}
+@media (max-width: 540px) {
+  .project-mode {
+    flex-direction: column;
+    gap: 4px;
+    min-height: 62px;
+    font-size: 13px;
+  }
+  .clone-fields {
+    grid-template-columns: 1fr;
+  }
+  .project-location .btn,
+  .directory-picker .row .btn {
+    padding-inline: 10px;
+  }
+}
 .section-title {
   margin: 30px 0 16px;
 }

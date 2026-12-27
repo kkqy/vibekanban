@@ -99,7 +99,7 @@ jobs:
         env:
           VK_ADDR: 127.0.0.1:18081
         run: |
-          export TMPDIR="$PWD/.tmp" VK_DATA_DIR="$PWD/.tmp/data"
+          export TMPDIR="$PWD/.tmp" VK_DATA_DIR="$PWD/.tmp/data" VK_PROJECTS_DIR="$PWD/.tmp/projects"
           # 解压运行时会启动 AppRun 子进程，检查完后一并停止。
           setsid "$APPIMAGE_PATH" --appimage-extract-and-run &
           pid=$!

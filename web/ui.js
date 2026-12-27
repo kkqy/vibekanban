@@ -123,9 +123,10 @@ export function iconButton(action, label, name, extra = '') {
 export function empty(name, title, text = '', actions = '') {
   return `<div class="empty"><span class="empty-icon">${icon(name, 28)}</span><h2>${title}</h2><p>${text}</p>${actions}</div>`
 }
-export async function api(url, method = 'GET', body) {
+export async function api(url, method = 'GET', body, signal) {
   const response = await fetch('/api/' + url, {
     method,
+    signal,
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
@@ -137,7 +138,7 @@ export async function api(url, method = 'GET', body) {
     } catch {
       error = message
     }
-    throw new Error(error || '操作失败，请重试')
+    throw Object.assign(new Error(error || '操作失败，请重试'), { status: response.status })
   }
   return response.json()
 }

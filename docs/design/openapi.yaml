@@ -9,6 +9,31 @@ security:
   - {}
   - {"basicAuth": []}
 paths:
+  /project-directories:
+    get:
+      summary: 浏览服务端目录，不返回普通文件
+      operationId: listProjectDirectories
+      parameters:
+        - {"name": "path", "in": "query", "schema": {"type": "string"}, "description": "省略时从默认项目位置或最近的已有上级目录开始。相对路径以 VK_PROJECTS_DIR 为起点。"}
+      responses:
+        "200":
+          description: 当前目录、上级目录和直接子目录的绝对路径
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/DirectoryList"}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/preview:
+    post:
+      summary: 预览项目名和目录，检查重名，不写入目录或访问远端仓库
+      operationId: previewProject
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectInput"}}}}
+      responses:
+        "200":
+          description: 返回可用的项目名和目录。手填内容冲突时提供建议，重复打开时提供已登记的项目 ID。
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectPreview"}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /projects:
     get:
       summary: 列出项目
@@ -21,11 +46,12 @@ paths:
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
     post:
-      summary: 登记项目并安装模板
+      summary: 创建空白项目、打开已有目录或克隆 Git 仓库，成功后安装模板
       operationId: createProject
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectInput"}}}}
       responses:
         "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
+        "409": {"$ref": "#/components/responses/Error"}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -46,6 +72,7 @@ paths:
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectPatch"}}}}
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
+        "409": {"$ref": "#/components/responses/Error"}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -722,18 +749,45 @@ components:
         commands: {"type": "array", "items": {"$ref": "#/components/schemas/ProjectCommand"}}
         defaultProfileId: {"type": "string"}
       additionalProperties: false
-    ProjectInput:
+    DirectoryList:
       type: object
-      required: ["name"]
+      required: ["path", "parent", "directories"]
       properties:
+        path: {"type": "string"}
+        parent: {"type": "string"}
+        directories: {"type": "array", "items": {"type": "string"}}
+      additionalProperties: false
+    ProjectPreview:
+      type: object
+      required: ["mode", "name", "path"]
+      properties:
+        mode: {"type": "string", "enum": ["blank", "existing", "clone"]}
         name: {"type": "string"}
         path: {"type": "string"}
+        adjusted: {"type": "boolean", "description": "发生重名，返回的建议使用了编号。"}
+        conflict: {"type": "string", "description": "有冲突时提供原因。确认新值前不能按原参数创建。"}
+        existingId: {"type": "string", "description": "所选已有目录对应的项目，可直接切换。"}
+      additionalProperties: false
+    ProjectInput:
+      type: object
+      properties:
+        mode: {"type": "string", "enum": ["blank", "existing", "clone"], "description": "默认新建空白项目。为兼容旧请求，未指定模式且传入 path 时默认打开已有目录。"}
+        name: {"type": "string", "description": "空白项目必填，另两种方式可从目录或仓库名推导。"}
+        path: {"type": "string", "description": "已有目录或新建的完整目标目录。相对路径从 VK_PROJECTS_DIR 开始。"}
+        parent: {"type": "string", "description": "生成新目录时的上级目录。指定 path 时忽略。"}
+        initGit: {"type": "boolean", "description": "空白项目创建后是否初始化 Git 仓库。"}
+        repository: {"type": "string", "description": "HTTP(S)、SSH、file:// 或服务端本地绝对路径。链接中不传凭据、查询参数或片段，SSH 可指定用户名。"}
+        branch: {"type": "string", "description": "克隆时可指定分支，留空使用默认分支。"}
         description: {"type": "string"}
         commands: {"type": "array", "items": {"$ref": "#/components/schemas/ProjectCommand"}}
         defaultProfileId: {"type": "string"}
-        managed: {"type": "boolean", "description": "为新项目在数据目录的 projects 子目录中创建独立文件夹。开启时无需 path。"}
+        managed: {"type": "boolean", "deprecated": true, "description": "兼容旧版。true 对应 blank 模式。"}
       additionalProperties: false
-      anyOf: [{"required": ["path"]},{"required": ["managed"], "properties": {"managed": {"const": true}}}]
+      oneOf:
+        - {"required": ["mode", "name"], "properties": {"mode": {"const": "blank"}}}
+        - {"required": ["mode", "path"], "properties": {"mode": {"const": "existing"}}}
+        - {"required": ["mode", "repository"], "properties": {"mode": {"const": "clone"}}}
+        - {"not": {"required": ["mode"]}, "anyOf": [{"required": ["name"]}, {"required": ["path"]}]}
     ProjectPatch:
       type: object
       properties:

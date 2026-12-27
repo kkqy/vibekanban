@@ -1,4 +1,4 @@
-# 先在本文件同级创建可写的 ./data。可选项取消注释后，从环境或 .env 取值。
+# 先在本文件同级创建可写的 ./data 和 ./projects。可选项取消注释后，从环境或 .env 取值。
 services:
   vibekanban:
     # VK_IMAGE_TAG 指定 GHCR 镜像版本，默认为默认分支的最新构建。
@@ -8,10 +8,10 @@ services:
     # VK_UID、VK_GID 指定容器进程的用户和组，与本机目录所有者不同时再设置。
     # user: "${VK_UID:-1000}:${VK_GID:-1000}"
     volumes:
-      # 存放数据库、新建项目、旧任务工作区、按需安装的 CLI 及登录信息。
+      # 存放数据库、旧项目和任务工作区、按需安装的 CLI 及登录信息。
       - ./data:/app/data
-      # 挂载已有普通目录或 Git 仓库。代理直接在选择的项目里工作。
-      # - ./projects:/app/projects
+      # 存放新建和克隆的项目，也可在这里放入已有普通目录或 Git 仓库。
+      - ./projects:/app/projects
       # 只读挂载待导入的配置和技能，请同时启用 VK_IMPORT_DIR。
       # - ./imports:/app/imports:ro
     environment:
@@ -29,9 +29,9 @@ services:
       # VK_CONCURRENCY: "${VK_CONCURRENCY:-3}"
       # 单次 Agent 或独立 MCP 调用的时限，不含排队、等待回答和汇合。
       # VK_TIMEOUT: "${VK_TIMEOUT:-30m}"
-      # 数据库和新建项目所在目录，若修改需与上方映射对应。
+      # 数据库和运行数据所在目录，若修改需与上方映射对应。
       # VK_DATA_DIR: "${VK_DATA_DIR:-/app/data}"
-      # 使用相对路径登记已有项目时的起始目录，与项目映射对应。
+      # 默认项目位置，也是相对路径的起始目录，与项目映射对应。
       # VK_PROJECTS_DIR: "${VK_PROJECTS_DIR:-/app/projects}"
       # 扩展扫描目录，默认扫描容器用户的主目录。
       # VK_IMPORT_DIR: "${VK_IMPORT_DIR:-/app/imports}"
