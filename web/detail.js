@@ -1,55 +1,39 @@
 import { icon } from './icons.js'
 import {
-  state,
+  state as S,
   $,
   esc,
   button,
   iconButton,
-  agentName,
-  agentMark,
   date,
   stamp,
-  duration,
   api,
   badge,
-  priority,
   empty,
+  request,
+  runRow,
+  byID,
+  graphName,
+  actionLink,
+  stages,
+  option,
+  jsonText,
 } from './ui.js'
+import { requestButton, operationButtons } from './board.js'
+import MarkdownIt from './vendor/markdown.js'
 
-const tabs = [
-  ['overview', '任务详情'],
-  ['events', '执行记录'],
-  ['files', '文件与改动'],
-]
-function overview(t) {
-  const crew = t.workers?.length ? `<dt>子代理</dt><dd>${t.workers.map(agentName).join('、')}</dd>` : ''
-  const selected = t.extensions?.length
-    ? `<dt>扩展</dt><dd>${t.extensions.map((id) => esc(id.slice(id.indexOf(':') + 1))).join('、')}</dd>`
-    : ''
-  return `<div class="detail-section">
-    ${t.status === 'running' ? `<div class="notice running row"><span class="spinner"></span>${esc(t.phase)}<div class="space"></div><time data-start="${t.started}">${duration(t.started)}</time></div>` : ''}
-    ${t.error ? `<div class="notice warning"><b>未能完成任务</b><pre>${esc(t.error)}</pre></div>` : ''}
-    <dl><dt>${crew ? '主代理' : '执行代理'}</dt><dd>${agentMark(t.agent)}${esc(agentName(t.agent))} ${esc(t.model)}</dd>
-      ${crew}<dt>优先级</dt><dd>${priority(t.priority)}</dd>
-      <dt>项目</dt><dd>${esc(t.project || '独立任务')}</dd>
-      ${selected}<dt>创建于</dt><dd>${date(t.created)}</dd>
-      <dt>验收方式</dt><dd>${t.autoComplete ? '成功后自动完成' : '人工验收'}</dd>
-      ${t.attempt ? `<dt>执行次数</dt><dd>${t.attempt}${t.finished ? `<span class="muted">上次耗时 ${duration(t.started, t.finished)}</span>` : ''}</dd>` : ''}
-    </dl>
-    ${t.description ? `<h3>需求说明</h3><div class="prose">${esc(t.description)}</div>` : ''}
-    ${t.feedback ? `<h3>补充要求</h3><div class="prose">${esc(t.feedback)}</div>` : ''}
-    ${
-      t.result
-        ? `<div class="row spread result-head"><h3>${['done', 'review'].includes(t.status) ? '执行结果' : '上次执行结果'}</h3>
-      ${iconButton('copy', '复制结果', 'copy', 'data-copy="result"')}</div><div class="result prose">${esc(t.result)}</div>`
-        : ''
-    }
-  </div>`
+const md = new MarkdownIt({ html: false, breaks: true })
+export function markdown(value) {
+  return `<div class="markdown">${md.render(String(value ?? ''))}</div>`
 }
+export function jsonPanel(title, value, open = false) {
+  return `<details class="values" ${open ? 'open' : ''}><summary>${esc(title)}</summary><pre class="path">${jsonText(value)}</pre></details>`
+}
+
 function eventsList(events) {
   return `<div class="timeline">${events
     .map(
-      (e) => `<div class="event ${e.kind}">
+      (e) => `<div class="event ${esc(e.kind)}">
     <div class="row"><span class="dot"></span><b>${esc(e.actor)}</b><time title="${date(e.at)}">${stamp(e.at)}</time></div>
     ${
       e.text.length > 500
@@ -76,7 +60,7 @@ async function filesList(t) {
       <div class="file-list">${links || (diff ? '' : '<p class="hint">尚未产生文件变更。</p>')}</div>
       ${
         diff
-          ? `<h3>与 ${t.baseCommit.slice(0, 8)} 的差异</h3><pre class="diff">${diff
+          ? `<h3>与 ${esc(t.baseCommit.slice(0, 8))} 的差异</h3><pre class="diff">${diff
               .split('\n')
               .map((line) => {
                 const type = line.startsWith('+')
@@ -95,67 +79,93 @@ async function filesList(t) {
     host.innerHTML = `<p class="warning">${esc(err.message)}</p>`
   }
 }
-function actions(t) {
-  const action = (key, text, name, style = '') => button(key, text, name, 'btn ' + style, `data-id="${t.id}"`)
-  switch (t.status) {
-    case 'queued':
-      return action('stop', '取消排队', 'pause')
-    case 'running':
-      return action('stop', '停止执行', 'stop', 'red')
-    case 'review':
-      return action('start', '继续执行', 'refresh') + action('done', '确认完成', 'check', 'primary')
-    case 'done':
-      return action('review', '重新打开', 'refresh')
-    case 'draft':
-      return action('start', '开始执行', 'play', 'primary')
-    default:
-      return action('start', t.status === 'failed' ? '重试' : '继续执行', 'refresh', 'primary')
-  }
+
+function overview({ card: { task: t, requestIds, activeRuns }, runs }) {
+  return `<div class="stack detail-section">
+ ${requestIds.map((id) => requestButton(id, byID(S.requests, id)?.prompt || '待回答')).join('')}
+ <dl><dt>当前项目</dt><dd>${esc(S.project.name)}</dd>
+ <dt>创建时间</dt><dd>${date(t.createdAt)}</dd>
+ <dt>最近更新</dt><dd>${date(t.updatedAt)}</dd>
+ ${t.completedAt ? `<dt>完成时间</dt><dd>${date(t.completedAt)}</dd>` : ''}
+ ${t.archivedAt ? `<dt>归档时间</dt><dd>${date(t.archivedAt)}</dd>` : ''}</dl>
+ <div><h3>任务内容</h3>${t.content ? markdown(t.content) : '<p class="hint">还没有补充说明</p>'}</div>
+ ${operationButtons(t.id)}
+ ${
+   runs.length
+     ? `<div><h3>${activeRuns.length ? '正在处理' : '最近一次执行'}</h3>
+ <div class="history-list">${(activeRuns.length ? activeRuns : runs.slice(0, 1)).map(runRow).join('')}</div></div>`
+     : ''
+ }
+ </div>`
 }
 
-export async function renderDetail(id, tab, force = false) {
-  const data = await api('tasks/' + id)
-  if (id !== state.taskID || tab !== state.tab) return
-  const { task: t, events } = data
+function results(data) {
+  const entries = data.results.map((item) => {
+    const r = byID(data.runs, item.runId)
+    const { raw, sessionId, ...fields } = item.outputs || {}
+    const display = fields.text ?? fields.report ?? raw
+    return `<section class="panel output">
+  <div class="row spread">${actionLink('run/' + item.runId + '/' + item.stepId, graphName(r.blueprintId) + ' · 步骤 ' + item.stepId, 'network', 'text-btn')}<time>${date(item.finishedAt)}</time></div>
+  ${display ? markdown(display) : ''}${Object.keys(fields).some((k) => k !== 'text') ? jsonPanel('具名输出', fields) : ''}
+  ${raw && raw !== display ? jsonPanel('原始回复', raw) : ''}${sessionId ? jsonPanel('会话标识', sessionId) : ''}</section>`
+  })
+  return entries.length
+    ? `<div class="stack">${entries.join('')}</div>`
+    : empty('file', '暂无成果', '这里会收集与任务相关的展示信息、代理回复和工具输出。')
+}
+
+export async function renderDetail(id, tab = 'overview', initial) {
+  const data = initial || (await request('tasks/' + id))
+  const t = data.card.task
+  if (S.page !== 'task' || String(t.id) !== S.id || tab !== (S.tab || 'overview')) return
   const drawer = $('#task')
-  const old = state.task
-  state.task = t
-  if (!force && drawer.open && old?.updated === t.updated && old.id === id) {
-    if (tab === 'events' && state.lastEvent !== events[0]?.id)
-      $('#detail-body').innerHTML = eventsList(events)
-    state.lastEvent = events[0]?.id
-    return
-  }
-  const oldValue = old?.id === id && $('#feedback')?.value
-  const focus = document.activeElement?.id === 'feedback'
-  const scroll = !force && $('#detail-body')?.scrollTop
-  state.lastEvent = events[0]?.id
+  const signature = id + tab + JSON.stringify(data)
+  if (drawer.open && S.drawerKey === signature) return
+  const scroll = drawer.open && S.drawerKey?.startsWith(id + tab) ? $('#detail-body').scrollTop : 0
+  S.drawerKey = signature
+  const tabs = [
+    ['overview', '任务详情'],
+    ['runs', '执行记录 ' + data.runs.length],
+    ['results', '成果 ' + data.results.length],
+  ]
+  if (data.legacy) tabs.push(['legacy', '旧版记录'])
+  let content
+  if (tab === 'runs')
+    content = data.runs.length
+      ? `<div class="history-list">${data.runs.map(runRow).join('')}</div>`
+      : empty('history', '还没有执行记录')
+  else if (tab === 'results') content = results(data)
+  else if (tab === 'legacy' && data.legacy) {
+    const { result, error, events, hasFiles, workspace, ...info } = data.legacy
+    const previous = {
+      draft: '草稿',
+      queued: '旧版排队，未启动',
+      running: '旧版执行已中断',
+      review: '待验收',
+      done: '已完成',
+      failed: '已失败',
+      stopped: '已停止',
+    }
+    const estimated =
+      info.status === 'done' && !events.some((e) => e.kind === 'status' && e.text === '已验收，任务完成')
+    content = `<div class="detail-section stack"><p>升级前 · ${esc(previous[info.status] || info.status)}</p>
+ ${estimated ? '<p class="hint">旧记录未保存验收时间，迁入时按结束或最后更新时间推定。</p>' : ''}
+ ${error ? `<p class="warning">${esc(error)}</p>` : ''}${result ? markdown(result) : ''}${jsonPanel('原任务信息', info)}
+ ${hasFiles ? `<div><h3>原工作目录</h3><pre class="path">${esc(workspace)}</pre><div id="artifacts"></div></div>` : ''}
+ ${eventsList(events)}</div>`
+  } else content = overview(data)
+  const attrs = `data-id="${t.id}"`
   drawer.innerHTML = `<div class="drawer-head">
-      <div class="row"><span class="card-id">VK-${t.id}</span>${badge(t)}<div class="space"></div>
-      ${t.status !== 'running' ? iconButton('edit', '编辑任务', 'edit') + iconButton('delete', '删除任务', 'trash') : ''}
-      ${iconButton('close', '关闭详情', 'close')}</div>
-      <h2 id="detail-title">${esc(t.title)}</h2>
-    </div>
-    <div class="tabs">${tabs.map(([key, text]) => `<button data-do="tab" data-tab="${key}" aria-pressed="${tab === key}">${text}</button>`).join('')}</div>
-    <div id="detail-body">${
-      tab === 'events'
-        ? eventsList(events)
-        : tab === 'files'
-          ? t.workspace
-            ? `<div class="detail-section"><div class="row spread"><h3>工作目录</h3>${iconButton('copy', '复制路径', 'copy', 'data-copy="workspace"')}</div>
-        <pre class="path">${esc(t.workspace)}</pre>
-        ${t.project ? '<p class="hint">验收不会合并代码。可以下载补丁，也可以在工作目录中处理变更。</p>' : ''}
-        <div id="artifacts"><div class="loading"><span class="spinner"></span>正在读取…</div></div></div>`
-            : empty('folder', '暂无工作区', '任务开始后会生成独立的工作目录。')
-          : overview(t)
-    }</div>
-    <div class="drawer-foot">
-      ${['review', 'stopped', 'failed'].includes(t.status) ? `<textarea id="feedback" aria-label="补充要求" rows="2" placeholder="补充要求后可让代理继续执行（选填）">${esc(oldValue || '')}</textarea>` : ''}
-      <div class="row"><span class="muted">${t.status === 'running' && tab !== 'events' ? button('tab', '查看执行记录', 'terminal', 'text-btn', 'data-tab="events"') : ''}</span>
-      <div class="space"></div>${actions(t)}</div>
-    </div>`
+  <div class="row"><span class="card-id">VK-${id}</span>${badge(t.status)}${t.archivedAt ? '<small>已归档</small>' : ''}<div class="space"></div>
+  ${iconButton('edit', '编辑任务', 'edit', attrs)}${iconButton('delete', '删除任务', 'trash', attrs)}${iconButton('close', '关闭详情', 'close')}</div>
+  <h2 id="detail-title">${esc(t.title)}</h2></div>
+  <div class="tabs">${tabs.map(([key, text]) => `<a href="#task/${id}/${key}" ${tab === key ? 'aria-current="page"' : ''}>${text}</a>`).join('')}</div>
+  <div id="detail-body">${content}</div>
+  <div class="drawer-foot row spread">${button('archive', t.archivedAt ? '恢复任务' : '归档任务', 'inbox', 'btn', attrs)}
+  <label class="row status-picker">任务状态<select data-status-id="${id}">${stages.map((c) => option(c.id, c.title, t.status)).join('')}</select></label>
+  </div>`
   if (!drawer.open) drawer.showModal()
-  if (scroll) $('#detail-body').scrollTop = scroll
-  if (focus && $('#feedback')) $('#feedback').focus()
-  if (tab === 'files' && t.workspace) await filesList(t)
+  $('#detail-body').scrollTop = scroll
+  if (tab === 'legacy' && data.legacy?.hasFiles)
+    await filesList({ ...data.legacy, id: t.id, project: data.legacy.hasPatch })
 }

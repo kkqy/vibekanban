@@ -9,26 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/kkqy/vibekanban/internal/agent"
 )
-
-func (b *Board) projects() []string {
-	root := b.config.ProjectsDir
-	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-		return []string{filepath.Base(root)}
-	}
-	entries, _ := os.ReadDir(root)
-	names := []string{}
-	for _, e := range entries {
-		if _, err := os.Stat(filepath.Join(root, e.Name(), ".git")); err == nil {
-			names = append(names, e.Name())
-		}
-	}
-	return names
-}
 
 func git(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -46,42 +30,13 @@ func git(ctx context.Context, dir, index string, args ...string) ([]byte, error)
 	return out, nil
 }
 
-// 同一任务再次执行会沿用原目录和未提交变更。新任务只从项目已提交的 HEAD 创建工作树。
-func (b *Board) prepare(ctx context.Context, t *Task) error {
-	if t.Workspace != "" {
-		_, err := os.Stat(t.Workspace)
-		return err
-	}
-	dir := filepath.Join(b.config.DataDir, "workspaces", strconv.FormatInt(t.ID, 10))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	if t.Project != "" {
-		project := b.config.ProjectsDir
-		if _, err := os.Stat(filepath.Join(project, ".git")); err != nil {
-			project = filepath.Join(project, t.Project)
-		}
-		head, err := git(ctx, project, "", "rev-parse", "--verify", "HEAD")
-		if err != nil {
-			return fmt.Errorf("项目需要至少一次提交：%w", err)
-		}
-		base := strings.TrimSpace(string(head))
-		if _, err := git(ctx, project, "", "worktree", "add", "--detach", dir, base); err != nil {
-			return err
-		}
-		t.BaseCommit = base
-	}
-	t.Workspace = dir
-	return nil
-}
-
 type Artifacts struct {
 	Files []string `json:"files"`
 	Diff  string   `json:"diff,omitempty"`
 }
 
 // 用临时索引生成包含新增文件的补丁，保留执行代理自己的暂存区。
-func (b *Board) Artifacts(ctx context.Context, t Task, binary bool) (Artifacts, error) {
+func (b *Board) Artifacts(ctx context.Context, t LegacyTask, binary bool) (Artifacts, error) {
 	var result Artifacts
 	if t.Workspace == "" {
 		return result, errors.New("此任务尚未创建工作区")

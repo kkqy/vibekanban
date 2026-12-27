@@ -1,115 +1,440 @@
 package board
 
 import (
-	"context"
+	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"strings"
-	"sync"
+	"strconv"
 
-	"github.com/kkqy/vibekanban/internal/agent"
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
-type assignment struct {
-	Agent  string `json:"agent"`
-	Title  string `json:"title"`
-	Prompt string `json:"prompt"`
+type Run struct {
+	ID          string     `json:"id"`
+	ProjectID   string     `json:"projectId"`
+	EventID     string     `json:"eventId"`
+	BlueprintID string     `json:"blueprintId"`
+	Version     int        `json:"version"`
+	EntryID     string     `json:"entryId"`
+	TaskIDs     []int64    `json:"taskIds"`
+	Status      string     `json:"status"`
+	RetryOf     string     `json:"retryOf,omitempty"`
+	RetryMode   string     `json:"retryMode,omitempty"`
+	CreatedAt   string     `json:"createdAt"`
+	FinishedAt  string     `json:"finishedAt,omitempty"`
+	State       checkpoint `json:"-"`
 }
 
-func (b *Board) phase(t *Task, next string) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	t.Phase = next
-	return b.save(t, next)
+type checkpoint struct {
+	Joins     map[string]map[string][]int64 `json:"joins,omitempty"`
+	Loops     map[string]*iteration         `json:"loops,omitempty"`
+	Unhandled []int64                       `json:"unhandled,omitempty"`
+	Variables object                        `json:"variables,omitempty"`
 }
 
-func (b *Board) execute(ctx context.Context, t *Task, extensions []agent.Extension) (string, error) {
-	if err := b.prepare(ctx, t); err != nil {
-		return "", err
-	}
-	run := func(id, role, prompt string) (string, error) {
-		select {
-		case b.slots <- struct{}{}:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-		model := ""
-		if id == t.Agent {
-			model = t.Model
-		}
-		actor := role + " · " + id
-		b.record(*t, actor, "start", "开始执行")
-		answer, err := b.runner.Run(ctx, agent.Request{
-			Agent: id, Model: model, Prompt: prompt, Dir: t.Workspace, Extensions: extensions,
-			Log: func(text string) { b.record(*t, actor, "log", text) },
-		})
-		<-b.slots
-		if err != nil {
-			b.record(*t, actor, "error", err.Error())
-			return "", fmt.Errorf("%s：%w", actor, err)
-		}
-		b.record(*t, actor, "result", answer)
-		return answer, nil
-	}
-	goal := fmt.Sprintf("看板任务 #%d：%s\n%s\n请在当前任务工作区内完成任务，保留交付文件。不要自行提交或推送 Git 变更。", t.ID, t.Title, t.Description)
-	if t.Result != "" {
-		goal += "\n上次执行结果：\n" + t.Result
-	}
-	if t.Feedback != "" {
-		goal += "\n用户补充要求：\n" + t.Feedback
-	}
-	if len(t.Workers) == 0 {
-		if err := b.phase(t, "代理执行中"); err != nil {
-			return "", err
-		}
-		return run(t.Agent, "执行代理", goal)
-	}
+type iteration struct {
+	StepID           int64
+	NodeID, BranchID string
+	Index, Pending   int
+	Base             arrival
+	Failed           bool
+}
 
-	if err := b.phase(t, "主代理规划中"); err != nil {
-		return "", err
-	}
-	plan, err := run(t.Agent, "主代理规划", goal+fmt.Sprintf(`
+type arrival struct {
+	Refs   map[string]int64 `json:"refs"`
+	Frames []string         `json:"frames,omitempty"`
+}
 
-你是主代理，现在只负责分工，先不要修改文件。请拆成 1 到 6 个可独立并行执行的子任务。
-可用代理 ID 为 %s，可重复选用。子代理共享同一个工作区，给每个子任务分配互不重叠的文件范围，集成工作留给最后的主代理。
-只返回如下格式的 JSON，不要解释：
-{"tasks":[{"agent":"%s","title":"子任务名称","prompt":"明确的执行范围、产物和验收要求"}]}`,
-		strings.Join(t.Workers, "、"), t.Workers[0]))
+type Step struct {
+	ID         int64          `json:"id"`
+	RunID      string         `json:"-"`
+	BranchID   string         `json:"branchId"`
+	NodeID     string         `json:"nodeId"`
+	InputPort  string         `json:"inputPort"`
+	Phase      string         `json:"phase"`
+	ExitPort   string         `json:"exitPort,omitempty"`
+	CreatedAt  string         `json:"createdAt"`
+	StartedAt  string         `json:"startedAt,omitempty"`
+	FinishedAt string         `json:"finishedAt,omitempty"`
+	RequestID  string         `json:"requestId,omitempty"`
+	Error      *bp.Diagnostic `json:"error,omitempty"`
+	Context    arrival        `json:"-"`
+}
+
+const runSQL = `SELECT r.id,b.project_id,r.event_id,r.blueprint_id,r.version,r.entry_id,r.status,coalesce(r.retry_of,''),coalesce(r.retry_mode,''),r.created_at,r.finished_at,r.checkpoint_json,
+ (SELECT json_group_array(task_id) FROM run_tasks WHERE run_id=r.id)
+ FROM runs r JOIN blueprints b ON b.id=r.blueprint_id`
+
+func scanRun(s scanner) (Run, error) {
+	var r Run
+	var ts int64
+	var end sql.NullInt64
+	var state, ids []byte
+	if err := s.Scan(&r.ID, &r.ProjectID, &r.EventID, &r.BlueprintID, &r.Version, &r.EntryID, &r.Status, &r.RetryOf, &r.RetryMode, &ts, &end, &state, &ids); err != nil {
+		return r, err
+	}
+	r.CreatedAt = stamp(ts)
+	if end.Valid {
+		r.FinishedAt = stamp(end.Int64)
+	}
+	if err := json.Unmarshal(ids, &r.TaskIDs); err != nil {
+		return r, err
+	}
+	err := json.Unmarshal(state, &r.State)
+	return r, err
+}
+
+func runByID(q queryer, id string) (Run, error) {
+	return scanRun(q.QueryRow(runSQL+" WHERE r.id=?", id))
+}
+
+const stepSQL = `SELECT s.id,s.run_id,s.branch_id,s.node_id,s.input_port,s.phase,coalesce(s.exit_port,''),s.created_at,s.started_at,s.finished_at,s.error_json,s.context_json,coalesce(i.id,'')
+ FROM steps s LEFT JOIN interactions i ON i.step_id=s.id`
+
+func scanStep(s scanner) (Step, error) {
+	var st Step
+	var ts int64
+	var start, end sql.NullInt64
+	var raw, ctx []byte
+	if err := s.Scan(&st.ID, &st.RunID, &st.BranchID, &st.NodeID, &st.InputPort, &st.Phase, &st.ExitPort, &ts, &start, &end, &raw, &ctx, &st.RequestID); err != nil {
+		return st, err
+	}
+	st.CreatedAt = stamp(ts)
+	if start.Valid {
+		st.StartedAt = stamp(start.Int64)
+	}
+	if end.Valid {
+		st.FinishedAt = stamp(end.Int64)
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &st.Error); err != nil {
+			return st, err
+		}
+	}
+	err := json.Unmarshal(ctx, &st.Context)
+	return st, err
+}
+
+func step(q queryer, id int64) (Step, error) {
+	return scanStep(q.QueryRow(stepSQL+" WHERE s.id=?", id))
+}
+
+func (r *Run) refresh(tx *sql.Tx) error {
+	var working, ready, questions, waiting int
+	err := tx.QueryRow(`SELECT count(*) FILTER (WHERE phase IN ('evaluating','calling')),
+  count(*) FILTER (WHERE phase='ready'),count(*) FILTER (WHERE i.state='pending'),
+  count(*) FILTER (WHERE phase='waiting') FROM steps s LEFT JOIN interactions i ON i.step_id=s.id WHERE s.run_id=?`, r.ID).Scan(&working, &ready, &questions, &waiting)
 	if err != nil {
-		return "", err
+		return err
 	}
-	var parsed struct{ Tasks []assignment }
-	start, end := strings.IndexByte(plan, '{'), strings.LastIndexByte(plan, '}')
-	if start < 0 || end <= start || json.Unmarshal([]byte(plan[start:end+1]), &parsed) != nil || len(parsed.Tasks) == 0 || len(parsed.Tasks) > 6 {
-		return "", errors.New("主代理没有返回有效的分工方案，请查看规划结果后重试或切换为单代理")
-	}
-	for i, job := range parsed.Tasks {
-		if !slices.Contains(t.Workers, job.Agent) || strings.TrimSpace(job.Prompt) == "" {
-			return "", fmt.Errorf("第 %d 项分工缺少执行要求或指定了未选择的代理", i+1)
+	var end any
+	switch {
+	case working > 0:
+		r.Status = "running"
+	case ready > 0:
+		r.Status = "queued"
+	case questions > 0:
+		r.Status = "waiting"
+	case waiting > 0:
+		r.Status = "running"
+	default:
+		end = now()
+		r.Status = "completed"
+		if len(r.State.Unhandled) > 0 {
+			r.Status = "failed"
+			r.State.Variables = object{}
+			rows, err := tx.Query("SELECT variable_id,value_json FROM variable_values WHERE blueprint_id=?", r.BlueprintID)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				var val []byte
+				if err = rows.Scan(&id, &val); err != nil {
+					rows.Close()
+					return err
+				}
+				r.State.Variables[id] = json.RawMessage(val)
+			}
+			rows.Close()
+			if err = rows.Err(); err != nil {
+				return err
+			}
 		}
 	}
-	if err := b.phase(t, fmt.Sprintf("%d 个子任务执行中", len(parsed.Tasks))); err != nil {
-		return "", err
+	if _, err := tx.Exec("UPDATE runs SET status=?,checkpoint_json=?,finished_at=? WHERE id=?", r.Status, encode(r.State), end, r.ID); err != nil {
+		return err
 	}
-	results := make([]string, len(parsed.Tasks))
-	errs := make([]error, len(parsed.Tasks))
-	var wg sync.WaitGroup
-	for i, job := range parsed.Tasks {
-		wg.Go(func() {
-			role := fmt.Sprintf("子代理 %d · %s", i+1, job.Title)
-			prompt := fmt.Sprintf("%s\n\n你是%s。其他代理同时在这个工作区工作，只处理下面的分工，不要修改或撤销其他代理的成果。\n%s\n请执行后说明产物路径和验证结果。", goal, role, job.Prompt)
-			result, err := run(job.Agent, role, prompt)
-			results[i], errs[i] = role+"：\n"+result, err
-		})
+	if end != nil {
+		return activateIfIdle(tx, r.BlueprintID)
 	}
-	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
-		return "", err
+	return nil
+}
+
+func finishRecord(tx *sql.Tx, id int64, phase, exit string, out object, d *bp.Diagnostic) error {
+	var raw any
+	if d != nil {
+		raw = encode(d)
 	}
-	if err := b.phase(t, "主代理整合中"); err != nil {
-		return "", err
+	_, err := tx.Exec("UPDATE steps SET phase=?,exit_port=?,outputs_json=?,error_json=?,finished_at=? WHERE id=?", phase, optional(exit), encode(out), raw, now(), id)
+	return err
+}
+
+// 一个入口执行内的结果引用只沿实际经过的执行线传递。
+func (r *Run) advance(tx *sql.Tx, p *bp.Plan, s Step, out object, exit string, d *bp.Diagnostic) error {
+	a := s.Context
+	if out == nil {
+		out = object{}
 	}
-	return run(t.Agent, "主代理整合", goal+"\n\n你是主代理，请检查以下子任务成果，完成整合、修正并验证，给用户说明最终交付物和未解决的问题。\n"+strings.Join(results, "\n\n"))
+	phase := "succeeded"
+	if d != nil {
+		phase, exit = "failed", "fail"
+		out["error"] = d.Message
+		if d.NodeID == "" {
+			d.NodeID = s.NodeID
+		}
+	}
+	if err := finishRecord(tx, s.ID, phase, exit, out, d); err != nil {
+		return err
+	}
+	a.Refs[s.NodeID] = s.ID
+	target, ok := p.Next[bp.Endpoint{s.NodeID, exit}]
+	if ok {
+		return enqueue(tx, r.ID, s.BranchID, target, a)
+	}
+	if d != nil {
+		r.State.Unhandled = append(r.State.Unhandled, s.ID)
+	}
+	return r.endPath(tx, a, d != nil)
+}
+
+// 一条汇合后的路径可以同时属于不同遍历。帧只记录直接等待该路径的遍历，
+// 更外层的归属由各自 Base 保留，等内层走完才恢复。
+func (r *Run) endPath(tx *sql.Tx, a arrival, failed bool) error {
+	for _, key := range a.Frames {
+		loop := r.State.Loops[key]
+		loop.Pending--
+		loop.Failed = loop.Failed || failed
+		if loop.Pending != 0 {
+			continue
+		}
+		if loop.Failed {
+			if err := r.endPath(tx, loop.Base, true); err != nil {
+				return err
+			}
+			continue
+		}
+		loop.Index++
+		next := arrival{Refs: loop.Base.Refs, Frames: []string{key}}
+		if err := enqueue(tx, r.ID, loop.BranchID, bp.Endpoint{loop.NodeID, "item"}, next); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Run) iterate(tx *sql.Tx, p *bp.Plan, s Step, items []any) error {
+	a := s.Context
+	var key string
+	if s.InputPort == "item" {
+		key = a.Frames[len(a.Frames)-1]
+		loop := r.State.Loops[key]
+		a = loop.Base
+		s.Context = a
+		var raw []byte
+		if err := tx.QueryRow("SELECT inputs_json FROM steps WHERE id=?", loop.StepID).Scan(&raw); err != nil {
+			return err
+		}
+		var first struct {
+			Values struct {
+				Items []any `json:"items"`
+			} `json:"values"`
+		}
+		if err := json.Unmarshal(raw, &first); err != nil {
+			return err
+		}
+		items = first.Values.Items
+	} else {
+		key = strconv.FormatInt(s.ID, 10)
+		if r.State.Loops == nil {
+			r.State.Loops = map[string]*iteration{}
+		}
+		r.State.Loops[key] = &iteration{StepID: s.ID, NodeID: s.NodeID, BranchID: s.BranchID, Base: a}
+	}
+	loop := r.State.Loops[key]
+	if loop.Index >= len(items) {
+		delete(r.State.Loops, key)
+		return r.advance(tx, p, s, object{}, "done", nil)
+	}
+	loop.Pending = 1
+	s.Context = arrival{Refs: maps.Clone(a.Refs), Frames: []string{key}}
+	return r.advance(tx, p, s, object{"item": items[loop.Index], "index": loop.Index}, "body", nil)
+}
+
+func (r *Run) fork(tx *sql.Tx, p *bp.Plan, s Step) error {
+	var targets []bp.Endpoint
+	for _, id := range bp.Decode[[]string](p.Nodes[s.NodeID].Config["outputs"]) {
+		if to, ok := p.Next[bp.Endpoint{s.NodeID, id}]; ok {
+			targets = append(targets, to)
+		}
+	}
+	if err := finishRecord(tx, s.ID, "succeeded", "", object{}, nil); err != nil {
+		return err
+	}
+	a := s.Context
+	if len(targets) == 0 {
+		return r.endPath(tx, a, false)
+	}
+	for _, key := range a.Frames {
+		r.State.Loops[key].Pending += len(targets) - 1
+	}
+	for _, target := range targets {
+		if err := enqueue(tx, r.ID, uid(), target, a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// 每路按到达顺序排队，取齐一组后才将各自上游的结果引用交给后继。
+func (r *Run) join(tx *sql.Tx, p *bp.Plan, s Step) error {
+	if r.State.Joins == nil {
+		r.State.Joins = map[string]map[string][]int64{}
+	}
+	q := r.State.Joins[s.NodeID]
+	if q == nil {
+		q = map[string][]int64{}
+		r.State.Joins[s.NodeID] = q
+	}
+	q[s.InputPort] = append(q[s.InputPort], s.ID)
+	count := bp.Decode[int](p.Nodes[s.NodeID].Config["count"])
+	for i := range count {
+		if len(q[fmt.Sprintf("in%d", i)]) == 0 {
+			_, err := tx.Exec("UPDATE steps SET phase='waiting' WHERE id=?", s.ID)
+			return err
+		}
+	}
+	merged := arrival{Refs: map[string]int64{}}
+	for i := range count {
+		key := fmt.Sprintf("in%d", i)
+		st, err := step(tx, q[key][0])
+		if err != nil {
+			return err
+		}
+		q[key] = q[key][1:]
+		if err = finishRecord(tx, st.ID, "succeeded", "next", object{}, nil); err != nil {
+			return err
+		}
+		for node, id := range st.Context.Refs {
+			prev, exists := merged.Refs[node]
+			if !exists || prev == id {
+				merged.Refs[node] = id
+				continue
+			}
+			ref, err := mergeRef(tx, node, prev, id)
+			if err != nil {
+				return err
+			}
+			merged.Refs[node] = ref
+		}
+		for _, frame := range st.Context.Frames {
+			if slices.Contains(merged.Frames, frame) {
+				r.State.Loops[frame].Pending--
+			} else {
+				merged.Frames = append(merged.Frames, frame)
+			}
+		}
+	}
+	if target, ok := p.Next[bp.Endpoint{s.NodeID, "next"}]; ok {
+		return enqueue(tx, r.ID, uid(), target, merged)
+	}
+	return r.endPath(tx, merged, false)
+}
+
+// 到达时的上下文保存了同一节点的前一次结果。沿引用链判断是一路更新了
+// 共同祖先，还是两路各自产生了新结果。后者在真正取值时报告来源冲突。
+func mergeRef(tx *sql.Tx, node string, a, b int64) (int64, error) {
+	if a < 0 || b < 0 {
+		return -1, nil
+	}
+	latest, earlier := max(a, b), min(a, b)
+	for id := latest; id > earlier; {
+		prev, err := step(tx, id)
+		if err != nil {
+			return 0, err
+		}
+		id = prev.Context.Refs[node]
+		if id == earlier {
+			return latest, nil
+		}
+	}
+	return -1, nil
+}
+
+func (b *Board) recoverRuns(tx *sql.Tx) error {
+	if _, err := tx.Exec("UPDATE steps SET phase='ready',started_at=NULL WHERE phase='evaluating'"); err != nil {
+		return err
+	}
+	list, err := collect(tx, runSQL+" WHERE r.status IN ('queued','running','waiting')", scanRun)
+	if err != nil {
+		return err
+	}
+	for _, r := range list {
+		pending, err := collect(tx, stepSQL+" WHERE s.run_id=? AND s.phase='calling'", scanStep, r.ID)
+		if err != nil {
+			return err
+		}
+		for _, st := range pending {
+			d := bp.Diagnostic{Code: "interrupted", NodeID: st.NodeID, Message: "调用已中断，请核对外部结果后决定是否重试"}
+			if err = finishRecord(tx, st.ID, "interrupted", "", object{}, &d); err != nil {
+				return err
+			}
+			r.State.Unhandled = append(r.State.Unhandled, st.ID)
+			if err = r.endPath(tx, st.Context, true); err != nil {
+				return err
+			}
+		}
+		if err = r.refresh(tx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *Board) Stop(id string) (Run, error) {
+	var r Run
+	err := b.update(func(tx *sql.Tx) error {
+		var err error
+		r, err = runByID(tx, id)
+		if err != nil {
+			return err
+		}
+		if r.FinishedAt != "" {
+			return ErrConflict
+		}
+		ts := now()
+		if _, err = tx.Exec("UPDATE interactions SET state='stopped',answered_at=? WHERE state='pending' AND step_id IN (SELECT id FROM steps WHERE run_id=?)", ts, id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE steps SET phase='stopped',finished_at=? WHERE run_id=? AND phase IN ('ready','waiting','calling','evaluating')", ts, id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE runs SET status='stopped',finished_at=? WHERE id=?", ts, id); err != nil {
+			return err
+		}
+		r.Status, r.FinishedAt = "stopped", stamp(ts)
+		return activateIfIdle(tx, r.BlueprintID)
+	})
+	if err == nil {
+		b.mu.Lock()
+		for _, a := range b.active {
+			if a.runID == id {
+				a.cancel()
+			}
+		}
+		b.mu.Unlock()
+	}
+	return r, err
 }

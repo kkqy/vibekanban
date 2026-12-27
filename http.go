@@ -67,63 +67,25 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 			json.NewEncoder(w).Encode(value)
 		})
 	}
+
+	registerAPI(mux, b)
 	api("GET /api/board", func(r *http.Request) (any, error) {
-		return struct {
-			board.View
-			Version     string `json:"version"`
-			ProjectsDir string `json:"projectsDir"`
-			ImportDir   string `json:"importDir"`
-		}{b.View(), version, cfg.ProjectsDir, cfg.ImportDir}, nil
-	})
-	api("GET /api/history", func(r *http.Request) (any, error) {
-		return b.Events(0)
-	})
-	api("POST /api/tasks", func(r *http.Request) (any, error) {
-		var in struct {
-			board.Input
-			Draft bool `json:"draft"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			return nil, err
-		}
-		return b.Create(in.Input, in.Draft)
-	})
-	api("GET /api/tasks/{id}", func(r *http.Request) (any, error) {
-		t, err := b.Task(taskID(r))
+		extensions, err := b.Extensions()
 		if err != nil {
 			return nil, err
 		}
-		events, err := b.Events(t.ID)
-		return map[string]any{"task": t, "events": events}, err
-	})
-	api("PUT /api/tasks/{id}", func(r *http.Request) (any, error) {
-		var in board.Input
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			return nil, err
-		}
-		return b.Update(taskID(r), in)
-	})
-	api("POST /api/tasks/{id}/{action}", func(r *http.Request) (any, error) {
-		var in struct{ Feedback string }
-		if r.ContentLength != 0 {
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				return nil, err
-			}
-		}
-		return b.Action(taskID(r), r.PathValue("action"), in.Feedback)
-	})
-	api("DELETE /api/tasks/{id}", func(r *http.Request) (any, error) {
-		return nil, b.Delete(taskID(r))
+		return map[string]any{"version": version, "projectsDir": cfg.ProjectsDir, "importDir": cfg.ImportDir,
+			"extensions": extensions, "agents": b.Providers(), "concurrency": b.Concurrency(), "activeAgents": b.ActiveAgents(), "timeout": cfg.Timeout.String()}, nil
 	})
 	api("GET /api/tasks/{id}/files", func(r *http.Request) (any, error) {
-		t, err := b.Task(taskID(r))
+		t, err := b.Legacy(taskID(r))
 		if err != nil {
 			return nil, err
 		}
 		return b.Artifacts(r.Context(), t, false)
 	})
 	mux.HandleFunc("GET /api/tasks/{id}/file", func(w http.ResponseWriter, r *http.Request) {
-		t, err := b.Task(taskID(r))
+		t, err := b.Legacy(taskID(r))
 		if err != nil || t.Workspace == "" {
 			http.NotFound(w, r)
 			return
@@ -145,7 +107,7 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		http.ServeContent(w, r, name, info.ModTime(), file)
 	})
 	mux.HandleFunc("GET /api/tasks/{id}/patch", func(w http.ResponseWriter, r *http.Request) {
-		t, err := b.Task(taskID(r))
+		t, err := b.Legacy(taskID(r))
 		if err != nil || t.BaseCommit == "" {
 			http.NotFound(w, r)
 			return

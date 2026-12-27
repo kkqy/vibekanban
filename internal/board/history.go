@@ -1,0 +1,317 @@
+package board
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
+)
+
+type Card struct {
+	Task       Task     `json:"task"`
+	ActiveRuns []Run    `json:"activeRuns"`
+	Requests   []string `json:"requestIds"`
+}
+
+func (b *Board) Board(pid string, archived bool) (object, error) {
+	p, err := b.Project(pid)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := cards(b.db, pid, archived)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]Card, len(tasks))
+	indexes := map[int64]int{}
+	for i, t := range tasks {
+		list[i] = Card{Task: t, ActiveRuns: []Run{}, Requests: []string{}}
+		indexes[t.ID] = i
+	}
+	runs, err := collect(b.db, runSQL+" WHERE b.project_id=? AND r.finished_at IS NULL ORDER BY r.created_at", scanRun, pid)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range runs {
+		for _, tid := range r.TaskIDs {
+			if idx, ok := indexes[tid]; ok {
+				list[idx].ActiveRuns = append(list[idx].ActiveRuns, r)
+			}
+		}
+	}
+	rows, err := b.db.Query(`SELECT t.task_id,i.id FROM interactions i JOIN steps s ON s.id=i.step_id JOIN run_tasks t ON t.run_id=s.run_id
+ JOIN cards c ON c.id=t.task_id WHERE c.project_id=? AND i.state='pending' ORDER BY i.created_at`, pid)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var tid int64
+		var request string
+		if err = rows.Scan(&tid, &request); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if i, ok := indexes[tid]; ok {
+			list[i].Requests = append(list[i].Requests, request)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return object{"project": p, "cards": list, "activeAgents": b.ActiveAgents(), "concurrency": b.config.Concurrency}, nil
+}
+
+func (b *Board) TaskDetail(id int64) (object, error) {
+	task, err := b.Task(id)
+	if err != nil {
+		return nil, err
+	}
+	card := Card{Task: task, ActiveRuns: []Run{}, Requests: []string{}}
+	runs, err := collect(b.db, runSQL+" WHERE r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?) ORDER BY r.created_at DESC,r.id DESC", scanRun, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range runs {
+		if r.FinishedAt == "" {
+			card.ActiveRuns = append(card.ActiveRuns, r)
+		}
+	}
+	requests, err := b.Requests("", id, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range requests {
+		card.Requests = append(card.Requests, bp.Text(q["id"]))
+	}
+	// 成果仅来自关联执行已经产出的展示内容、代理回复和工具输出。
+	results, err := collect(b.db, `SELECT s.run_id,s.id,s.node_id,s.outputs_json,s.finished_at FROM steps s
+ JOIN run_tasks t ON t.run_id=s.run_id WHERE t.task_id=? AND s.outputs_json IS NOT NULL AND s.finished_at IS NOT NULL
+ AND (s.call_json IS NOT NULL OR EXISTS(SELECT 1 FROM run_logs l WHERE l.step_id=s.id AND l.kind='display'))
+ ORDER BY s.finished_at DESC,s.id DESC`, func(s scanner) (object, error) {
+		var run, node string
+		var stepID, ts int64
+		var raw []byte
+		if err := s.Scan(&run, &stepID, &node, &raw, &ts); err != nil {
+			return nil, err
+		}
+		return object{"runId": run, "stepId": stepID, "nodeId": node, "outputs": json.RawMessage(raw), "finishedAt": stamp(ts)}, nil
+	}, id)
+	if err != nil {
+		return nil, err
+	}
+	out := object{"card": card, "runs": runs, "results": results}
+	legacy, err := b.legacyDetail(id)
+	if err != nil {
+		return nil, err
+	}
+	if legacy != nil {
+		out["legacy"] = legacy
+	}
+	return out, nil
+}
+
+type Filter struct {
+	Project, Blueprint, Event, Operation, Status, Cursor string
+	Task                                                 int64
+	From, To                                             time.Time
+	Limit                                                int
+}
+
+func (b *Board) History(f Filter, events bool) (object, error) {
+	if f.Limit <= 0 {
+		f.Limit = 50
+	}
+	where := " WHERE 1"
+	args := []any{}
+	add := func(expr string, val any) { where += " AND " + expr; args = append(args, val) }
+	if events {
+		if f.Project != "" {
+			add("project_id=?", f.Project)
+		}
+		if f.Operation != "" {
+			add("operation_id=?", f.Operation)
+		}
+	} else {
+		if f.Project != "" {
+			add("b.project_id=?", f.Project)
+		}
+		if f.Blueprint != "" {
+			add("r.blueprint_id=?", f.Blueprint)
+		}
+		if f.Event != "" {
+			add("r.event_id=?", f.Event)
+		}
+		if f.Status != "" {
+			add("r.status=?", f.Status)
+		}
+		if f.Task != 0 {
+			add("r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?)", f.Task)
+		}
+		if !f.From.IsZero() {
+			add("r.created_at>=?", f.From.UnixMilli())
+		}
+		if !f.To.IsZero() {
+			add("r.created_at<?", f.To.UnixMilli())
+		}
+	}
+	alias := "r."
+	if events {
+		alias = ""
+	}
+	if f.Cursor != "" {
+		ts, id, ok := strings.Cut(f.Cursor, "/")
+		t, err := time.Parse(time.RFC3339Nano, ts)
+		if !ok || err != nil {
+			return nil, fmt.Errorf("分页位置无效")
+		}
+		where += " AND (" + alias + "created_at," + alias + "id)<(?,?)"
+		args = append(args, t.UnixMilli(), id)
+	}
+	where += " ORDER BY " + alias + "created_at DESC," + alias + "id DESC LIMIT ?"
+	args = append(args, f.Limit+1)
+	out := object{}
+	if events {
+		list, err := collect(b.db, eventSQL+where, scanEvent, args...)
+		if err != nil {
+			return nil, err
+		}
+		groups := []object{}
+		for i, e := range list {
+			if i == f.Limit {
+				prev := list[i-1]
+				out["nextCursor"] = bp.Text(prev["createdAt"]) + "/" + bp.Text(prev["id"])
+				break
+			}
+			group, err := b.eventGroup(e)
+			if err != nil {
+				return nil, err
+			}
+			groups = append(groups, group)
+		}
+		out["items"] = groups
+	} else {
+		list, err := collect(b.db, runSQL+where, scanRun, args...)
+		if err != nil {
+			return nil, err
+		}
+		if len(list) > f.Limit {
+			list = list[:f.Limit]
+			last := list[f.Limit-1]
+			out["nextCursor"] = last.CreatedAt + "/" + last.ID
+		}
+		out["items"] = list
+	}
+	return out, nil
+}
+
+func (b *Board) Event(id string) (object, error) {
+	e, err := scanEvent(b.db.QueryRow(eventSQL+" WHERE id=?", id))
+	if err != nil {
+		return nil, err
+	}
+	return b.eventGroup(e)
+}
+
+func (b *Board) eventGroup(e object) (object, error) {
+	runs, err := collect(b.db, runSQL+" WHERE r.event_id=? ORDER BY r.rowid", scanRun, e["id"])
+	return object{"event": e, "runs": runs}, err
+}
+
+func scanString(s scanner) (string, error) { var id string; err := s.Scan(&id); return id, err }
+
+func (b *Board) RunDetail(id string) (object, error) {
+	r, err := runByID(b.db, id)
+	if err != nil {
+		return nil, err
+	}
+	e, err := scanEvent(b.db.QueryRow(eventSQL+" WHERE id=?", r.EventID))
+	if err != nil {
+		return nil, err
+	}
+	steps, err := collect(b.db, stepSQL+" WHERE s.run_id=? ORDER BY s.id", scanStep, id)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := b.plan(b.db, r.BlueprintID, r.Version)
+	if err != nil {
+		return nil, err
+	}
+	branches := []object{}
+	seen := map[string]bool{}
+	for _, s := range slices.Backward(steps) {
+		if seen[s.BranchID] {
+			continue
+		}
+		seen[s.BranchID] = true
+		branch := object{"id": s.BranchID, "stepId": s.ID, "nodeId": s.NodeID, "phase": s.Phase}
+		kind := plan.Nodes[s.NodeID].Kind
+		if s.Phase == "waiting" {
+			branch["waitingFor"] = map[string]string{"ui.choose": "choice", "ui.input": "input", "join": "join"}[kind]
+		} else if s.Phase == "ready" && kind == "agent.call" {
+			branch["waitingFor"] = "agent"
+		}
+		branches = append(branches, branch)
+	}
+	counts := object{}
+	for node, ports := range r.State.Joins {
+		q := object{}
+		for i := range bp.Decode[int](plan.Nodes[node].Config["count"]) {
+			key := fmt.Sprintf("in%d", i)
+			q[key] = len(ports[key])
+		}
+		counts[node] = q
+	}
+	children, err := collect(b.db, "SELECT id FROM trigger_events WHERE parent_run_id=? ORDER BY created_at", scanString, id)
+	if err != nil {
+		return nil, err
+	}
+	retries, err := collect(b.db, "SELECT id FROM runs WHERE retry_of=? ORDER BY created_at", scanString, id)
+	if err != nil {
+		return nil, err
+	}
+	return object{"run": r, "event": e, "steps": steps, "branches": branches, "joinCounts": counts, "unhandledStepIds": append([]int64{}, r.State.Unhandled...), "childEventIds": children, "retryIds": retries}, nil
+}
+
+func (b *Board) StepDetail(run string, id int64) (object, error) {
+	s, err := step(b.db, id)
+	if err != nil || s.RunID != run {
+		return nil, ErrMissing
+	}
+	var args, results, call []byte
+	if err = b.db.QueryRow("SELECT inputs_json,outputs_json,call_json FROM steps WHERE id=?", id).Scan(&args, &results, &call); err != nil {
+		return nil, err
+	}
+	var in bp.Evaluation
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &in); err != nil {
+			return nil, err
+		}
+	}
+	if in.Values == nil {
+		in.Values = object{}
+	}
+	out := object{"step": s, "inputs": in.Values, "outputs": object{}}
+	if in.Functions != nil {
+		out["functions"] = in.Functions
+	}
+	if len(results) > 0 {
+		out["outputs"] = json.RawMessage(results)
+	}
+	if len(call) > 0 {
+		out["call"] = json.RawMessage(call)
+	}
+	logs, err := collect(b.db, "SELECT id,kind,message,created_at FROM run_logs WHERE step_id=? ORDER BY id", func(s scanner) (object, error) {
+		var logID, ts int64
+		var kind, msg string
+		if err := s.Scan(&logID, &kind, &msg, &ts); err != nil {
+			return nil, err
+		}
+		return object{"id": logID, "kind": kind, "message": msg, "createdAt": stamp(ts)}, nil
+	}, id)
+	out["logs"] = logs
+	return out, err
+}

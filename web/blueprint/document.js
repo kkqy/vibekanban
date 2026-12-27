@@ -1,0 +1,230 @@
+import { uid, byID, blankGraph } from '../ui.js'
+import { definition } from '../fields.js'
+
+export const same = (a, b) => a?.[0] === b?.[0] && a?.[1] === b?.[1]
+export const keyOf = (port) => port.direction + ':' + port.id
+export const compatible = (a, b) => a.direction !== b.direction && a.kind === b.kind && a.type === b.type
+export const portAt = (desc, key) => desc?.ports.find((p) => keyOf(p) === key)
+export const pair = (id, p) => p.targets || [[id, p.id]]
+export const source = (g, target) => g.edges.find((e) => e.kind === 'data' && same(target, e.to))?.from
+
+export function properties(type, write = false, catalog) {
+  const items = []
+  for (const f of definition(type, catalog)?.fields || []) {
+    if (type === 'task' && write && !['title', 'content', 'status'].includes(f.id)) continue
+    items.push({ type: f.type, name: f.name, path: [f.id] })
+    for (const sub of properties(f.type, write, catalog)) {
+      items.push({ type: sub.type, name: f.name + '.' + sub.name, path: [f.id, ...sub.path] })
+    }
+  }
+  return items
+}
+
+export function normalize(g) {
+  const graph = blankGraph()
+  for (const key of Object.keys(graph)) graph[key] = g[key] ?? graph[key]
+  return graph
+}
+
+// 组合只改变端点的外观，所有执行和数据线始终指向真实节点。
+export function boundaries(g, layout, c) {
+  const existing = c.ports || []
+  const ports = []
+  for (const id of c.members) {
+    for (const pin of layout[id]?.ports || []) {
+      const target = [id, pin.id]
+      const out = pin.direction === 'out'
+      const related = g.edges.filter((e) => same(out ? e.from : e.to, target))
+      if (related.length && related.every((e) => c.members.includes((out ? e.to : e.from)[0]))) continue
+      const prev = existing.find(
+        (p) =>
+          p.direction === pin.direction &&
+          p.type === pin.type &&
+          p.kind === pin.kind &&
+          p.targets.some((t) => same(t, target))
+      )
+      const merged = prev && byID(ports, prev.id)
+      if (merged) {
+        merged.targets.push(target)
+        continue
+      }
+      ports.push({
+        ...pin,
+        id: prev?.id || uid(),
+        name: prev?.name || pin.name,
+        targets: [target],
+        hidden: prev?.hidden || false,
+      })
+    }
+  }
+  c.ports = ports
+}
+
+export function visibleGraph(g, layout, inside) {
+  const active = byID(g.composites, inside)
+  const visible = new Map(),
+    wrappers = new Map()
+  if (!active)
+    for (const c of g.composites) {
+      const members = g.nodes.filter((n) => c.members.includes(n.id))
+      if (!members.length) continue
+      const at = [Math.min(...members.map((n) => n.at[0])), Math.min(...members.map((n) => n.at[1]))]
+      for (const n of members) wrappers.set(n.id, c)
+      visible.set(c.id, {
+        ...c,
+        at,
+        category: 'composite',
+        kind: 'composite',
+        ports: c.ports.filter((p) => !p.hidden),
+      })
+    }
+  for (const n of g.nodes) {
+    if (wrappers.has(n.id) || (active && !active.members.includes(n.id))) continue
+    visible.set(n.id, { ...n, ...layout[n.id] })
+  }
+  const edges = []
+  function endpoint(pair, dir) {
+    const wrapper = wrappers.get(pair[0])
+    if (!wrapper) return visible.has(pair[0]) ? [pair[0], dir + ':' + pair[1]] : null
+    const p = wrapper.ports.find(
+      (p) => p.direction === dir && !p.hidden && p.targets.some((t) => same(t, pair))
+    )
+    return p ? [wrapper.id, keyOf(p)] : null
+  }
+  for (const [index, edge] of g.edges.entries()) {
+    const from = endpoint(edge.from, 'out'),
+      to = endpoint(edge.to, 'in')
+    if (!from || !to || (from[0] === to[0] && wrappers.has(edge.from[0]))) continue
+    if (!portAt(visible.get(from[0]), from[1]) || !portAt(visible.get(to[0]), to[1])) continue
+    const match = edges.find((e) => same(e.from, from) && same(e.to, to))
+    if (match) match.indices.push(index)
+    else edges.push({ from, to, kind: edge.kind, indices: [index] })
+  }
+  const groups = g.groups.filter((c) => c.members.every((id) => visible.has(id)))
+  return { nodes: visible, edges, groups }
+}
+
+export function connect(g, a, b) {
+  if (!compatible(a.pin, b.pin)) throw Error('请选择方向相反、类型相同的引脚')
+  const [from, to] = a.pin.direction === 'out' ? [a, b] : [b, a]
+  const kind = from.pin.kind
+  const origin = pair(from.id, from.pin)[0]
+  const targets = pair(to.id, to.pin)
+  if (kind === 'exec' && g.edges.some((e) => e.kind === kind && same(e.from, origin)))
+    throw Error('执行出口已有后继。需要多路执行时请添加并发节点。')
+  if (kind === 'data' && targets.some((t) => source(g, t))) throw Error('输入已有来源，请先断开原连线。')
+  for (const target of targets) g.edges.push({ kind, from: origin, to: target })
+}
+export function setRule(g, targets, rule) {
+  for (const [id, key] of targets) {
+    const n = byID(g.nodes, id)
+    n.inputs ??= {}
+    n.inputs[key] = structuredClone(rule)
+  }
+}
+
+export function mergeInputs(g, c, selected, name, rule, origin) {
+  const ports = c.ports.filter((p) => selected.includes(p.id))
+  if (
+    ports.length < 2 ||
+    ports.some((p) => p.kind !== 'data' || p.direction !== 'in' || p.type !== ports[0].type)
+  )
+    throw Error('请勾选至少两个相同类型的数据输入')
+  const targets = ports.flatMap((p) => p.targets)
+  setRule(g, targets, rule)
+  g.edges = g.edges.filter((e) => !targets.some((t) => same(t, e.to)))
+  if (origin) for (const t of targets) g.edges.push({ kind: 'data', from: origin, to: t })
+  Object.assign(ports[0], { name, targets, rule, hidden: false })
+  c.ports = c.ports.filter((p) => !ports.slice(1).includes(p))
+}
+
+export function realIDs(g, ids) {
+  return [
+    ...new Set(ids.flatMap((id) => byID(g.groups, id)?.members || byID(g.composites, id)?.members || [id])),
+  ]
+}
+export function selectionCopy(g, selection) {
+  const ids = realIDs(g, selection)
+  const keep = (c) => c.members.every((id) => ids.includes(id))
+  return structuredClone({
+    nodes: g.nodes.filter((n) => ids.includes(n.id)),
+    edges: g.edges.filter((e) => ids.includes(e.from[0]) && ids.includes(e.to[0])),
+    groups: g.groups.filter(keep),
+    composites: g.composites.filter((c) => selection.includes(c.id)),
+  })
+}
+export function paste(g, clip, inside) {
+  const copy = structuredClone(clip),
+    map = new Map()
+  const remap = (t) => [map.get(t[0]), t[1]]
+  for (const n of copy.nodes) {
+    map.set(n.id, uid())
+    n.id = map.get(n.id)
+    n.at = [n.at[0] + 48, n.at[1] + 48]
+    g.nodes.push(n)
+  }
+  for (const edge of copy.edges) g.edges.push({ ...edge, from: remap(edge.from), to: remap(edge.to) })
+  for (const c of [...copy.groups, ...copy.composites]) {
+    c.id = uid()
+    c.members = c.members.map((id) => map.get(id))
+    for (const p of c.ports || []) {
+      p.id = uid()
+      p.targets = p.targets.map(remap)
+    }
+  }
+  g.groups.push(...copy.groups)
+  const container = byID(g.composites, inside)
+  if (container) container.members.push(...map.values())
+  else g.composites.push(...copy.composites)
+  const wrapped = container ? [] : copy.composites.flatMap((c) => c.members)
+  return [...map.values()]
+    .filter((id) => !wrapped.includes(id))
+    .concat(container ? [] : copy.composites.map((c) => c.id))
+}
+export function removeNodes(g, ids) {
+  const del = realIDs(g, ids)
+  g.edges = g.edges.filter((e) => !del.includes(e.from[0]) && !del.includes(e.to[0]))
+  g.nodes = g.nodes.filter((n) => !del.includes(n.id))
+  for (const name of ['groups', 'composites']) {
+    for (const c of g[name]) c.members = c.members.filter((id) => !del.includes(id))
+    g[name] = g[name].filter((c) => c.members.length)
+  }
+}
+
+// 操作按参数标识匹配。只有牵涉连线、默认值或组合端口的旧参数需要作者手工处理。
+export function operationChanges(g, previous, current) {
+  const changes = []
+  for (const node of g.nodes) {
+    if (!['event.operation', 'operation.emit'].includes(node.kind)) continue
+    const id = node.config.operationId
+    const before = byID(previous.operations, id),
+      after = byID(current.operations, id)
+    if (!before || !after || JSON.stringify(before.params) === JSON.stringify(after.params)) continue
+    const removed = before.params.filter(
+      (p) => !after.params.some((newParam) => p.id === newParam.id && p.type === newParam.type)
+    )
+    const direction = node.kind === 'event.operation' ? 'out' : 'in'
+    const end = direction === 'out' ? 'from' : 'to'
+    const missing = removed.filter((p) => {
+      const target = [node.id, p.id]
+      return (
+        (direction === 'in' && node.inputs?.[p.id]) ||
+        g.edges.some((e) => same(e[end], target)) ||
+        g.composites.some((c) =>
+          c.ports.some((port) => port.direction === direction && port.targets.some((t) => same(t, target)))
+        )
+      )
+    })
+    changes.push({ id: node.id, name: after.name, missing, end })
+  }
+  return changes
+}
+export function disconnectMissing(g, changes) {
+  for (const { id, missing, end } of changes) {
+    const node = byID(g.nodes, id)
+    for (const param of missing) {
+      if (end === 'to' && node.inputs) delete node.inputs[param.id]
+      g.edges = g.edges.filter((e) => !same(e[end], [id, param.id]))
+    }
+  }
+}

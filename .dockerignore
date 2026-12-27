@@ -4,6 +4,9 @@
 !*.go
 !internal
 !internal/**
+!docs/design/assets.go
+!docs/design/schema.sql
+!docs/design/examples/*.json
 !web
 !web/**
 !docker-entrypoint.sh

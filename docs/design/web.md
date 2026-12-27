@@ -1,0 +1,96 @@
+# HTTP 契约和 Web 交互
+
+[设计总览](../design.md) · [OpenAPI 契约](openapi.yaml) · [画布数据格式](graph.md) · [执行生命周期](runtime.md)
+
+## 接口边界
+
+新资源使用 `/api/v1` 前缀。请求和响应以 [OpenAPI 3.1 文件](openapi.yaml)为准，按[规范](https://spec.openapis.org/oas/v3.1.0.html)描述参数和结构。常规查询或更新返回 200，创建资源返回 201，异步触发和重试返回 202。到达 HTTP 成功状态只表示命令已经提交，执行结论从运行记录读取。
+
+| 流程 | 请求顺序 | 客户端处理 |
+| --- | --- | --- |
+| 项目和看板 | `GET /projects` → `GET /projects/{projectId}/board`，按需读 `/catalog` | 按返回顺序分列，标题区显示项目说明或路径及固定操作。卡片上的进度和请求数单独展示 |
+| 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。详情的 `results[]` 包含每条成果的输出和步骤链接 |
+| 定义 | `GET /projects/{projectId}/catalog`，`POST /projects/{projectId}/types` 或 `/operations`，按定义 ID 更新 | `listenerCount` 统计匹配的生效入口。新增操作后立即刷新节点面板，定义本身不触发 |
+| 触发 | `POST /operations/{operationId}/trigger` → `GET /events/{eventId}` | 每次触发用独立事件页，按入口列出结果，点击进入该次执行 |
+| 编辑 | `GET /nodes`、`GET /types`、项目目录、`GET /blueprints/{blueprintId}`，提交到 `POST /projects/{projectId}/validate` 和 `POST /blueprints/{blueprintId}/versions` | 不传版本取最新保存版。校验返回定位信息，成功保存后读回 `activeVersion, savedVersion, busy, activeRuns` |
+| 变量 | `GET /blueprints/{blueprintId}/variables`，按变量 ID `PATCH`，或 `POST …/reset` | 返回改完的完整值。只更新实时面板，保留未保存的图 |
+| 执行 | `GET /runs/{runId}` → `GET /blueprints/{blueprintId}?version=…` → `GET /runs/{runId}/steps/{stepId}` | 第一个响应中的 `version` 决定第二次请求，选具体到达看日志。停止、重试作用于该 `runId` |
+| 交互 | `GET /requests` → `GET /requests/{requestId}` → `POST /requests/{requestId}/answer` | 用原问题、原候选值显示。关闭抽屉只离开页面，点击取消才发送决定 |
+| 代理和扩展 | `GET /providers`、`/profiles`、`/extensions`，`POST /extensions/{extensionId}/tools` | 显示实际能力，工具签名用于生成引脚，获取签名时传入项目 ID |
+
+登记已有目录时传 `name, path`。传 `{"name":"订单中心","managed":true}` 会在数据目录的 `projects` 下新建目录，响应含绝对路径。`POST /projects/{projectId}/ports` 接收 `{"graph":…}`，用编译器生成各节点引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。`unhandledStepIds` 列出仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
+
+`GET /runs` 支持 `projectId, blueprintId, taskId, eventId, status, from, to` 组合查询，时间按创建时间左闭右开。`GET /events` 用于按操作分组。按创建时间和 ID 倒序，`limit` 默认 50，返回的 `nextCursor` 原样传到下一页 `cursor`，省略表示到末尾。一个事件的不同入口及其重试在同一组内显示。通过 `parentRunId, parentStepId, childEventIds` 双向查看蓝图间的触发关系。
+
+### 联调请求
+
+下列例子使用已存在的示例 ID。客户端只提交用户操作，事件来源、前后值、执行 ID 和生效版本由服务端决定。无参项目操作用 `{"args":{}}`，任务操作额外传 `taskId`。表单选择的代理传完整五项代理值，选择的任务传 `{"resolve":"task","taskId":42}`，服务端在提交时按 ID 物化为任务快照。结构体按字段 ID、枚举按成员值、数组按顺序递归编码。交互选择单独传原候选下标，保证候选值始终来自发问时的快照。
+
+| 目标 | 请求体示例 | 成功结果 |
+| --- | --- | --- |
+| `POST /projects/p1/tasks` | `{"title":"订单列表支持导出 CSV","content":"按当前筛选条件导出"}` | `task.id=42`，`task.status=todo`，`events=[{"eventId":"e1","runIds":["r1"]}]` |
+| `PATCH /tasks/42` | `{"status":"done"}` | 返回 `completedAt` 和状态事件，重复提交同值时 `events=[]` |
+| `POST /operations/inventory/trigger` | `{"args":{"path":"docs/prd.md"}}` | 省略的代理使用参数默认，响应如 `{"eventId":"e2","runIds":["r2"]}` |
+| `POST /operations/review/trigger` | `{"taskId":42,"args":{"includeTests":false}}` | 事件保留任务快照和显式假，任务本身不变 |
+| `PATCH /blueprints/dev/variables/reviewer` | `{"path":["skillIds"],"value":[]}` | 只清空技能，返回完整代理值。整值赋值用 `"path":[]` |
+| `POST /requests/q2/answer` | `{"action":"submit","indices":[0,2]}` | 从冻结的候选中返回第一和第三项，沿正常出口继续 |
+| `POST /requests/q3/answer` | `{"action":"submit","values":{"includeTests":false}}` | 具名布尔结果保持为假。取消时只发 `{"action":"cancel"}` |
+| `POST /runs/r1/retry` | `{"mode":"resume"}` | 从失败处产生新执行。`restart` 从头执行，`branch` 在尚未退出的汇合中重试失败分支 |
+
+### 错误与实时更新
+
+请求解码错误用 400，资源缺失用 404，请求已回答、执行已结束等状态冲突用 409，图、类型或参数不符合定义用 422。`validate` 路径本身对可解析的图返回 200 和 `valid, diagnostics`，保存无效图才返回 422。运行中的业务失败记在步骤上，无需把原触发请求改为失败。
+
+```json
+{
+  "error": "有一处连线需要修改",
+  "code": "invalid_graph",
+  "diagnostics": [
+    {"code":"type_mismatch","nodeId":"work","portId":"agent","expected":"agent","message":"代理输入需要代理值，当前连接的是文本。"}
+  ]
+}
+```
+
+保留 [http.go](../../http.go) 的 `GET /api/stream`。连接建立时发送一次 `data: update`，每次提交后通知，空闲时沿用 20 秒保活。沿用 [app.js](../../web/app.js) 的短时间合并刷新，重连时重读当前页需要的资源。SSE 只表示「有更新」，持久化查询决定真实状态，页面无需补放消息。编辑中只刷新版本标识、运行高亮和变量，保留画布、撤销栈和正在填写的表单。
+
+### 兼容和访问
+
+- 现有页面、实时流和下载端点继续共用鉴权和跨站写入限制。远程未配置凭据时返回 403，用户名或密码不符时返回 401，沿用现有文本响应。API 业务错误使用上方 JSON。
+- 保留 `GET /api/board` 的启动信息及 `version` 用于打包冒烟检查。新看板读取项目资源，旧 `POST /api/tasks/{id}/{action}` 等调度写路径随新界面一起退出。迁入卡片的历史由新任务详情中的 `legacy` 提供。
+- 保留 `POST /api/import`、`POST /api/mcp/test?id=…` 和 `DELETE /api/extensions?id=…` 的现有协议。迁入卡片的旧 `/api/tasks/{id}/files`、`/file?path=…` 和 `/patch` 从旧工作区读取。新执行的成果页展示其信息节点、回复及具名输出，不把共享项目目录下全部文件认作某张卡的成果。
+
+## 页面与组件
+
+沿用 [web/](../../web) 的原生模块和 hash 路由。`app.js` 管路由及按页刷新，`board.js` 和 `detail.js` 管卡片及成果，`forms.js` 复用类型控件。新增 `blueprint` 目录放画布适配器、节点菜单和属性面板，执行页共用只读画布。导航保留全局待处理数量。
+
+| 页面 | 核心动作 | 空态与进行中 |
+| --- | --- | --- |
+| 项目和看板 | 切换项目、新建、编辑路径与说明、选默认代理。三列拖动、归档筛选、恢复、删除 | 没有项目时引导登记目录。全部蓝图停用时可继续加卡。卡片在标题下各列执行进度、待回答数 |
+| 操作管理 | 选择项目或任务范围，增减参数、改名、复制到项目、固定按钮、恢复内置定义 | 无参数直接触发。有参数先填表。无监听显示「未关联有效蓝图」和「去编辑」，不显示已启动 |
+| 蓝图列表 | 启用、停用、改名、新建、进入编辑或运行 | 每行显示活跃执行数与版本情况。入口引用菜单随当前项目变化 |
+| 编辑画布 | 左侧节点与变量，中部图，右侧选中项属性。可从引脚拖出搜索，拖入变量选择读取、赋值或具体属性 | 无效连线指向具体端点。未保存编辑只在本页，保存后根据返回的指针更新标识 |
+| 任务详情、待处理 | 说明、历史执行、成果、待回答。打开同一个请求抽屉 | 单选用单选框，多选显示可选数量与当前数。关闭后待处理数保持不变 |
+| 执行记录和画布 | 按事件分组，项目、任务、蓝图、日期、状态筛选。查看版本、分支、单次到达、输入输出、日志、耗时、上下游及重试链 | 高亮工作和等待位置。多次到达用分支和步骤号切换。等待汇合列出各输入计数，失败可定位到具体属性 |
+| 代理与扩展 | 新建命名代理、导入、测试连接、查看名称和来源 | 显示可设置选项、不可用能力及原因。节点继承、指定列表和清空分开显示 |
+
+### 画布实现
+
+采用 [AntV X6](https://github.com/antvis/X6) 的 SVG / HTML 图层和[端口模型](https://x6.antv.antgroup.com/en/api/model/node)。只用于节点渲染、平移、缩放、框选和连线交互，业务数据仍序列化为 `Graph`。开发期固定依赖版本，将预构建浏览器资源、样式和许可说明放入 `web/vendor`，使本地 `go build` 及 Docker 构建都能复用。画布仅在进入编辑或执行页时加载。
+
+1. 画布端口按节点内的方向和引脚 ID 映射，如 `in:task`、`out:task`。执行端口用三角，数据端口用圆形并显示类型名称。连线后显示来源，断开显示原输入规则。颜色之外保留形状和文字。
+2. 从引脚拖至空白处，用相反方向、端口种类、类型筛出候选，点击后在落点放置并接线。相同枚举与结构体检查定义 ID。普通执行输出已有连线时提示通过并发节点分路。
+3. 一次拖放、粘贴、组合、展开或端口合并各记一个撤销操作。撤销只针对图文档。手工改实时变量会立即提交，改输入默认值留在编辑内容。进入组合后通过面包屑回到外层。
+4. 运行画布禁用编辑。节点显示正在工作、排队、待回答、待汇合、失败或已中断的文字。折叠组合显示内部活动数量，点击可定位到内部真实节点。
+5. 项目操作表单、请求输入、节点默认值和实时变量使用同一渲染器。文本和数值用输入框，逻辑用开关，枚举用下拉框，代理和任务用选择器，结构体递归，数组可增删并整体提交。可选字段另有「提供此值」，以区分不提供和假、0、空文本、空列表。
+
+### 持续版本标识
+
+由 `viewedVersion, activeVersion, savedVersion, busy` 计算。保存在页面固定位置，切换后立即更新。正在编辑的本地草稿额外显示「未保存」。
+
+| 位置 | v1 活跃、已保存 v3 | 空闲切换后 |
+| --- | --- | --- |
+| 蓝图列表 | 运行中 v1 · 已保存 v3 · 空闲后自动生效 | 已生效 v3 |
+| 编辑画布 | 正在编辑 v3 · 当前运行 v1 · 新触发仍使用 v1 | 正在编辑 v3 · 已生效 v3 |
+| 执行画布 | 正在查看运行版 v1 · 已保存 v3 · 全部节点退出后自动切换 | 历史执行 v1 · 当前生效 v3 |
+
+用户查看历史 v1 时，即使新版已生效也保留 v1 布局。当前版本提示不覆盖历史节点。

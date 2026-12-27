@@ -1,0 +1,302 @@
+package board
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/kkqy/vibekanban/docs/design"
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
+)
+
+const opSQL = "SELECT id,name,target,pinned,coalesce(builtin_key,''),params_json FROM operations"
+
+func scanOperation(s scanner) (bp.Operation, error) {
+	var o bp.Operation
+	var raw []byte
+	if err := s.Scan(&o.ID, &o.Name, &o.Target, &o.Pinned, &o.BuiltinKey, &raw); err != nil {
+		return o, err
+	}
+	err := json.Unmarshal(raw, &o.Params)
+	return o, err
+}
+
+func catalog(q queryer, pid string) (bp.Catalog, error) {
+	var c bp.Catalog
+	var err error
+	c.Types, err = collect(q, "SELECT definition_json FROM type_defs WHERE project_id=? ORDER BY rowid", func(s scanner) (bp.TypeDef, error) {
+		var d bp.TypeDef
+		var raw []byte
+		if err := s.Scan(&raw); err != nil {
+			return d, err
+		}
+		err := json.Unmarshal(raw, &d)
+		return d, err
+	}, pid)
+	if err != nil {
+		return c, err
+	}
+	c.Operations, err = collect(q, opSQL+" WHERE project_id=? ORDER BY pinned DESC,rowid", scanOperation, pid)
+	return c, err
+}
+
+func (b *Board) Catalog(pid string) (bp.Catalog, error) {
+	c, err := catalog(b.db, pid)
+	if err != nil {
+		return c, err
+	}
+	plans, err := b.listeners(b.db, pid)
+	if err != nil {
+		return c, err
+	}
+	for i := range c.Operations {
+		for _, p := range plans {
+			c.Operations[i].ListenerCount += len(p.plan.Entries["operation:"+c.Operations[i].ID])
+		}
+	}
+	return c, nil
+}
+
+func insertType(tx *sql.Tx, pid string, t bp.TypeDef) error {
+	_, err := tx.Exec("INSERT INTO type_defs VALUES(?,?,?,?,?)", t.ID, pid, t.Name, t.Kind, encode(t))
+	return err
+}
+
+func (b *Board) SaveType(pid, id string, t bp.TypeDef) (bp.TypeDef, error) {
+	t.Name = strings.TrimSpace(t.Name)
+	if t.Name == "" {
+		return t, errors.New("请填写类型名称")
+	}
+	err := b.update(func(tx *sql.Tx) error {
+		var old bp.TypeDef
+		if id != "" {
+			var raw []byte
+			if err := tx.QueryRow("SELECT project_id,definition_json FROM type_defs WHERE id=?", id).Scan(&pid, &raw); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(raw, &old); err != nil {
+				return err
+			}
+		}
+		c, err := catalog(tx, pid)
+		if err != nil {
+			return err
+		}
+		switch t.Kind {
+		case "struct":
+			if len(t.Fields) == 0 {
+				return errors.New("请至少添加一个字段")
+			}
+			if err = c.CheckFields(t.Fields, false); err != nil {
+				return err
+			}
+		case "enum":
+			if len(t.Members) == 0 || !slices.Contains([]string{"text", "bool", "int", "decimal"}, t.Base) {
+				return errors.New("请设置枚举类型和成员")
+			}
+			for i, m := range t.Members {
+				if m.Name == "" || m.ID == "" || c.Check(t.Base, m.Value) != nil {
+					return fmt.Errorf("枚举成员 %d 无效", i+1)
+				}
+				if slices.ContainsFunc(t.Members[:i], func(prev bp.Member) bool { return prev.ID == m.ID || prev.Value == m.Value }) {
+					return errors.New("枚举成员标识和值不能重复")
+				}
+			}
+		default:
+			return errors.New("未知类型定义")
+		}
+		if id == "" || !sameSignature(old, t) {
+			t.ID = uid()
+			return insertType(tx, pid, t)
+		}
+		t.ID = id
+		_, err = tx.Exec("UPDATE type_defs SET name=?,definition_json=? WHERE id=?", t.Name, encode(t), id)
+		return err
+	})
+	return t, err
+}
+
+func sameSignature(a, b bp.TypeDef) bool {
+	if a.Kind != b.Kind || a.Base != b.Base || len(a.Fields) != len(b.Fields) || len(a.Members) != len(b.Members) {
+		return false
+	}
+	for _, f := range a.Fields {
+		if !slices.ContainsFunc(b.Fields, func(x bp.Field) bool { return x.ID == f.ID && x.Type == f.Type }) {
+			return false
+		}
+	}
+	for _, m := range a.Members {
+		if !slices.ContainsFunc(b.Members, func(x bp.Member) bool { return x.ID == m.ID && reflect.DeepEqual(x.Value, m.Value) }) {
+			return false
+		}
+	}
+	return true
+}
+
+func writeOperation(tx *sql.Tx, pid string, op bp.Operation) error {
+	_, err := tx.Exec(`INSERT INTO operations(id,project_id,name,target,builtin_key,pinned,params_json) VALUES(?,?,?,?,?,?,?)
+ ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,params_json=excluded.params_json`, op.ID, pid, op.Name, op.Target, optional(op.BuiltinKey), op.Pinned, encode(op.Params))
+	return err
+}
+
+func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.Operation, error) {
+	err := b.update(func(tx *sql.Tx) error {
+		op.ID, op.BuiltinKey, op.ListenerCount = uid(), "", 0
+		if id != "" {
+			old, err := scanOperation(tx.QueryRow(opSQL+" WHERE id=?", id))
+			if err != nil {
+				return err
+			}
+			if err = tx.QueryRow("SELECT project_id FROM operations WHERE id=?", id).Scan(&pid); err != nil {
+				return err
+			}
+			if reset {
+				if old.BuiltinKey != "inventory" {
+					return errors.New("只能恢复内置操作")
+				}
+				op = exampleCatalog().Operations[0]
+				op.Pinned = old.Pinned
+			}
+			if old.Target != op.Target {
+				return errors.New("已有操作不能切换触发对象")
+			}
+			op.ID, op.BuiltinKey = id, old.BuiltinKey
+			for i, f := range op.Params {
+				if !reset && slices.ContainsFunc(old.Params, func(v bp.Field) bool { return v.ID == f.ID && v.Type != f.Type }) {
+					op.Params[i].ID = uid()
+				}
+			}
+		}
+		op.Name = strings.TrimSpace(op.Name)
+		if op.Name == "" || op.Target != "project" && op.Target != "task" {
+			return errors.New("请填写操作名称并选择项目或任务")
+		}
+		if op.Params == nil {
+			op.Params = []bp.Field{}
+		}
+		c, err := catalog(tx, pid)
+		if err != nil {
+			return err
+		}
+		if err := c.CheckFields(op.Params, true); err != nil {
+			return err
+		}
+		for _, f := range op.Params {
+			if f.ID == "next" || f.ID == "task" && op.Target == "task" {
+				return fmt.Errorf("参数标识 %s 已由事件使用", f.ID)
+			}
+		}
+		return writeOperation(tx, pid, op)
+	})
+	return op, err
+}
+
+func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.Operation, error) {
+	var result bp.Operation
+	err := b.update(func(tx *sql.Tx) error {
+		var source string
+		if err := tx.QueryRow("SELECT project_id FROM operations WHERE id=?", id).Scan(&source); err != nil {
+			return err
+		}
+		c, err := catalog(tx, source)
+		if err != nil {
+			return err
+		}
+		result, _ = c.Operation(id)
+		result.ID, result.BuiltinKey = uid(), ""
+		mapping := map[string]string{}
+		var copyType func(string) (string, error)
+		copyType = func(typ string) (string, error) {
+			if elem, ok := strings.CutSuffix(typ, "[]"); ok {
+				mapped, err := copyType(elem)
+				return mapped + "[]", err
+			}
+			if (bp.Catalog{}).Known(typ) {
+				return typ, nil
+			}
+			if m, ok := mapping[typ]; ok {
+				return m, nil
+			}
+			def, ok := c.Type(typ)
+			if !ok {
+				return "", fmt.Errorf("找不到类型 %s", typ)
+			}
+			def.ID = uid()
+			next := def.Kind + ":" + def.ID
+			mapping[typ] = next
+			for i, f := range def.Fields {
+				mapped, err := copyType(f.Type)
+				if err != nil {
+					return "", err
+				}
+				def.Fields[i].Type = mapped
+			}
+			return next, insertType(tx, target, def)
+		}
+		for i, f := range result.Params {
+			result.Params[i].Type, err = copyType(f.Type)
+			if err != nil {
+				return err
+			}
+			if f.Type == "task" && f.Rule["default"] != nil {
+				t, err := task(tx, defaults[f.ID])
+				if err != nil || t.ProjectID != target {
+					return fmt.Errorf("请为 %s 选择目标项目的任务", f.Name)
+				}
+				f.Rule["default"] = object{"resolve": "task", "taskId": t.ID}
+			}
+		}
+		return writeOperation(tx, target, result)
+	})
+	return result, err
+}
+
+func exampleCatalog() bp.Catalog {
+	var c bp.Catalog
+	data, _ := design.Examples.ReadFile("examples/catalog.json")
+	if err := json.Unmarshal(data, &c); err != nil {
+		panic(err)
+	}
+	return c
+}
+
+// 模板中的演示 ID 映射为当前项目的本地定义，图内的节点和引脚 ID 保持不变。
+func (b *Board) installTemplates(tx *sql.Tx, pid string) error {
+	c := exampleCatalog()
+	priority, suggestion := c.Types[0], c.Types[1]
+	priority.ID, suggestion.ID = uid(), uid()
+	for i, f := range suggestion.Fields {
+		if f.Type == "enum:priority" {
+			suggestion.Fields[i].Type = "enum:" + priority.ID
+		}
+	}
+	for _, d := range []bp.TypeDef{priority, suggestion} {
+		if err := insertType(tx, pid, d); err != nil {
+			return err
+		}
+	}
+	inventory := c.Operations[0]
+	inventory.ID = uid()
+	if err := writeOperation(tx, pid, inventory); err != nil {
+		return err
+	}
+	for _, t := range []struct{ file, name string }{{"default-development", "默认开发"}, {"inventory", "项目盘点"}} {
+		data, err := design.Examples.ReadFile("examples/" + t.file + ".json")
+		if err != nil {
+			return err
+		}
+		body := strings.NewReplacer("struct:suggestion", "struct:"+suggestion.ID, `"inventory"`, encode(inventory.ID)).Replace(string(data))
+		var g bp.Graph
+		if err := json.Unmarshal([]byte(body), &g); err != nil {
+			return err
+		}
+		if _, err := b.createBlueprint(tx, pid, t.name, true, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}

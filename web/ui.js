@@ -14,58 +14,83 @@ export const esc = (value) =>
         "'": '&#39;',
       })[char]
   )
+
 export const state = {
-  data: null,
   page: 'board',
   view: localStorage.getItem('vk-view') || 'board',
   search: '',
-  project: '',
-  priority: '',
-  agent: '',
-  status: '',
+  archived: false,
   kind: '',
-  task: null,
-  tab: 'overview',
+  data: {},
+  projects: [],
+  profiles: [],
+  providers: [],
+  requests: [],
+  cards: [],
+  project: null,
+  blueprints: [],
+  catalog: { types: [], operations: [] },
+  builtins: [],
+  nodes: [],
 }
-
 export const pages = {
-  board: ['任务看板', 'board'],
+  board: ['看板', 'board'],
+  blueprints: ['蓝图', 'network'],
+  requests: ['待处理', 'inbox'],
   history: ['执行记录', 'history'],
-  agents: ['代理管理', 'robot'],
+  agents: ['代理库', 'robot'],
   extensions: ['扩展库', 'blocks'],
 }
 export const stages = [
-  {
-    id: 'todo',
-    title: '待处理',
-    icon: 'inbox',
-    empty: '暂无待处理任务',
-    states: ['draft', 'queued', 'failed', 'stopped'],
-  },
-  { id: 'running', title: '执行中', icon: 'bolt', empty: '暂无运行中的任务', states: ['running'] },
-  { id: 'review', title: '待验收', icon: 'eye', empty: '暂无待验收任务', states: ['review'] },
-  { id: 'done', title: '已完成', icon: 'check', empty: '暂无已完成任务', states: ['done'] },
+  { id: 'todo', title: '未完成', icon: 'todo' },
+  { id: 'doing', title: '进行中', icon: 'running' },
+  { id: 'done', title: '已完成', icon: 'done' },
 ]
 export const statusNames = {
-  draft: '草稿',
-  queued: '排队中',
-  running: '执行中',
-  failed: '执行失败',
-  stopped: '已停止',
-  review: '待验收',
+  todo: '未完成',
+  doing: '进行中',
   done: '已完成',
+  queued: '等待执行',
+  running: '执行中',
+  waiting: '等待交互',
+  completed: '已完成',
+  failed: '已失败',
+  stopped: '已停止',
+  ready: '排队',
+  evaluating: '取参中',
+  calling: '调用中',
+  interrupted: '已中断',
+  succeeded: '已完成',
 }
-export const priorities = { urgent: '紧急', high: '高优先级', normal: '普通', low: '低优先级' }
-export const agentName = (id) => state.data.agents.find((a) => a.id === id)?.name || '未分配'
-export const stageFor = (task) => stages.find((item) => item.states.includes(task.status))
+export const taskEvents = {
+  'task.added': '任务添加',
+  'task.edited': '任务编辑',
+  'task.status': '任务状态变化',
+  'task.archived': '任务归档',
+  'task.restored': '任务恢复',
+  'task.deleted': '任务删除',
+}
+export const byID = (items, id) => items?.find((t) => t.id === id)
+export const providerName = (id) => byID(state.providers, id)?.name || id || '未配置'
+export const graphName = (id) => byID(state.blueprints, id)?.name || '蓝图'
+export const projectName = (id) => byID(state.projects, id)?.name || '项目'
+export const uid = () => crypto.getRandomValues(new Uint32Array(2)).join('-')
+export const versionLabel = (h) =>
+  h.activeVersion === h.savedVersion
+    ? (h.busy ? '运行中 ' : '已生效 ') + 'v' + h.activeVersion
+    : `运行中 v${h.activeVersion} · 已保存 v${h.savedVersion} · 空闲后自动生效`
+export const badge = (status) =>
+  `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`
+export const changed = () => window.dispatchEvent(new Event('vk-change'))
+export const jsonText = (v) => esc(JSON.stringify(v, null, 2))
+export const request = (path, method = 'GET', body) => api('v1/' + path, method, body)
+export const post = (path, body) => request(path, 'POST', body)
+export const patch = (path, body) => request(path, 'PATCH', body)
+export const projectPath = (path) => `projects/${state.project.id}/${path}`
 export const option = (value, label, selected, disabled = false) =>
   `<option value="${esc(value)}" ${selected === value ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`
 export const agentMark = (id) =>
   `<span class="agent-mark ${esc(id || 'none')}" aria-hidden="true">${{ codex: 'C', claude: 'Cl', gemini: 'G', opencode: 'O', api: 'V' }[id] || icon('robot', 14)}</span>`
-export const priority = (level) =>
-  `<span class="priority ${level}"><i><b></b><b></b><b></b></i>${priorities[level]}</span>`
-export const badge = (t) =>
-  `<span class="badge ${t.status}">${icon(t.status === 'failed' ? 'error' : stageFor(t).id, 14)}${statusNames[t.status]}</span>`
 export const date = (time) =>
   new Date(time).toLocaleString('zh-CN', {
     month: 'numeric',
@@ -89,15 +114,6 @@ export function duration(start, end) {
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
 }
-export function defaultAgent() {
-  const available = state.data.agents.filter((a) => a.available).map((a) => a.id)
-  return (
-    [localStorage.getItem('vk-agent'), state.data.defaultAgent, ...available].find((id) =>
-      available.includes(id)
-    ) || ''
-  )
-}
-
 export function button(action, label, name, style = 'btn', extra = '') {
   return `<button type="button" class="${style}" data-do="${action}" ${extra}>${name ? icon(name, 17) : ''}${label}</button>`
 }
@@ -157,3 +173,64 @@ export async function confirmAction(title, text, action) {
   dialog.showModal()
   return new Promise((resolve) => (dialog.onclose = () => resolve(dialog.returnValue === 'yes')))
 }
+
+export function modalForm(title, content, label, submit, style = '', back = '取消') {
+  showModal(
+    esc(title),
+    `<form method="post" aria-labelledby="modal-title">
+ <div class="modal-body form-body">${content}<p class="form-error" role="alert"></p></div>
+ <footer>${button('close', back)}<button type="submit" class="btn primary">${esc(label)}</button></footer>
+ </form>`,
+    style
+  )
+  const form = $('#modal form')
+  form.onsubmit = async (e) => {
+    e.preventDefault()
+    const error = form.querySelector('.form-error')
+    error.textContent = ''
+    if (e.submitter) e.submitter.disabled = true
+    try {
+      const result = await submit(new FormData(form), form)
+      if (result !== false && form.isConnected) $('#modal').close()
+      changed()
+    } catch (err) {
+      error.textContent = err.message
+      error.scrollIntoView({ block: 'nearest' })
+    } finally {
+      if (e.submitter) e.submitter.disabled = false
+    }
+  }
+  return form
+}
+
+export function field(name, label, control, help = '') {
+  const id = 'in-' + uid()
+  const attrs = `id="${id}" name="${esc(name)}"${help ? ' aria-describedby="' + id + '-help"' : ''}`
+  return `<div class="field"><label for="${id}">${esc(label)}</label>${control.replace(/^<(input|textarea|select)/, '<$1 ' + attrs)}${help ? `<small id="${id}-help">${esc(help)}</small>` : ''}</div>`
+}
+export const input = (name, label, value = '', attrs = '', help = '') =>
+  field(name, label, `<input value="${esc(value)}" ${attrs}>`, help)
+export const area = (name, label, value = '', attrs = 'rows="4"', help = '') =>
+  field(name, label, `<textarea ${attrs}>${esc(value)}</textarea>`, help)
+export const select = (name, label, opts, attrs = '', help = '') =>
+  field(name, label, `<select ${attrs}>${opts}</select>`, help)
+export function check(name, label, enabled = false, attrs = '') {
+  const id = 'check-' + uid()
+  return `<div class="check-line row"><input type="checkbox" name="${esc(name)}" id="${id}" ${enabled ? 'checked' : ''} ${attrs}><label for="${id}">${esc(label)}</label></div>`
+}
+export function actionLink(url, label, glyph = '', style = 'btn') {
+  return `<a href="#${esc(url)}" class="${style}">${glyph ? icon(glyph, 16) : ''}${esc(label)}</a>`
+}
+export function runRow(r) {
+  return `<a class="history-row" href="#run/${r.id}"><span class="event-icon ${r.status}">${icon(r.status === 'failed' ? 'error' : r.status === 'waiting' ? 'pause' : 'network')}</span>
+ <span><b>${esc(graphName(r.blueprintId))} <small>v${r.version}${r.entryNumber ? ` · 入口 ${r.entryNumber}` : ''}</small></b>
+ <span class="summary">${date(r.createdAt)} · ${r.taskIds?.length ? '任务 #' + r.taskIds.join('、#') : '项目操作'}${r.retryOf ? ' · 重试' : ''}</span></span>${badge(r.status)}</a>`
+}
+export const blankGraph = () => ({
+  format: 1,
+  variables: [],
+  nodes: [],
+  edges: [],
+  groups: [],
+  composites: [],
+})

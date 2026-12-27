@@ -1,0 +1,76 @@
+// 仅对 CI 新启动的临时实例执行，会创建一个项目、一张卡片和一个操作。
+import assert from 'node:assert/strict'
+import { setTimeout as wait } from 'node:timers/promises'
+
+const base = process.argv[2]
+async function api(path, data) {
+  const response = await fetch(
+    base + '/api/v1/' + path,
+    data
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+      : {}
+  )
+  const json = await response.json()
+  assert.ok(response.ok, path + ' ' + JSON.stringify(json))
+  return json
+}
+for (const path of ['/blueprint/studio.js', '/vendor/graph.js', '/vendor/markdown.js']) {
+  const response = await fetch(base + path)
+  assert.ok(response.ok, path)
+  assert.match(response.headers.get('content-type'), /javascript/)
+  assert.ok((await response.text()).length > 0)
+}
+
+const { id } = await api('projects', { name: '发行检查', managed: true })
+const project = 'projects/' + id + '/'
+const templates = await api(project + 'blueprints')
+assert.deepEqual(templates.map((t) => t.name).sort(), ['默认开发', '项目盘点'].sort())
+// 已完成的卡片应命中开发入口并跳过调用，不要求构建机有代理或凭据。
+const change = await api(project + 'tasks', { title: '验证看板', status: 'done' })
+assert.equal(change.events.length, 1)
+assert.equal(change.events[0].runIds.length, 1)
+const op = await api(project + 'operations', {
+  name: '报告项目名',
+  target: 'project',
+  pinned: false,
+  params: [],
+})
+await api(project + 'blueprints', {
+  name: '报告',
+  enabled: true,
+  graph: {
+    format: 1,
+    variables: [],
+    groups: [],
+    composites: [],
+    nodes: [
+      { id: 'entry', kind: 'event.operation', at: [0, 0], config: { operationId: op.id } },
+      { id: 'name', kind: 'project.name', at: [0, 160] },
+      { id: 'show', kind: 'ui.show', at: [300, 0] },
+    ],
+    edges: [
+      { kind: 'exec', from: ['entry', 'next'], to: ['show', 'in'] },
+      { kind: 'data', from: ['name', 'value'], to: ['show', 'text'] },
+    ],
+  },
+})
+const dispatch = await api('operations/' + op.id + '/trigger', { args: {} })
+assert.equal(dispatch.runIds.length, 1)
+for (const rid of [...change.events[0].runIds, ...dispatch.runIds]) {
+  let detail
+  for (let i = 0; i < 100; i++) {
+    detail = await api('runs/' + rid)
+    if (detail.run.finishedAt) break
+    await wait(50)
+  }
+  assert.equal(detail.run.status, 'completed')
+  if (rid === dispatch.runIds[0]) {
+    const step = detail.steps.at(-1)
+    const result = await api('runs/' + rid + '/steps/' + step.id)
+    assert.equal(result.outputs.text, '发行检查')
+  }
+}
+const view = await api(project + 'board')
+assert.equal(view.cards[0].task.status, 'done')
+assert.equal(view.activeAgents, 0)
+console.log('已验证内嵌资源、模板、看板和操作执行')

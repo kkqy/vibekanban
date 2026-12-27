@@ -105,3 +105,50 @@ func (s Server) Test(ctx context.Context, dir string) ([]string, error) {
 	}
 	return names, nil
 }
+
+type Tool struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Input       any    `json:"inputSchema"`
+	Output      any    `json:"outputSchema,omitempty"`
+}
+
+func (s Server) Tools(ctx context.Context, dir string) ([]Tool, error) {
+	resolved, err := s.resolve()
+	if err != nil {
+		return nil, err
+	}
+	session, err := resolved.connect(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	tools := []Tool{}
+	for t, err := range session.Tools(ctx, nil) {
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, Tool{t.Name, t.Description, t.InputSchema, t.OutputSchema})
+	}
+	return tools, nil
+}
+
+func (s Server) Call(ctx context.Context, dir, name string, args map[string]any) (any, any, error) {
+	resolved, err := s.resolve()
+	if err != nil {
+		return nil, nil, err
+	}
+	session, err := resolved.connect(ctx, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer session.Close()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		return nil, nil, err
+	}
+	if result.IsError {
+		return result, nil, fmt.Errorf("MCP 工具 %s 返回错误", name)
+	}
+	return result, result.StructuredContent, nil
+}

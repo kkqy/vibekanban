@@ -1,0 +1,157 @@
+{
+  "format": 1,
+  "variables": [
+    {
+      "id": "reviewer",
+      "name": "审查代理",
+      "type": "agent",
+      "initial": {"provider":"codex","model":"","instructions":"只提供审查意见，不修改项目文件。","mcpIds":[],"skillIds":[]}
+    }
+  ],
+  "nodes": [
+    {"id":"event","kind":"event.operation","at":[0,0],"config":{"operationId":"review"}},
+    {
+      "id": "plan",
+      "kind": "agent.call",
+      "at": [310,0],
+      "config": {
+        "args": [
+          {"id":"card","name":"任务","type":"task","rule":{"optional":true}},
+          {"id":"checks","name":"检查要求","type":"text","rule":{"optional":true}}
+        ],
+        "template": [
+          {"text":"为以下任务列出检查要点。\n标题："},
+          {"input":"card","path":["title"]},
+          {"text":"\n内容："},
+          {"input":"card","path":["content"]},
+          {"text":"\n要求："},
+          {"input":"checks"}
+        ],
+        "outputs": [{"id":"points","name":"检查要点","type":"text[]","description":"应检查的具体事项"}]
+      }
+    },
+    {"id":"split","kind":"fork","at":[680,0],"config":{"outputs":["testing","reviewing"]}},
+    {"id":"testEnabled","kind":"branch","at":[960,0]},
+    {
+      "id": "test",
+      "kind": "agent.call",
+      "at": [1270,0],
+      "config": {
+        "args": [{"id":"points","name":"要点","type":"text[]","rule":{"optional":true}}],
+        "template": [{"text":"按以下要点运行相关测试，并汇报失败项。\n"},{"input":"points"}],
+        "outputs": [
+          {"id":"passed","name":"是否通过","type":"bool","description":"测试是否全部通过"},
+          {"id":"failures","name":"失败项","type":"text[]","description":"失败的测试和原因"}
+        ]
+      }
+    },
+    {"id":"reviewer","kind":"variable.get","at":[930,630],"config":{"variableId":"reviewer"}},
+    {
+      "id": "audit",
+      "kind": "agent.call",
+      "at": [1270,500],
+      "config": {
+        "args": [{"id":"points","name":"要点","type":"text[]","rule":{"optional":true}}],
+        "template": [{"text":"按以下要点审查当前项目。\n"},{"input":"points"}],
+        "outputs": [
+          {"id":"verdict","name":"结论","type":"enum:verdict","description":"通过为 pass，不通过为 reject"},
+          {"id":"issues","name":"问题列表","type":"text[]","description":"所有发现的问题"}
+        ]
+      }
+    },
+    {"id":"merge","kind":"join","at":[1710,240],"config":{"count":2}},
+    {
+      "id": "summary",
+      "kind": "agent.call",
+      "at": [2040,240],
+      "config": {
+        "args": [
+          {"id":"points","name":"要点","type":"text[]","rule":{"optional":true}},
+          {"id":"tested","name":"需要测试","type":"bool","rule":{"optional":true}},
+          {"id":"passed","name":"测试通过","type":"bool","rule":{"optional":true}},
+          {"id":"failures","name":"测试失败项","type":"text[]","rule":{"optional":true}},
+          {"id":"testError","name":"测试调用错误","type":"text","rule":{"optional":true}},
+          {"id":"verdict","name":"审查结论","type":"enum:verdict","rule":{"optional":true}},
+          {"id":"issues","name":"审查问题","type":"text[]","rule":{"optional":true}},
+          {"id":"reviewError","name":"审查调用错误","type":"text","rule":{"optional":true}}
+        ],
+        "template": [
+          {"text":"汇总结果，区分跳过、调用错误与业务不通过。生成后续任务建议。\n要点："},
+          {"input":"points"},
+          {"text":"\n要求测试："},
+          {"input":"tested"},
+          {"text":"\n通过："},
+          {"input":"passed"},
+          {"text":"\n失败项："},
+          {"input":"failures"},
+          {"text":"\n测试错误："},
+          {"input":"testError"},
+          {"text":"\n结论："},
+          {"input":"verdict"},
+          {"text":"\n问题："},
+          {"input":"issues"},
+          {"text":"\n审查错误："},
+          {"input":"reviewError"}
+        ],
+        "outputs": [
+          {"id":"report","name":"审查总结","type":"text","description":"说明测试及代码审查结果"},
+          {"id":"followUps","name":"后续工作","type":"struct:suggestion[]","description":"可供用户选择的工作，允许空数组"}
+        ]
+      }
+    },
+    {"id":"show","kind":"ui.show","at":[2420,240]},
+    {
+      "id": "select",
+      "kind": "ui.choose",
+      "at": [2700,240],
+      "config": {"itemType":"struct:suggestion","multiple":true,"min":0,"max":3},
+      "inputs": {"prompt":{"default":"选出要创建的后续任务，最多三项。"}}
+    },
+    {"id":"each","kind":"foreach","at":[3030,240],"config":{"itemType":"struct:suggestion"}},
+    {"id":"cancel","kind":"ui.show","at":[3030,680],"inputs":{"text":{"default":"已取消选择，未创建任务。"}}},
+    {"id":"title","kind":"field","at":[3340,460],"config":{"of":"struct:suggestion","path":["title"]}},
+    {"id":"content","kind":"field","at":[3340,720],"config":{"of":"struct:suggestion","path":["content"]}},
+    {"id":"create","kind":"task.create","at":[3700,240],"inputs":{"status":{"default":"todo"}}}
+  ],
+  "edges": [
+    {"kind":"exec","from":["event","next"],"to":["plan","in"]},
+    {"kind":"exec","from":["plan","next"],"to":["split","in"]},
+    {"kind":"exec","from":["split","testing"],"to":["testEnabled","in"]},
+    {"kind":"exec","from":["testEnabled","yes"],"to":["test","in"]},
+    {"kind":"exec","from":["testEnabled","no"],"to":["merge","in0"]},
+    {"kind":"exec","from":["test","next"],"to":["merge","in0"]},
+    {"kind":"exec","from":["test","fail"],"to":["merge","in0"]},
+    {"kind":"exec","from":["split","reviewing"],"to":["audit","in"]},
+    {"kind":"exec","from":["audit","next"],"to":["merge","in1"]},
+    {"kind":"exec","from":["audit","fail"],"to":["merge","in1"]},
+    {"kind":"exec","from":["merge","next"],"to":["summary","in"]},
+    {"kind":"exec","from":["summary","next"],"to":["show","in"]},
+    {"kind":"exec","from":["show","next"],"to":["select","in"]},
+    {"kind":"exec","from":["select","cancel"],"to":["cancel","in"]},
+    {"kind":"exec","from":["select","next"],"to":["each","in"]},
+    {"kind":"exec","from":["each","body"],"to":["create","in"]},
+    {"kind":"data","from":["event","task"],"to":["plan","card"]},
+    {"kind":"data","from":["event","checks"],"to":["plan","checks"]},
+    {"kind":"data","from":["event","includeTests"],"to":["testEnabled","condition"]},
+    {"kind":"data","from":["plan","points"],"to":["test","points"]},
+    {"kind":"data","from":["plan","points"],"to":["audit","points"]},
+    {"kind":"data","from":["reviewer","value"],"to":["audit","agent"]},
+    {"kind":"data","from":["plan","points"],"to":["summary","points"]},
+    {"kind":"data","from":["event","includeTests"],"to":["summary","tested"]},
+    {"kind":"data","from":["test","passed"],"to":["summary","passed"]},
+    {"kind":"data","from":["test","failures"],"to":["summary","failures"]},
+    {"kind":"data","from":["test","error"],"to":["summary","testError"]},
+    {"kind":"data","from":["audit","verdict"],"to":["summary","verdict"]},
+    {"kind":"data","from":["audit","issues"],"to":["summary","issues"]},
+    {"kind":"data","from":["audit","error"],"to":["summary","reviewError"]},
+    {"kind":"data","from":["summary","report"],"to":["show","text"]},
+    {"kind":"data","from":["summary","followUps"],"to":["select","items"]},
+    {"kind":"data","from":["select","selected"],"to":["each","items"]},
+    {"kind":"data","from":["each","item"],"to":["title","value"]},
+    {"kind":"data","from":["each","item"],"to":["content","value"]},
+    {"kind":"data","from":["title","value"],"to":["create","title"]},
+    {"kind":"data","from":["content","value"],"to":["create","content"]}
+  ],
+  "groups": [],
+  "composites": []
+}

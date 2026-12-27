@@ -1,0 +1,1454 @@
+openapi: "3.1.0"
+info:
+  title: "VibeKanban 蓝图与看板接口"
+  version: "1.0.0"
+  description: "实施设计契约。仅本机直连允许匿名，远程使用 HTTP Basic。现有 SSE、导入和兼容下载路径见 web.md。"
+servers:
+  - {"url": "/api/v1"}
+security:
+  - {}
+  - {"basicAuth": []}
+paths:
+  /projects:
+    get:
+      summary: 列出项目
+      operationId: listProjects
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Project"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 登记项目并安装模板
+      operationId: createProject
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 读取项目及默认代理引用
+      operationId: getProject
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    patch:
+      summary: 修改项目及默认代理
+      operationId: updateProject
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectPatch"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/board:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 读取有序看板和活跃执行
+      operationId: getBoard
+      parameters:
+        - {"name": "includeArchived", "in": "query", "schema": {"type": "boolean"}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Board"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/tasks:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    post:
+      summary: 手工创建一张任务
+      operationId: createTask
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Mutation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /tasks/{taskId}:
+    parameters:
+      - {"$ref": "#/components/parameters/taskId"}
+    get:
+      summary: "读取卡片、关联执行和旧版成果"
+      operationId: getTask
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    patch:
+      summary: "修改任务、移动、归档或恢复"
+      operationId: updateTask
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskPatch"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Mutation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: 删除任务并返回删除事件
+      operationId: deleteTask
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Mutation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/catalog:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 读取项目类型和含生效入口数的操作
+      operationId: getCatalog
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Catalog"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/types:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    post:
+      summary: 定义结构体或枚举
+      operationId: createType
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TypeInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TypeDef"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /types/{typeId}:
+    parameters:
+      - {"$ref": "#/components/parameters/typeId"}
+    put:
+      summary: "编辑类型，改变签名时返回新定义"
+      operationId: updateType
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TypeInput"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TypeDef"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/operations:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    post:
+      summary: 定义项目或任务操作
+      operationId: createOperation
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Operation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /operations/{operationId}:
+    parameters:
+      - {"$ref": "#/components/parameters/operationId"}
+    put:
+      summary: "编辑参数、名称和固定状态"
+      operationId: updateOperation
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationInput"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Operation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /operations/{operationId}/copy:
+    parameters:
+      - {"$ref": "#/components/parameters/operationId"}
+    post:
+      summary: 将操作及类型复制到目标项目
+      operationId: copyOperation
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CopyOperation"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Operation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /operations/{operationId}/reset:
+    parameters:
+      - {"$ref": "#/components/parameters/operationId"}
+    post:
+      summary: 恢复内置操作定义
+      operationId: resetOperation
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Operation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /operations/{operationId}/trigger:
+    parameters:
+      - {"$ref": "#/components/parameters/operationId"}
+    post:
+      summary: 提交操作并逐入口创建执行
+      operationId: triggerOperation
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Trigger"}}}}
+      responses:
+        "202": {"description": "已接受，执行异步推进", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Dispatch"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /types:
+    get:
+      summary: 读取内置枚举与复合类型
+      operationId: listBuiltins
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/TypeDef"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /nodes:
+    get:
+      summary: 读取内置节点目录和引脚规则
+      operationId: listNodes
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/NodeDescriptor"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/blueprints:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: "查看版本指针、启用和运行状态"
+      operationId: listBlueprints
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Blueprint"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 创建蓝图及第一个版本
+      operationId: createBlueprint
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BlueprintInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Blueprint"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/ports:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    post:
+      summary: "按节点 ID 生成引脚，可传入历史版本的类型与操作快照"
+      operationId: inspectGraph
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InspectGraph"}}}}
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/NodeDescriptor"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/validate:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    post:
+      summary: 校验图并定位到节点和引脚
+      operationId: validateGraph
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SaveGraph"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Validation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /blueprints/{blueprintId}:
+    parameters:
+      - {"$ref": "#/components/parameters/blueprintId"}
+    get:
+      summary: "读取指定版本，省略版本时返回最新保存版"
+      operationId: getBlueprint
+      parameters:
+        - {"name": "version", "in": "query", "schema": {"type": "integer"}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Revision"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    patch:
+      summary: 更名或切换事件监听
+      operationId: updateBlueprint
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BlueprintPatch"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Blueprint"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /blueprints/{blueprintId}/versions:
+    parameters:
+      - {"$ref": "#/components/parameters/blueprintId"}
+    post:
+      summary: 保存不可变版本并返回当前两版指针
+      operationId: saveBlueprint
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SaveGraph"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Blueprint"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /blueprints/{blueprintId}/variables:
+    parameters:
+      - {"$ref": "#/components/parameters/blueprintId"}
+    get:
+      summary: 读取生效版实时变量
+      operationId: listVariables
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/VariableValue"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /blueprints/{blueprintId}/variables/{variableId}:
+    parameters:
+      - {"$ref": "#/components/parameters/blueprintId"}
+      - {"$ref": "#/components/parameters/variableId"}
+    patch:
+      summary: 写入整个变量或指定属性
+      operationId: setVariable
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VariablePatch"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VariableValue"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /blueprints/{blueprintId}/variables/{variableId}/reset:
+    parameters:
+      - {"$ref": "#/components/parameters/blueprintId"}
+      - {"$ref": "#/components/parameters/variableId"}
+    post:
+      summary: 恢复为生效版的初始值
+      operationId: resetVariable
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VariableValue"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /events:
+    get:
+      summary: 按触发事件分组查看执行
+      operationId: listEvents
+      parameters:
+        - {"name": "projectId", "in": "query", "schema": {"type": "string"}}
+        - {"name": "operationId", "in": "query", "schema": {"type": "string"}}
+        - {"name": "cursor", "in": "query", "schema": {"type": "string"}}
+        - {"name": "limit", "in": "query", "schema": {"type": "integer"}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EventHistory"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /events/{eventId}:
+    parameters:
+      - {"$ref": "#/components/parameters/eventId"}
+    get:
+      summary: 读取一次事件的所有入口及重试
+      operationId: getEvent
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EventGroup"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /runs:
+    get:
+      summary: 筛选执行记录
+      operationId: listRuns
+      parameters:
+        - {"name": "projectId", "in": "query", "schema": {"type": "string"}}
+        - {"name": "blueprintId", "in": "query", "schema": {"type": "string"}}
+        - {"name": "taskId", "in": "query", "schema": {"type": "integer"}}
+        - {"name": "eventId", "in": "query", "schema": {"type": "string"}}
+        -
+          name: status
+          in: query
+          schema: {"type": "string", "enum": ["queued", "running", "waiting", "completed", "failed", "stopped"]}
+        - {"name": "from", "in": "query", "schema": {"type": "string", "format": "date-time"}}
+        - {"name": "to", "in": "query", "schema": {"type": "string", "format": "date-time"}}
+        - {"name": "cursor", "in": "query", "schema": {"type": "string"}}
+        - {"name": "limit", "in": "query", "schema": {"type": "integer"}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/History"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /runs/{runId}:
+    parameters:
+      - {"$ref": "#/components/parameters/runId"}
+    get:
+      summary: "读取执行、分支、步骤和上下游关系"
+      operationId: getRun
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RunDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /runs/{runId}/steps/{stepId}:
+    parameters:
+      - {"$ref": "#/components/parameters/runId"}
+      - {"$ref": "#/components/parameters/stepId"}
+    get:
+      summary: "读取此步输入输出、调用选项和日志"
+      operationId: getStep
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StepDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /runs/{runId}/stop:
+    parameters:
+      - {"$ref": "#/components/parameters/runId"}
+    post:
+      summary: 停止本次执行的全部未结束分支
+      operationId: stopRun
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /runs/{runId}/retry:
+    parameters:
+      - {"$ref": "#/components/parameters/runId"}
+    post:
+      summary: "从头、从失败节点或在原汇合组重试"
+      operationId: retryRun
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Retry"}}}}
+      responses:
+        "202": {"description": "已接受，执行异步推进", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /requests:
+    get:
+      summary: 列出待回答请求
+      operationId: listRequests
+      parameters:
+        - {"name": "projectId", "in": "query", "schema": {"type": "string"}}
+        - {"name": "taskId", "in": "query", "schema": {"type": "integer"}}
+        - {"name": "runId", "in": "query", "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Interaction"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /requests/{requestId}:
+    parameters:
+      - {"$ref": "#/components/parameters/requestId"}
+    get:
+      summary: 读取冻结的表单或选择候选
+      operationId: getRequest
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Interaction"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /requests/{requestId}/answer:
+    parameters:
+      - {"$ref": "#/components/parameters/requestId"}
+    post:
+      summary: 提交决定或明确取消
+      operationId: answerRequest
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Decision"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Interaction"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /providers:
+    get:
+      summary: 列出本机接入能力
+      operationId: listProviders
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Provider"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /profiles:
+    get:
+      summary: 列出命名代理配置
+      operationId: listProfiles
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Profile"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 新增代理配置
+      operationId: createProfile
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProfileInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Profile"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /profiles/{profileId}:
+    parameters:
+      - {"$ref": "#/components/parameters/profileId"}
+    put:
+      summary: 更新配置供后续节点读取
+      operationId: updateProfile
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProfileInput"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Profile"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /extensions:
+    get:
+      summary: 列出扩展摘要
+      operationId: listExtensions
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Extension"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /extensions/{extensionId}/tools:
+    parameters:
+      - {"$ref": "#/components/parameters/extensionId"}
+    post:
+      summary: 按项目目录连接服务并读取工具定义
+      operationId: listTools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type": "object", "required": ["projectId"], "properties": {"projectId": {"type": "string"}}, "additionalProperties": false}
+      responses:
+        "200":
+          description: 操作成功
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Tool"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+components:
+  securitySchemes:
+    basicAuth: {"type": "http", "scheme": "basic"}
+  responses:
+    Error:
+      description: "请求参数、对象状态或资源不符合操作条件，详见 code 和 diagnostics。"
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+    AuthRequired: {"description": "远程请求需要用户名和密码。", "content": {"text/plain": {"schema": {"type": "string"}}}}
+    Forbidden: {"description": "未配置远程访问凭据或跨站写入受到限制。", "content": {"text/plain": {"schema": {"type": "string"}}}}
+  parameters:
+    projectId: {"in": "path", "name": "projectId", "required": true, "schema": {"type": "string"}}
+    taskId: {"in": "path", "name": "taskId", "required": true, "schema": {"type": "integer"}}
+    typeId: {"in": "path", "name": "typeId", "required": true, "schema": {"type": "string"}}
+    operationId: {"in": "path", "name": "operationId", "required": true, "schema": {"type": "string"}}
+    blueprintId: {"in": "path", "name": "blueprintId", "required": true, "schema": {"type": "string"}}
+    variableId: {"in": "path", "name": "variableId", "required": true, "schema": {"type": "string"}}
+    eventId: {"in": "path", "name": "eventId", "required": true, "schema": {"type": "string"}}
+    runId: {"in": "path", "name": "runId", "required": true, "schema": {"type": "string"}}
+    stepId: {"in": "path", "name": "stepId", "required": true, "schema": {"type": "integer"}}
+    requestId: {"in": "path", "name": "requestId", "required": true, "schema": {"type": "string"}}
+    profileId: {"in": "path", "name": "profileId", "required": true, "schema": {"type": "string"}}
+    extensionId: {"in": "path", "name": "extensionId", "required": true, "schema": {"type": "string"}}
+  schemas:
+    Diagnostic:
+      type: object
+      required: ["code", "message"]
+      properties:
+        code: {"type": "string"}
+        message: {"type": "string"}
+        nodeId: {"type": "string"}
+        portId: {"type": "string"}
+        path: {"type": "array", "items": {"oneOf": [{"type": "string"},{"type": "integer"}]}}
+        expected: {"type": "string"}
+      additionalProperties: false
+    Error:
+      type: object
+      required: ["error", "code"]
+      properties:
+        error: {"type": "string"}
+        code: {"type": "string"}
+        diagnostics: {"type": "array", "items": {"$ref": "#/components/schemas/Diagnostic"}}
+      additionalProperties: false
+    Project:
+      type: object
+      required: ["id", "name", "path", "description"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        path: {"type": "string"}
+        description: {"type": "string"}
+        defaultProfileId: {"type": "string"}
+      additionalProperties: false
+    ProjectInput:
+      type: object
+      required: ["name"]
+      properties:
+        name: {"type": "string"}
+        path: {"type": "string"}
+        description: {"type": "string"}
+        defaultProfileId: {"type": "string"}
+        managed: {"type": "boolean", "description": "为新项目在数据目录的 projects 子目录中创建独立文件夹。开启时无需 path。"}
+      additionalProperties: false
+      anyOf: [{"required": ["path"]},{"required": ["managed"], "properties": {"managed": {"const": true}}}]
+    ProjectPatch:
+      type: object
+      properties:
+        name: {"type": "string"}
+        path: {"type": "string"}
+        description: {"type": "string"}
+        defaultProfileId: {"type": ["string", "null"]}
+      additionalProperties: false
+      minProperties: 1
+    Task:
+      type: object
+      required: ["id", "projectId", "title", "content", "status", "position", "createdAt", "updatedAt"]
+      properties:
+        id: {"type": "integer"}
+        projectId: {"type": "string"}
+        title: {"type": "string"}
+        content: {"type": "string"}
+        status: {"type": "string", "enum": ["todo", "doing", "done"]}
+        position: {"type": "integer"}
+        createdAt: {"type": "string", "format": "date-time"}
+        updatedAt: {"type": "string", "format": "date-time"}
+        completedAt: {"type": "string", "format": "date-time"}
+        archivedAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    TaskInput:
+      type: object
+      required: ["title"]
+      properties:
+        title: {"type": "string"}
+        content: {"type": "string"}
+        status: {"type": "string", "enum": ["todo", "doing", "done"]}
+      additionalProperties: false
+    TaskPatch:
+      type: object
+      properties:
+        title: {"type": "string"}
+        content: {"type": "string"}
+        status: {"type": "string", "enum": ["todo", "doing", "done"]}
+        archived: {"type": "boolean"}
+        beforeId: {"type": ["integer", "null"], "description": "列内放置位置。设为 null 表示放到列尾。"}
+      additionalProperties: false
+      minProperties: 1
+    Card:
+      type: object
+      required: ["task", "activeRuns", "requestIds"]
+      properties:
+        task: {"$ref": "#/components/schemas/Task"}
+        activeRuns: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
+        requestIds: {"type": "array", "items": {"type": "string"}}
+      additionalProperties: false
+    Board:
+      type: object
+      required: ["project", "cards", "activeAgents", "concurrency"]
+      properties:
+        project: {"$ref": "#/components/schemas/Project"}
+        cards: {"type": "array", "items": {"$ref": "#/components/schemas/Card"}}
+        activeAgents: {"type": "integer"}
+        concurrency: {"type": "integer"}
+      additionalProperties: false
+    LegacyTask:
+      type: object
+      required: ["status", "events", "hasFiles", "hasPatch"]
+      properties:
+        status: {"type": "string"}
+        result: {"type": "string"}
+        error: {"type": "string"}
+        feedback: {"type": "string"}
+        events: {"type": "array", "items": {"type": "object", "additionalProperties": {}}}
+        hasFiles: {"type": "boolean"}
+        hasPatch: {"type": "boolean"}
+        phase: {"type": "string"}
+        priority: {"type": "string"}
+        agent: {"type": "string"}
+        model: {"type": "string"}
+        workers: {"type": "array", "items": {"type": "string"}}
+        extensions: {"type": "array", "items": {"type": "string"}}
+        attempt: {"type": "integer"}
+        autoComplete: {"type": "boolean"}
+        started: {"type": "string", "format": "date-time"}
+        finished: {"type": "string", "format": "date-time"}
+        workspace: {"type": "string"}
+        baseCommit: {"type": "string"}
+      additionalProperties: false
+    TaskDetail:
+      type: object
+      required: ["card", "runs", "results"]
+      properties:
+        card: {"$ref": "#/components/schemas/Card"}
+        runs: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
+        legacy: {"$ref": "#/components/schemas/LegacyTask"}
+        results: {"type": "array", "items": {"$ref": "#/components/schemas/TaskResult"}}
+      additionalProperties: false
+    Dispatch:
+      type: object
+      required: ["eventId", "runIds"]
+      properties:
+        eventId: {"type": "string"}
+        runIds: {"type": "array", "items": {"type": "string"}}
+      additionalProperties: false
+    Mutation:
+      type: object
+      required: ["events"]
+      properties:
+        task: {"$ref": "#/components/schemas/Task"}
+        events: {"type": "array", "items": {"$ref": "#/components/schemas/Dispatch"}}
+      additionalProperties: false
+    AgentValue:
+      type: object
+      required: ["provider", "model", "instructions", "mcpIds", "skillIds"]
+      properties:
+        provider: {"type": "string", "enum": ["codex", "claude", "gemini", "opencode", "api"]}
+        model: {"type": "string"}
+        instructions: {"type": "string"}
+        mcpIds: {"type": "array", "items": {"type": "string"}}
+        skillIds: {"type": "array", "items": {"type": "string"}}
+      additionalProperties: false
+    ProfileInput:
+      type: object
+      required: ["name", "value"]
+      properties:
+        name: {"type": "string"}
+        value: {"$ref": "#/components/schemas/AgentValue"}
+      additionalProperties: false
+    Profile:
+      type: object
+      required: ["id", "name", "value"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        value: {"$ref": "#/components/schemas/AgentValue"}
+      additionalProperties: false
+    Provider:
+      type: object
+      required:
+        - id
+        - name
+        - available
+        - models
+        - customModel
+        - sessions
+        - tools
+        - skills
+        - structured
+        - progress
+        - usage
+      properties:
+        id: {"type": "string", "enum": ["codex", "claude", "gemini", "opencode", "api"]}
+        name: {"type": "string"}
+        available: {"type": "boolean"}
+        models: {"type": "array", "items": {"type": "string"}}
+        customModel: {"type": "boolean"}
+        sessions: {"type": "boolean"}
+        tools: {"type": "boolean"}
+        skills: {"type": "boolean"}
+        structured: {"type": "string", "enum": ["native", "validated", "none"]}
+        progress: {"type": "boolean"}
+        usage: {"type": "boolean"}
+        description: {"type": "string"}
+      additionalProperties: false
+    Extension:
+      type: object
+      required: ["id", "kind", "name", "source"]
+      properties:
+        id: {"type": "string"}
+        kind: {"type": "string", "enum": ["skill", "mcp"]}
+        name: {"type": "string"}
+        description: {"type": "string"}
+        source: {"type": "string"}
+      additionalProperties: false
+    Tool:
+      type: object
+      required: ["name", "inputSchema"]
+      properties:
+        name: {"type": "string"}
+        description: {"type": "string"}
+        inputSchema: {"type": "object", "additionalProperties": {}}
+        outputSchema: {"type": "object", "additionalProperties": {}}
+      additionalProperties: false
+    Rule:
+      oneOf:
+        -
+          type: object
+          required: ["default"]
+          properties:
+            default: {"description": "引脚类型的值或该类型允许的动态默认值。", "type": ["string", "number", "boolean", "object", "array"]}
+          additionalProperties: false
+        - {"type": "object", "required": ["optional"], "properties": {"optional": {"const": true}}, "additionalProperties": false}
+    Field:
+      type: object
+      required: ["id", "name", "type"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        type: {"type": "string"}
+        description: {"type": "string"}
+      additionalProperties: false
+    Parameter:
+      type: object
+      required: ["id", "name", "type", "rule"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        type: {"type": "string"}
+        description: {"type": "string"}
+        rule: {"$ref": "#/components/schemas/Rule"}
+      additionalProperties: false
+    TypeInput:
+      type: object
+      required: ["name", "kind"]
+      properties:
+        name: {"type": "string"}
+        kind: {"type": "string", "enum": ["struct", "enum"]}
+        fields: {"type": "array", "items": {"$ref": "#/components/schemas/Field"}}
+        base: {"type": "string"}
+        members:
+          type: array
+          items:
+            type: object
+            required: ["id", "name", "value"]
+            properties:
+              id: {"type": "string"}
+              name: {"type": "string"}
+              value: {}
+            additionalProperties: false
+      additionalProperties: false
+      oneOf:
+        - {"properties": {"kind": {"const": "struct"}}, "required": ["fields"]}
+        - {"properties": {"kind": {"const": "enum"}}, "required": ["base", "members"]}
+    TypeDef:
+      type: object
+      required: ["id", "name", "kind"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        kind: {"type": "string", "enum": ["struct", "enum"]}
+        fields: {"type": "array", "items": {"$ref": "#/components/schemas/Field"}}
+        base: {"type": "string"}
+        members:
+          type: array
+          items:
+            type: object
+            required: ["id", "name", "value"]
+            properties:
+              id: {"type": "string"}
+              name: {"type": "string"}
+              value: {}
+            additionalProperties: false
+      additionalProperties: false
+      oneOf:
+        - {"properties": {"kind": {"const": "struct"}}, "required": ["fields"]}
+        - {"properties": {"kind": {"const": "enum"}}, "required": ["base", "members"]}
+    OperationInput:
+      type: object
+      required: ["name", "target", "pinned", "params"]
+      properties:
+        name: {"type": "string"}
+        target: {"type": "string", "enum": ["project", "task"]}
+        pinned: {"type": "boolean"}
+        params: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+      additionalProperties: false
+    Operation:
+      type: object
+      required: ["id", "name", "target", "pinned", "params"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        target: {"type": "string", "enum": ["project", "task"]}
+        pinned: {"type": "boolean"}
+        params: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+        builtinKey: {"type": "string"}
+        listenerCount: {"type": "integer"}
+      additionalProperties: false
+    CopyOperation:
+      type: object
+      required: ["projectId"]
+      properties:
+        projectId: {"type": "string"}
+        taskDefaults: {"type": "object", "additionalProperties": {"type": "integer"}}
+      additionalProperties: false
+    Trigger:
+      type: object
+      required: ["args"]
+      properties:
+        taskId: {"type": "integer"}
+        args: {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "object", "array"]}}
+      additionalProperties: false
+    Catalog:
+      type: object
+      required: ["types", "operations"]
+      properties:
+        types: {"type": "array", "items": {"$ref": "#/components/schemas/TypeDef"}}
+        operations: {"type": "array", "items": {"$ref": "#/components/schemas/Operation"}}
+      additionalProperties: false
+    Port:
+      type: object
+      required: ["id", "name", "direction", "kind"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        direction: {"type": "string", "enum": ["in", "out"]}
+        kind: {"type": "string", "enum": ["exec", "data"]}
+        type: {"type": "string"}
+        rule: {"$ref": "#/components/schemas/Rule"}
+      additionalProperties: false
+    NodeDescriptor:
+      type: object
+      required: ["kind", "category", "name", "ports", "configSchema"]
+      properties:
+        kind: {"type": "string"}
+        category: {"type": "string", "enum": ["event", "action", "function", "constant", "variable"]}
+        name: {"type": "string"}
+        ports: {"type": "array", "items": {"$ref": "#/components/schemas/Port"}}
+        configSchema: {"type": "object", "additionalProperties": {}}
+      additionalProperties: false
+    Variable:
+      type: object
+      required: ["id", "name", "type", "initial"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        type: {"type": "string"}
+        initial: {"type": ["string", "number", "boolean", "object", "array"]}
+      additionalProperties: false
+    VariableValue:
+      type: object
+      required: ["variableId", "value", "updatedAt"]
+      properties:
+        variableId: {"type": "string"}
+        value: {"type": ["string", "number", "boolean", "object", "array"]}
+        updatedAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    VariablePatch:
+      type: object
+      required: ["path", "value"]
+      properties:
+        path: {"type": "array", "items": {"type": "string"}}
+        value: {"type": ["string", "number", "boolean", "object", "array"]}
+      additionalProperties: false
+    Node:
+      type: object
+      required: ["id", "kind", "at"]
+      properties:
+        id: {"type": "string"}
+        kind: {"type": "string"}
+        at: {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
+        label: {"type": "string"}
+        config: {"type": "object", "additionalProperties": {}}
+        inputs: {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/Rule"}}
+      additionalProperties: false
+      allOf:
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["event.task"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["event"]
+                properties:
+                  event: {"type": "string", "enum": ["task.added", "task.edited", "task.status", "task.archived", "task.restored", "task.deleted"]}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["event.operation", "operation.emit"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["operationId"]
+                properties:
+                  operationId: {"type": "string"}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["variable.get"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["variableId"]
+                properties:
+                  variableId: {"type": "string"}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["variable.set"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["variableId", "path"]
+                properties:
+                  variableId: {"type": "string"}
+                  path: {"type": "array", "items": {"type": "string"}}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["constant"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["type", "value"]
+                properties:
+                  type: {"type": "string"}
+                  value: {"type": ["string", "number", "boolean", "object", "array"]}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["field"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["of", "path"]
+                properties:
+                  of: {"type": "string"}
+                  path: {"type": "array", "items": {"type": "string"}, "minItems": 1}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["agent.call"]}}}
+          then: {"required": ["config"], "properties": {"config": {"$ref": "#/components/schemas/AgentCallConfig"}}}
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["mcp.call"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["serverId", "tool", "inputSchema"]
+                properties:
+                  serverId: {"type": "string"}
+                  tool: {"type": "string"}
+                  inputSchema: {"type": "object", "additionalProperties": {}}
+                  outputSchema: {"type": "object", "additionalProperties": {}}
+                  inputTypes: {"type": "object", "additionalProperties": {"type": "string"}}
+                  outputType: {"type": "string"}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["fork"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["outputs"]
+                properties:
+                  outputs: {"type": "array", "items": {"type": "string"}, "minItems": 2, "uniqueItems": true}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["join"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["count"]
+                properties:
+                  count: {"type": "integer", "minimum": 1}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["foreach"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config: {"type": "object", "required": ["itemType"], "properties": {"itemType": {"type": "string"}}, "additionalProperties": false}
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["ui.input"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["fields"]
+                properties:
+                  fields: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}, "minItems": 1}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"type": "string", "enum": ["ui.choose"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["itemType", "multiple"]
+                properties:
+                  itemType: {"type": "string"}
+                  multiple: {"type": "boolean"}
+                  min: {"type": "integer", "minimum": 0}
+                  max: {"type": "integer", "minimum": 0}
+                additionalProperties: false
+    Edge:
+      type: object
+      required: ["kind", "from", "to"]
+      properties:
+        kind: {"type": "string", "enum": ["exec", "data"]}
+        from: {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}}
+        to: {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}}
+      additionalProperties: false
+    Group:
+      type: object
+      required: ["id", "name", "members"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        members: {"type": "array", "items": {"type": "string"}}
+      additionalProperties: false
+    CompositePort:
+      type: object
+      required: ["id", "name", "direction", "kind", "targets", "hidden"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        direction: {"type": "string", "enum": ["in", "out"]}
+        kind: {"type": "string", "enum": ["exec", "data"]}
+        targets: {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}}}
+        hidden: {"type": "boolean"}
+        rule: {"$ref": "#/components/schemas/Rule"}
+        type: {"type": "string"}
+      additionalProperties: false
+    Composite:
+      type: object
+      required: ["id", "name", "members", "ports"]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        members: {"type": "array", "items": {"type": "string"}}
+        ports: {"type": "array", "items": {"$ref": "#/components/schemas/CompositePort"}}
+      additionalProperties: false
+    Graph:
+      type: object
+      required: ["format", "variables", "nodes", "edges", "groups", "composites"]
+      properties:
+        format: {"const": 1}
+        variables: {"type": "array", "items": {"$ref": "#/components/schemas/Variable"}}
+        nodes: {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}
+        edges: {"type": "array", "items": {"$ref": "#/components/schemas/Edge"}}
+        groups: {"type": "array", "items": {"$ref": "#/components/schemas/Group"}}
+        composites: {"type": "array", "items": {"$ref": "#/components/schemas/Composite"}}
+      additionalProperties: false
+    Blueprint:
+      type: object
+      required: ["id", "projectId", "name", "enabled", "activeVersion", "savedVersion", "busy", "activeRuns"]
+      properties:
+        id: {"type": "string"}
+        projectId: {"type": "string"}
+        name: {"type": "string"}
+        enabled: {"type": "boolean"}
+        activeVersion: {"type": "integer"}
+        savedVersion: {"type": "integer"}
+        busy: {"type": "boolean"}
+        activeRuns: {"type": "integer"}
+      additionalProperties: false
+    BlueprintInput:
+      type: object
+      required: ["name", "enabled", "graph"]
+      properties:
+        name: {"type": "string"}
+        enabled: {"type": "boolean"}
+        graph: {"$ref": "#/components/schemas/Graph"}
+      additionalProperties: false
+    BlueprintPatch:
+      type: object
+      properties:
+        name: {"type": "string"}
+        enabled: {"type": "boolean"}
+      additionalProperties: false
+      minProperties: 1
+    Revision:
+      type: object
+      required: ["blueprint", "version", "graph", "catalog", "createdAt"]
+      properties:
+        blueprint: {"$ref": "#/components/schemas/Blueprint"}
+        version: {"type": "integer"}
+        graph: {"$ref": "#/components/schemas/Graph"}
+        catalog: {"$ref": "#/components/schemas/Catalog"}
+        createdAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    SaveGraph:
+      type: object
+      required: ["graph"]
+      properties:
+        graph: {"$ref": "#/components/schemas/Graph"}
+      additionalProperties: false
+    Validation:
+      type: object
+      required: ["valid", "diagnostics"]
+      properties:
+        valid: {"type": "boolean"}
+        diagnostics: {"type": "array", "items": {"$ref": "#/components/schemas/Diagnostic"}}
+      additionalProperties: false
+    TriggerEvent:
+      type: object
+      required: ["id", "projectId", "kind", "source", "createdAt"]
+      properties:
+        id: {"type": "string"}
+        projectId: {"type": "string"}
+        kind:
+          type: string
+          enum: ["operation", "task.added", "task.edited", "task.status", "task.archived", "task.restored", "task.deleted"]
+        source: {"type": "string", "enum": ["user", "blueprint"]}
+        operationId: {"type": "string"}
+        operationName: {"type": "string"}
+        taskId: {"type": "integer"}
+        task: {"$ref": "#/components/schemas/Task"}
+        before: {"$ref": "#/components/schemas/Task"}
+        after: {"$ref": "#/components/schemas/Task"}
+        args: {"type": "object", "additionalProperties": {}}
+        parentRunId: {"type": "string"}
+        parentStepId: {"type": "integer"}
+        createdAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    EventGroup:
+      type: object
+      required: ["event", "runs"]
+      properties:
+        event: {"$ref": "#/components/schemas/TriggerEvent"}
+        runs: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
+      additionalProperties: false
+    Run:
+      type: object
+      required:
+        - id
+        - projectId
+        - eventId
+        - blueprintId
+        - version
+        - entryId
+        - taskIds
+        - status
+        - createdAt
+      properties:
+        id: {"type": "string"}
+        projectId: {"type": "string"}
+        eventId: {"type": "string"}
+        blueprintId: {"type": "string"}
+        version: {"type": "integer"}
+        entryId: {"type": "string"}
+        taskIds: {"type": "array", "items": {"type": "integer"}}
+        status: {"type": "string", "enum": ["queued", "running", "waiting", "completed", "failed", "stopped"]}
+        retryOf: {"type": "string"}
+        retryMode: {"type": "string", "enum": ["restart", "resume"]}
+        createdAt: {"type": "string", "format": "date-time"}
+        finishedAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    Step:
+      type: object
+      required: ["id", "branchId", "nodeId", "inputPort", "phase", "createdAt"]
+      properties:
+        id: {"type": "integer"}
+        branchId: {"type": "string"}
+        nodeId: {"type": "string"}
+        inputPort: {"type": "string"}
+        phase: {"type": "string", "enum": ["ready", "evaluating", "calling", "waiting", "succeeded", "failed", "interrupted", "stopped"]}
+        exitPort: {"type": "string"}
+        createdAt: {"type": "string", "format": "date-time"}
+        startedAt: {"type": "string", "format": "date-time"}
+        finishedAt: {"type": "string", "format": "date-time"}
+        requestId: {"type": "string"}
+        error: {"$ref": "#/components/schemas/Diagnostic"}
+      additionalProperties: false
+    Branch:
+      type: object
+      required: ["id", "nodeId", "stepId", "phase"]
+      properties:
+        id: {"type": "string"}
+        nodeId: {"type": "string"}
+        stepId: {"type": "integer"}
+        phase: {"type": "string", "enum": ["ready", "evaluating", "calling", "waiting", "succeeded", "failed", "interrupted", "stopped"]}
+        waitingFor: {"type": "string", "enum": ["input", "choice", "join", "agent"]}
+      additionalProperties: false
+    RunDetail:
+      type: object
+      required: ["run", "event", "steps", "branches", "joinCounts", "childEventIds", "retryIds", "unhandledStepIds"]
+      properties:
+        run: {"$ref": "#/components/schemas/Run"}
+        event: {"$ref": "#/components/schemas/TriggerEvent"}
+        steps: {"type": "array", "items": {"$ref": "#/components/schemas/Step"}}
+        branches: {"type": "array", "items": {"$ref": "#/components/schemas/Branch"}}
+        joinCounts: {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "integer"}}}
+        childEventIds: {"type": "array", "items": {"type": "string"}}
+        retryIds: {"type": "array", "items": {"type": "string"}}
+        unhandledStepIds: {"type": "array", "items": {"type": "integer"}}
+      additionalProperties: false
+    Log:
+      type: object
+      required: ["id", "kind", "message", "createdAt"]
+      properties:
+        id: {"type": "integer"}
+        kind: {"type": "string"}
+        message: {"type": "string"}
+        createdAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    StepDetail:
+      type: object
+      required: ["step", "inputs", "outputs", "logs"]
+      properties:
+        step: {"$ref": "#/components/schemas/Step"}
+        inputs: {"type": "object", "additionalProperties": {}}
+        outputs: {"type": "object", "additionalProperties": {}}
+        functions: {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {}}}
+        call: {"$ref": "#/components/schemas/CallRecord"}
+        logs: {"type": "array", "items": {"$ref": "#/components/schemas/Log"}}
+      additionalProperties: false
+    History:
+      type: object
+      required: ["items"]
+      properties:
+        items: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
+        nextCursor: {"type": "string"}
+      additionalProperties: false
+    EventHistory:
+      type: object
+      required: ["items"]
+      properties:
+        items: {"type": "array", "items": {"$ref": "#/components/schemas/EventGroup"}}
+        nextCursor: {"type": "string"}
+      additionalProperties: false
+    Retry:
+      type: object
+      required: ["mode"]
+      properties:
+        mode: {"type": "string", "enum": ["restart", "resume", "branch"]}
+      additionalProperties: false
+    Interaction:
+      type: object
+      required:
+        - id
+        - projectId
+        - taskIds
+        - runId
+        - stepId
+        - state
+        - kind
+        - prompt
+        - createdAt
+      properties:
+        id: {"type": "string"}
+        projectId: {"type": "string"}
+        taskIds: {"type": "array", "items": {"type": "integer"}}
+        runId: {"type": "string"}
+        stepId: {"type": "integer"}
+        state: {"type": "string", "enum": ["pending", "submitted", "cancelled", "stopped"]}
+        kind: {"type": "string", "enum": ["input", "choice"]}
+        prompt: {"type": "string"}
+        fields: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+        itemType: {"type": "string"}
+        items: {"type": "array", "items": {}}
+        multiple: {"type": "boolean"}
+        min: {"type": "integer"}
+        max: {"type": "integer"}
+        createdAt: {"type": "string", "format": "date-time"}
+        answer: {"$ref": "#/components/schemas/Decision"}
+      additionalProperties: false
+      oneOf:
+        - {"properties": {"kind": {"const": "input"}}, "required": ["fields"]}
+        - {"properties": {"kind": {"const": "choice"}}, "required": ["itemType", "items", "multiple"]}
+    Decision:
+      oneOf:
+        -
+          type: object
+          required: ["action", "values"]
+          properties:
+            action: {"const": "submit"}
+            values: {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "object", "array"]}}
+          additionalProperties: false
+        -
+          type: object
+          required: ["action", "indices"]
+          properties:
+            action: {"const": "submit"}
+            indices: {"type": "array", "items": {"type": "integer", "minimum": 0}, "uniqueItems": true}
+          additionalProperties: false
+        - {"type": "object", "required": ["action"], "properties": {"action": {"const": "cancel"}}, "additionalProperties": false}
+    TemplatePart:
+      oneOf:
+        - {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}, "additionalProperties": false}
+        -
+          type: object
+          required: ["input"]
+          properties:
+            input: {"type": "string"}
+            path: {"type": "array", "items": {"type": "string"}}
+          additionalProperties: false
+    AgentCallConfig:
+      type: object
+      required: ["args", "template", "outputs"]
+      properties:
+        args: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+        template: {"type": "array", "items": {"$ref": "#/components/schemas/TemplatePart"}}
+        outputs: {"type": "array", "items": {"$ref": "#/components/schemas/Field"}}
+      additionalProperties: false
+    AgentSelection:
+      type: object
+      required: ["source", "agent", "mcpMode", "skillMode", "extensions"]
+      properties:
+        source: {"type": "string", "enum": ["project", "profile", "wire", "literal"]}
+        profileId: {"type": "string"}
+        profileName: {"type": "string"}
+        agent: {"$ref": "#/components/schemas/AgentValue"}
+        nodeModel: {"type": "string"}
+        effectiveModel: {"type": "string"}
+        mcpMode: {"type": "string", "enum": ["inherit", "replace"]}
+        skillMode: {"type": "string", "enum": ["inherit", "replace"]}
+        extensions: {"type": "array", "items": {"$ref": "#/components/schemas/Extension"}}
+        sessionId: {"type": "string"}
+        sourceNode: {"type": "string"}
+        prompt: {"type": "string"}
+      additionalProperties: false
+    CallRecord:
+      type: object
+      required: ["requested"]
+      properties:
+        requested:
+          oneOf:
+            - {"$ref": "#/components/schemas/AgentSelection"}
+            -
+              type: object
+              required: ["serverId", "tool"]
+              properties:
+                serverId: {"type": "string"}
+                tool: {"type": "string"}
+              additionalProperties: false
+        reported:
+          type: object
+          properties:
+            model: {"type": "string"}
+            usage: {"type": "object", "additionalProperties": {}}
+            tools: {"type": "array", "items": {"type": "object", "additionalProperties": {}}}
+          additionalProperties: false
+      additionalProperties: false
+    TaskResult:
+      type: object
+      required: ["runId", "stepId", "nodeId", "outputs", "finishedAt"]
+      properties:
+        runId: {"type": "string"}
+        stepId: {"type": "integer"}
+        nodeId: {"type": "string"}
+        outputs: {"type": "object", "additionalProperties": {}}
+        finishedAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    InspectGraph:
+      type: object
+      required: ["graph"]
+      properties:
+        graph: {"$ref": "#/components/schemas/Graph"}
+        catalog: {"$ref": "#/components/schemas/Catalog"}
+      additionalProperties: false

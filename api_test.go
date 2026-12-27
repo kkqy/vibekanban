@@ -1,0 +1,298 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/kkqy/vibekanban/internal/agent"
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/board"
+)
+
+type apiClient struct {
+	t *testing.T
+	http.Handler
+	board *board.Board
+}
+
+func newAPIClient(t *testing.T) apiClient {
+	cfg := config{Config: board.Config{DataDir: t.TempDir(), ProjectsDir: t.TempDir(), Concurrency: 1, Timeout: time.Minute}}
+	b, err := board.Open(t.Context(), cfg.Config, agent.Runner{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+	return apiClient{t, newHandler(cfg, b), b}
+}
+
+func request[T any](c apiClient, method, path string, data any, status int) T {
+	c.t.Helper()
+	body, err := json.Marshal(data)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	r := httptest.NewRequest(method, "http://localhost/api/v1/"+path, bytes.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:10001"
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	c.ServeHTTP(w, r)
+	if w.Code != status {
+		c.t.Fatalf("%s %s 返回 %d，希望 %d，内容为 %s", method, path, w.Code, status, w.Body.String())
+	}
+	var result T
+	if err = json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		c.t.Fatalf("%s 的响应无效 %s", path, err)
+	}
+	return result
+}
+
+type runView struct {
+	Run           board.Run
+	Event         bp.Values
+	Steps         []board.Step
+	ChildEventIDs []string
+}
+
+func (c apiClient) wait(id, status string) runView {
+	c.t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		ch := c.board.Changed()
+		view := request[runView](c, "GET", "runs/"+id, nil, 200)
+		if view.Run.Status == status {
+			return view
+		}
+		if view.Run.FinishedAt != "" {
+			c.t.Fatalf("执行 %s 意外结束于 %s，步骤 %+v", id, view.Run.Status, view.Steps)
+		}
+		select {
+		case <-ch:
+		case <-timeout:
+			c.t.Fatalf("等待 %s 超时，当前 %s", status, view.Run.Status)
+		}
+	}
+}
+
+func (c apiClient) project(name string) string {
+	p := request[board.Project](c, "POST", "projects", bp.Values{"managed": true, "name": name}, 201)
+	return "projects/" + p.ID + "/"
+}
+
+func (c apiClient) addGraph(path, name string, enabled bool, nodes []bp.Node, edges ...bp.Edge) board.Blueprint {
+	graph := bp.Graph{Format: 1, Nodes: nodes, Edges: edges}
+	return request[board.Blueprint](c, "POST", path+"blueprints", bp.Values{"name": name, "enabled": enabled, "graph": graph}, 201)
+}
+
+func entry(id, op string) bp.Node {
+	return bp.Node{ID: id, Kind: "event.operation", Config: bp.Values{"operationId": op}}
+}
+
+func link(a, b string) bp.Edge {
+	return bp.Edge{Kind: "exec", From: bp.Endpoint{a, "next"}, To: bp.Endpoint{b, "in"}}
+}
+
+func TestOperationEventAndListeners(t *testing.T) {
+	c := newAPIClient(t)
+	path := c.project("文档")
+	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "总结项目功能", Target: "project", Pinned: true, Params: []bp.Field{
+		{ID: "scope", Name: "分析范围", Type: "text", Rule: bp.Values{"default": "整个项目"}},
+		{ID: "requirements", Name: "补充要求", Type: "text", Rule: bp.Values{"optional": true}},
+		{ID: "create", Name: "生成任务", Type: "bool", Rule: bp.Values{"default": true}},
+	}}, 201)
+	events := request[struct{ Items []any }](c, "GET", "events?operationId="+op.ID, nil, 200)
+	if len(events.Items) != 0 {
+		t.Fatal("定义操作时不应发出事件")
+	}
+	route := "operations/" + op.ID
+	trigger := func() board.Dispatch {
+		return request[board.Dispatch](c, "POST", route+"/trigger", bp.Values{"args": bp.Values{"create": false}}, 202)
+	}
+	if d := trigger(); len(d.RunIDs) != 0 || d.EventID == "" {
+		t.Fatal("未关联蓝图也应保留空事件", d)
+	}
+	nodes := []bp.Node{entry("a", op.ID), entry("b", op.ID), {ID: "display", Kind: "ui.show"}}
+	a := c.addGraph(path, "甲", true, nodes, link("a", "display"), bp.Edge{Kind: "data", From: bp.Endpoint{"a", "scope"}, To: bp.Endpoint{"display", "text"}})
+	b := c.addGraph(path, "乙", true, nodes[:1])
+	c.addGraph(path, "丙", false, nodes[:1])
+	op.Name = "生成功能清单"
+	renamed := request[bp.Operation](c, "PUT", route, op, 200)
+	if renamed.ID != op.ID || renamed.Params[0].ID != "scope" {
+		t.Fatal(renamed)
+	}
+	d := trigger()
+	group := request[struct {
+		Event bp.Values
+		Runs  []board.Run
+	}](c, "GET", "events/"+d.EventID, nil, 200)
+	want := bp.Values{"create": false, "scope": "整个项目"}
+	if group.Event["operationName"] != op.Name || !reflect.DeepEqual(group.Event["args"], want) || len(group.Runs) != 3 || len(d.RunIDs) != 3 {
+		t.Fatalf("事件分发错误 %+v", group)
+	}
+	seen := map[string]int{}
+	for i, id := range d.RunIDs {
+		if group.Runs[i].ID != id {
+			t.Fatal("事件记录应按入口启动顺序展示", group.Runs, d.RunIDs)
+		}
+		view := c.wait(id, "completed")
+		seen[view.Run.BlueprintID+view.Run.EntryID]++
+		if view.Run.EventID != d.EventID {
+			t.Fatal(view.Run)
+		}
+		for _, step := range view.Steps {
+			detail := request[struct{ Outputs bp.Values }](c, "GET", fmt.Sprintf("runs/%s/steps/%d", id, step.ID), nil, 200)
+			expected := want
+			if step.NodeID == "display" {
+				expected = bp.Values{"text": "整个项目"}
+			}
+			if !reflect.DeepEqual(detail.Outputs, expected) {
+				t.Fatalf("引脚取值错误 %v", detail.Outputs)
+			}
+		}
+	}
+	if !reflect.DeepEqual(seen, map[string]int{a.ID + "a": 1, a.ID + "b": 1, b.ID + "a": 1}) {
+		t.Fatal(seen)
+	}
+}
+
+func TestTaskRequestsKeepSeparateTargetsAndAnswers(t *testing.T) {
+	c := newAPIClient(t)
+	path := c.project("任务交互")
+	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "拆分子任务", Target: "task"}, 201)
+	c.addGraph(path, "选择子任务", true, []bp.Node{entry("e", op.ID),
+		{ID: "q", Kind: "ui.choose", Config: bp.Values{"itemType": "text", "multiple": true, "min": 0}, Inputs: map[string]bp.Values{"items": {"default": []string{"开发", "测试"}}}},
+		{ID: "show", Kind: "ui.show", Inputs: map[string]bp.Values{"text": {"default": "已选择"}}}}, link("e", "q"), link("q", "show"))
+	type target struct {
+		task          board.Task
+		run, question string
+	}
+	var targets []target
+	for _, title := range []string{"导出订单", "导入订单"} {
+		m := request[board.Mutation](c, "POST", path+"tasks", bp.Values{"title": title, "status": "done"}, 201)
+		d := request[board.Dispatch](c, "POST", "operations/"+op.ID+"/trigger", bp.Values{"taskId": m.Task.ID}, 202)
+		view := c.wait(d.RunIDs[0], "waiting")
+		q := request[[]struct{ ID, RunID string }](c, "GET", fmt.Sprintf("requests?taskId=%d", m.Task.ID), nil, 200)
+		if len(q) != 1 || q[0].RunID != view.Run.ID || q[0].ID != view.Steps[1].RequestID || view.Event["task"].(bp.Values)["title"] != title {
+			t.Fatal(q, view)
+		}
+		targets = append(targets, target{*m.Task, view.Run.ID, q[0].ID})
+	}
+	first, second := targets[0], targets[1]
+	answer := func(id, action string, indices []int) {
+		data := bp.Values{"action": action}
+		if indices != nil {
+			data["indices"] = indices
+		}
+		request[bp.Values](c, "POST", "requests/"+id+"/answer", data, 200)
+	}
+	answer(second.question, "submit", []int{})
+	done := c.wait(second.run, "completed")
+	if len(done.Steps) != 3 || done.Steps[1].ExitPort != "next" {
+		t.Fatal(done)
+	}
+	detail := request[struct{ Outputs bp.Values }](c, "GET", fmt.Sprintf("runs/%s/steps/%d", second.run, done.Steps[1].ID), nil, 200)
+	if !reflect.DeepEqual(detail.Outputs["selected"], []any{}) {
+		t.Fatalf("空选丢失 %v", detail.Outputs)
+	}
+	pending := request[[]bp.Values](c, "GET", "requests", nil, 200)
+	if len(pending) != 1 || pending[0]["id"] != first.question {
+		t.Fatal(pending)
+	}
+	answer(first.question, "cancel", nil)
+	cancel := c.wait(first.run, "completed")
+	if len(cancel.Steps) != 2 || cancel.Steps[1].ExitPort != "cancel" {
+		t.Fatal(cancel)
+	}
+	for i, want := range targets {
+		view := request[struct {
+			Card    board.Card
+			Results []bp.Values
+		}](c, "GET", fmt.Sprintf("tasks/%d", want.task.ID), nil, 200)
+		if !reflect.DeepEqual(view.Card.Task, want.task) || len(view.Results) != i || len(view.Card.Requests) != 0 {
+			t.Fatal(view)
+		}
+	}
+}
+
+func TestCopiedOperationUsesTargetProjectAndCreatesIndependentRun(t *testing.T) {
+	c := newAPIClient(t)
+	source := c.project("来源")
+	target := request[board.Project](c, "POST", "projects", bp.Values{"managed": true, "name": "目标项目", "description": "目标说明"}, 201)
+	path := "projects/" + target.ID + "/"
+	original := request[bp.Operation](c, "POST", source+"operations", bp.Operation{Target: "project", Name: "项目确认", Params: []bp.Field{
+		{ID: "info", Name: "说明", Type: "text", Rule: bp.Values{"optional": true}},
+	}}, 201)
+	copied := request[bp.Operation](c, "POST", "operations/"+original.ID+"/copy", bp.Values{"projectId": target.ID}, 201)
+	if copied.ID == original.ID || copied.ListenerCount != 0 {
+		t.Fatalf("应创建独立操作 %+v", copied)
+	}
+	parent := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Target: "project", Name: "开始盘点"}, 201)
+	c.addGraph(path, "请求确认", true, []bp.Node{entry("e", copied.ID),
+		{ID: "q", Kind: "ui.input", Config: bp.Values{"fields": []bp.Field{
+			{ID: "name", Name: "名称", Type: "text", Rule: bp.Values{"optional": true}},
+			{ID: "status", Name: "状态", Type: "enum:status", Rule: bp.Values{"default": "todo"}},
+			{ID: "ok", Name: "确认", Type: "bool", Rule: bp.Values{"default": true}},
+		}}}}, link("e", "q"), bp.Edge{Kind: "data", From: bp.Endpoint{"e", "info"}, To: bp.Endpoint{"q", "prompt"}})
+	c.addGraph(path, "盘点", true, []bp.Node{entry("e", parent.ID),
+		{ID: "name", Kind: "project.name"}, {ID: "path", Kind: "project.path"}, {ID: "desc", Kind: "project.description"},
+		{ID: "emit", Kind: "operation.emit", Config: bp.Values{"operationId": copied.ID}},
+		{ID: "first", Kind: "ui.show"}, {ID: "last", Kind: "ui.show"}},
+		link("e", "emit"), link("emit", "first"), link("first", "last"),
+		bp.Edge{Kind: "data", From: bp.Endpoint{"desc", "value"}, To: bp.Endpoint{"emit", "info"}},
+		bp.Edge{Kind: "data", From: bp.Endpoint{"name", "value"}, To: bp.Endpoint{"first", "text"}},
+		bp.Edge{Kind: "data", From: bp.Endpoint{"path", "value"}, To: bp.Endpoint{"last", "text"}})
+	d := request[board.Dispatch](c, "POST", "operations/"+parent.ID+"/trigger", bp.Values{}, 202)
+	view := c.wait(d.RunIDs[0], "completed")
+	if len(view.ChildEventIDs) != 1 || len(view.Steps) != 4 {
+		t.Fatal(view)
+	}
+	for i, want := range []string{target.Name, target.Path} {
+		detail := request[struct{ Outputs bp.Values }](c, "GET", fmt.Sprintf("runs/%s/steps/%d", view.Run.ID, view.Steps[i+2].ID), nil, 200)
+		if detail.Outputs["text"] != want {
+			t.Fatal(detail, want)
+		}
+	}
+	child := request[struct {
+		Event bp.Values
+		Runs  []board.Run
+	}](c, "GET", "events/"+view.ChildEventIDs[0], nil, 200)
+	if child.Event["source"] != "blueprint" || child.Event["parentRunId"] != view.Run.ID || child.Event["parentStepId"] != float64(view.Steps[1].ID) || len(child.Runs) != 1 {
+		t.Fatal(child)
+	}
+	runID := child.Runs[0].ID
+	waiting := c.wait(runID, "waiting")
+	step := waiting.Steps[1]
+	req := "requests/" + step.RequestID
+	q := request[bp.Values](c, "GET", req, nil, 200)
+	if q["prompt"] != target.Description || q["projectId"] != target.ID {
+		t.Fatal(q)
+	}
+	values := bp.Values{"name": "新增项目", "status": "doing", "ok": false}
+	request[bp.Values](c, "POST", req+"/answer", bp.Values{"action": "submit", "values": values}, 200)
+	c.wait(runID, "completed")
+	detail := request[struct{ Outputs bp.Values }](c, "GET", fmt.Sprintf("runs/%s/steps/%d", runID, step.ID), nil, 200)
+	if !reflect.DeepEqual(detail.Outputs, values) {
+		t.Fatal(detail)
+	}
+}
+
+func TestRestoreInventoryKeepsConnections(t *testing.T) {
+	c := newAPIClient(t)
+	path := c.project("工作区")
+	read := func() bp.Operation { return request[bp.Catalog](c, "GET", path+"catalog", nil, 200).Operations[0] }
+	original := read()
+	edited := original
+	edited.Name, edited.Pinned, edited.Params = "自定义统计", true, []bp.Field{}
+	op := "operations/" + original.ID
+	request[bp.Operation](c, "PUT", op, edited, 200)
+	request[bp.Operation](c, "POST", op+"/reset", nil, 200)
+	original.Pinned = true
+	if actual := read(); !reflect.DeepEqual(actual, original) || actual.ListenerCount != 1 {
+		t.Fatalf("恢复后的参数与原入口不匹配 %+v", actual)
+	}
+}

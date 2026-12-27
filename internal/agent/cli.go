@@ -103,15 +103,15 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 	cmd.Stdout = &out
 	cmd.Stderr = errLog
 	err := cmd.Run()
+	response := strings.TrimSpace(ansi.ReplaceAllString(out.String(), ""))
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return response, ctx.Err()
 	}
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", fmt.Errorf("找不到 %s，请安装并登录，或更换代理", req.Agent)
 	}
-	response := strings.TrimSpace(ansi.ReplaceAllString(out.String(), ""))
 	if err != nil {
-		return "", fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, cmp.Or(errLog.last, response))
+		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, cmp.Or(errLog.last, response))
 	}
 	if response == "" {
 		return "", fmt.Errorf("%s 没有返回执行结果，请检查登录状态和执行记录", req.Agent)

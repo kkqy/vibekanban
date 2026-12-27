@@ -1,0 +1,222 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/board"
+)
+
+type endpoint func(*http.Request) (any, error)
+
+type malformed struct{ error }
+
+func body[T any](fn func(*http.Request, T) (any, error)) endpoint {
+	return func(r *http.Request) (any, error) {
+		var val T
+		if err := json.NewDecoder(r.Body).Decode(&val); err != nil {
+			return nil, malformed{fmt.Errorf("请求内容无效 %w", err)}
+		}
+		return fn(r, val)
+	}
+}
+func failure(err error) (int, bp.Values) {
+	status, code, msg := 422, "invalid_input", err.Error()
+	var syntax malformed
+	var issues board.InvalidGraph
+	var diag *bp.Diagnostic
+	var details []bp.Diagnostic
+	switch {
+	case errors.As(err, &syntax):
+		status, code = 400, "bad_request"
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, board.ErrMissing):
+		status, code, msg = 404, "not_found", board.ErrMissing.Error()
+	case errors.Is(err, board.ErrConflict):
+		status, code = 409, "conflict"
+	case errors.As(err, &issues):
+		code, details = "invalid_graph", issues
+	case errors.As(err, &diag):
+		code, details = diag.Code, []bp.Diagnostic{*diag}
+	}
+	out := bp.Values{"code": code, "error": msg}
+	if len(details) > 0 {
+		out["diagnostics"] = details
+	}
+	return status, out
+}
+
+func registerAPI(mux *http.ServeMux, b *board.Board) {
+	route := func(pattern string, status int, fn endpoint) {
+		method, path, _ := strings.Cut(pattern, " ")
+		mux.HandleFunc(method+" /api/v1"+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			code := status
+			result, err := fn(r)
+			if err != nil {
+				code, result = failure(err)
+			}
+			w.WriteHeader(code)
+			json.NewEncoder(w).Encode(result)
+		})
+	}
+	route("GET /projects", 200, func(r *http.Request) (any, error) { return b.Projects() })
+	route("POST /projects", 201, body(func(r *http.Request, v bp.Values) (any, error) { return b.SaveProject("", v) }))
+	route("GET /projects/{projectId}", 200, func(r *http.Request) (any, error) { return b.Project(r.PathValue("projectId")) })
+	route("PATCH /projects/{projectId}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.SaveProject(r.PathValue("projectId"), v) }))
+	route("GET /projects/{projectId}/board", 200, func(r *http.Request) (any, error) {
+		return b.Board(r.PathValue("projectId"), r.URL.Query().Get("includeArchived") == "true")
+	})
+	route("POST /projects/{projectId}/tasks", 201, body(func(r *http.Request, v bp.Values) (any, error) {
+		return b.ChangeTask(r.PathValue("projectId"), 0, v, false)
+	}))
+	route("GET /tasks/{id}", 200, func(r *http.Request) (any, error) { return b.TaskDetail(taskID(r)) })
+	route("PATCH /tasks/{id}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.ChangeTask("", taskID(r), v, false) }))
+	route("DELETE /tasks/{id}", 200, func(r *http.Request) (any, error) { return b.ChangeTask("", taskID(r), nil, true) })
+	route("GET /projects/{projectId}/catalog", 200, func(r *http.Request) (any, error) { return b.Catalog(r.PathValue("projectId")) })
+	route("GET /types", 200, func(r *http.Request) (any, error) { return bp.Builtins(), nil })
+	route("POST /projects/{projectId}/types", 201, body(func(r *http.Request, t bp.TypeDef) (any, error) { return b.SaveType(r.PathValue("projectId"), "", t) }))
+	route("PUT /types/{typeId}", 200, body(func(r *http.Request, t bp.TypeDef) (any, error) { return b.SaveType("", r.PathValue("typeId"), t) }))
+	route("POST /projects/{projectId}/operations", 201, body(func(r *http.Request, o bp.Operation) (any, error) {
+		return b.SaveOperation(r.PathValue("projectId"), "", o, false)
+	}))
+	route("PUT /operations/{operationId}", 200, body(func(r *http.Request, o bp.Operation) (any, error) {
+		return b.SaveOperation("", r.PathValue("operationId"), o, false)
+	}))
+	type copyParams struct {
+		ProjectID    string
+		TaskDefaults map[string]int64
+	}
+	route("POST /operations/{operationId}/copy", 201, body(func(r *http.Request, v copyParams) (any, error) {
+		return b.CopyOperation(r.PathValue("operationId"), v.ProjectID, v.TaskDefaults)
+	}))
+	route("POST /operations/{operationId}/reset", 200, func(r *http.Request) (any, error) {
+		return b.SaveOperation("", r.PathValue("operationId"), bp.Operation{}, true)
+	})
+	type trigger struct {
+		TaskID int64
+		Args   bp.Values
+	}
+	route("POST /operations/{operationId}/trigger", 202, body(func(r *http.Request, v trigger) (any, error) {
+		return b.Trigger(r.PathValue("operationId"), v.TaskID, v.Args)
+	}))
+	route("GET /nodes", 200, func(r *http.Request) (any, error) { return bp.Library(), nil })
+	route("GET /projects/{projectId}/blueprints", 200, func(r *http.Request) (any, error) { return b.Blueprints(r.PathValue("projectId")) })
+	type create struct {
+		Name    string
+		Enabled bool
+		Graph   bp.Graph
+	}
+	route("POST /projects/{projectId}/blueprints", 201, body(func(r *http.Request, v create) (any, error) {
+		return b.CreateBlueprint(r.PathValue("projectId"), v.Name, v.Enabled, v.Graph)
+	}))
+	type save struct{ Graph bp.Graph }
+	route("POST /projects/{projectId}/validate", 200, body(func(r *http.Request, v save) (any, error) {
+		_, issues, err := b.Validate(r.PathValue("projectId"), v.Graph)
+		return bp.Values{"valid": len(issues) == 0, "diagnostics": issues}, err
+	}))
+	type inspect struct {
+		Graph   bp.Graph
+		Catalog *bp.Catalog
+	}
+	route("POST /projects/{projectId}/ports", 200, body(func(r *http.Request, v inspect) (any, error) {
+		if v.Catalog != nil {
+			p, _ := bp.Compile(v.Graph, *v.Catalog)
+			return p.Layout, nil
+		}
+		p, _, err := b.Validate(r.PathValue("projectId"), v.Graph)
+		if err != nil {
+			return nil, err
+		}
+		return p.Layout, nil
+	}))
+	route("GET /blueprints/{blueprintId}", 200, func(r *http.Request) (any, error) {
+		v, _ := strconv.Atoi(r.URL.Query().Get("version"))
+		return b.Revision(r.PathValue("blueprintId"), v)
+	})
+	type patch struct {
+		Name    *string
+		Enabled *bool
+	}
+	route("PATCH /blueprints/{blueprintId}", 200, body(func(r *http.Request, v patch) (any, error) {
+		return b.UpdateBlueprint(r.PathValue("blueprintId"), v.Name, v.Enabled, nil)
+	}))
+	route("POST /blueprints/{blueprintId}/versions", 201, body(func(r *http.Request, v save) (any, error) {
+		return b.UpdateBlueprint(r.PathValue("blueprintId"), nil, nil, &v.Graph)
+	}))
+	route("GET /blueprints/{blueprintId}/variables", 200, func(r *http.Request) (any, error) { return b.Variables(r.PathValue("blueprintId")) })
+	type write struct {
+		Path  []string
+		Value any
+	}
+	route("PATCH /blueprints/{blueprintId}/variables/{variableId}", 200, body(func(r *http.Request, v write) (any, error) {
+		return b.SetVariable(r.PathValue("blueprintId"), r.PathValue("variableId"), v.Path, v.Value, false)
+	}))
+	route("POST /blueprints/{blueprintId}/variables/{variableId}/reset", 200, func(r *http.Request) (any, error) {
+		return b.SetVariable(r.PathValue("blueprintId"), r.PathValue("variableId"), nil, nil, true)
+	})
+
+	history := func(events bool) endpoint {
+		return func(r *http.Request) (any, error) {
+			q := r.URL.Query()
+			f := board.Filter{Project: q.Get("projectId"), Blueprint: q.Get("blueprintId"), Status: q.Get("status"), Cursor: q.Get("cursor"), Event: q.Get("eventId"), Operation: q.Get("operationId")}
+			f.Task, _ = strconv.ParseInt(q.Get("taskId"), 10, 64)
+			f.Limit, _ = strconv.Atoi(q.Get("limit"))
+			for key, dest := range map[string]*time.Time{"from": &f.From, "to": &f.To} {
+				if val := q.Get(key); val != "" {
+					t, err := time.Parse(time.RFC3339Nano, val)
+					if err != nil {
+						return nil, malformed{errors.New("时间格式应为 RFC 3339")}
+					}
+					*dest = t
+				}
+			}
+			return b.History(f, events)
+		}
+	}
+	route("GET /events", 200, history(true))
+	route("GET /events/{eventId}", 200, func(r *http.Request) (any, error) { return b.Event(r.PathValue("eventId")) })
+	route("GET /runs", 200, history(false))
+	route("GET /runs/{runId}", 200, func(r *http.Request) (any, error) { return b.RunDetail(r.PathValue("runId")) })
+	route("GET /runs/{runId}/steps/{stepId}", 200, func(r *http.Request) (any, error) {
+		id, _ := strconv.ParseInt(r.PathValue("stepId"), 10, 64)
+		return b.StepDetail(r.PathValue("runId"), id)
+	})
+	route("POST /runs/{runId}/stop", 200, func(r *http.Request) (any, error) { return b.Stop(r.PathValue("runId")) })
+	route("POST /runs/{runId}/retry", 202, body(func(r *http.Request, v struct{ Mode string }) (any, error) {
+		return b.Retry(r.PathValue("runId"), v.Mode)
+	}))
+	route("GET /requests", 200, func(r *http.Request) (any, error) {
+		q := r.URL.Query()
+		id, _ := strconv.ParseInt(q.Get("taskId"), 10, 64)
+		return b.Requests(q.Get("projectId"), id, q.Get("runId"))
+	})
+	route("GET /requests/{requestId}", 200, func(r *http.Request) (any, error) { return b.Request(r.PathValue("requestId")) })
+	route("POST /requests/{requestId}/answer", 200, body(func(r *http.Request, v board.Answer) (any, error) { return b.Answer(r.PathValue("requestId"), v) }))
+	route("GET /profiles", 200, func(r *http.Request) (any, error) { return b.Profiles() })
+	route("POST /profiles", 201, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile("", v) }))
+	route("PUT /profiles/{profileId}", 200, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile(r.PathValue("profileId"), v) }))
+	route("GET /providers", 200, func(r *http.Request) (any, error) {
+		items := []bp.Values{}
+		for _, p := range b.Providers() {
+			models := []string{}
+			if p.Model != "" {
+				models = append(models, p.Model)
+			}
+			builtin := p.ID == "api"
+			items = append(items, bp.Values{"id": p.ID, "name": p.Name, "available": p.Available, "models": models, "customModel": true, "sessions": builtin, "tools": true, "skills": true, "structured": "validated", "progress": true, "usage": builtin})
+		}
+		return items, nil
+	})
+	route("GET /extensions", 200, func(r *http.Request) (any, error) { return b.Extensions() })
+	route("POST /extensions/{extensionId}/tools", 200, body(func(r *http.Request, v struct{ ProjectID string }) (any, error) {
+		return b.Tools(r.Context(), v.ProjectID, r.PathValue("extensionId"))
+	}))
+}

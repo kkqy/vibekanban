@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "variables": [
+    {
+      "id": "reviewer",
+      "name": "审查代理",
+      "type": "agent",
+      "initial": {"provider":"codex","model":"","instructions":"审查可维护性，列出主要问题。","mcpIds":[],"skillIds":[]}
+    }
+  ],
+  "nodes": [
+    {"id":"switch","kind":"event.operation","at":[0,0],"config":{"operationId":"switchModel"}},
+    {
+      "id": "base",
+      "kind": "constant",
+      "at": [0,300],
+      "config": {
+        "type": "agent",
+        "value": {"provider":"codex","model":"","instructions":"审查可维护性，列出主要问题。","mcpIds":[],"skillIds":[]}
+      }
+    },
+    {"id":"set","kind":"variable.set","at":[320,0],"config":{"variableId":"reviewer","path":[]}},
+    {"id":"patch","kind":"variable.set","at":[640,0],"config":{"variableId":"reviewer","path":["model"]}},
+    {
+      "id": "review",
+      "kind": "agent.call",
+      "at": [960,0],
+      "config": {"args":[],"template":[{"text":"阅读项目现有代码，指出最值得改进的三个地方。"}],"outputs":[]}
+    },
+    {"id":"show","kind":"ui.show","at":[1280,0]}
+  ],
+  "edges": [
+    {"kind":"exec","from":["switch","next"],"to":["set","in"]},
+    {"kind":"exec","from":["set","next"],"to":["patch","in"]},
+    {"kind":"exec","from":["patch","next"],"to":["review","in"]},
+    {"kind":"exec","from":["review","next"],"to":["show","in"]},
+    {"kind":"data","from":["base","value"],"to":["set","value"]},
+    {"kind":"data","from":["switch","modelName"],"to":["patch","value"]},
+    {"kind":"data","from":["patch","value"],"to":["review","agent"]},
+    {"kind":"data","from":["review","raw"],"to":["show","text"]}
+  ],
+  "groups": [],
+  "composites": []
+}

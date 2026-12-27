@@ -8,9 +8,9 @@ services:
     # VK_UID、VK_GID 指定容器进程的用户和组，与本机目录所有者不同时再设置。
     # user: "${VK_UID:-1000}:${VK_GID:-1000}"
     volumes:
-      # 存放数据库、任务工作区、按需安装的 CLI 及登录信息。
+      # 存放数据库、新建项目、旧任务工作区、按需安装的 CLI 及登录信息。
       - ./data:/app/data
-      # 挂载已有 Git 项目，每个子目录一个仓库。创建工作树需要写入 .git。
+      # 挂载已有普通目录或 Git 仓库。代理直接在选择的项目里工作。
       # - ./projects:/app/projects
       # 只读挂载待导入的配置和技能，请同时启用 VK_IMPORT_DIR。
       # - ./imports:/app/imports:ro
@@ -23,11 +23,11 @@ services:
       # VK_PASSWORD: "${VK_PASSWORD}"
       # 首次启动时按需安装的命令行代理，用逗号分隔，如 codex,claude,gemini,opencode。
       # VK_CLI: "${VK_CLI}"
-      # 默认执行代理，可选 codex、claude、gemini、opencode 或 api，留空自动选择。
+      # 新项目的默认代理，可选 codex、claude、gemini、opencode 或 api，留空自动选择。
       # VK_DEFAULT_AGENT: "${VK_DEFAULT_AGENT}"
-      # 所有任务、主代理和子代理共用的并发上限。
+      # 所有项目的 Agent 调用共用的并发上限，等待回答或汇合不占用。
       # VK_CONCURRENCY: "${VK_CONCURRENCY:-3}"
-      # 每次执行的总时限，包含规划、执行和整合。
+      # 单次 Agent 或独立 MCP 调用的时限，不含排队、等待回答和汇合。
       # VK_TIMEOUT: "${VK_TIMEOUT:-30m}"
       # 内置代理的 Chat Completions 接口根地址，包含 /v1，不含 /chat/completions。
       # VK_API_BASE: "${VK_API_BASE:-https://api.openai.com/v1}"
@@ -35,9 +35,9 @@ services:
       # VK_API_KEY: "${VK_API_KEY}"
       # 内置代理使用的模型名称，需要支持工具调用。
       # VK_MODEL: "${VK_MODEL}"
-      # 数据库和工作区目录，若修改需与上方映射对应。
+      # 数据库和新建项目所在目录，若修改需与上方映射对应。
       # VK_DATA_DIR: "${VK_DATA_DIR:-/app/data}"
-      # Git 项目目录，默认读取上方的项目映射。
+      # 使用相对路径登记已有项目时的起始目录，与项目映射对应。
       # VK_PROJECTS_DIR: "${VK_PROJECTS_DIR:-/app/projects}"
       # 扩展扫描目录，默认扫描容器用户的主目录。
       # VK_IMPORT_DIR: "${VK_IMPORT_DIR:-/app/imports}"

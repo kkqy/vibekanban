@@ -1,187 +1,213 @@
 import { icon } from './icons.js'
 import {
-  state,
+  state as S,
   $,
+  $$,
   esc,
-  stages,
-  priorities,
-  statusNames,
-  agentName,
-  stageFor,
   option,
-  agentMark,
-  priority,
-  badge,
+  stages,
   relative,
-  duration,
   button,
   iconButton,
+  actionLink,
+  showModal,
   empty,
-  defaultAgent,
+  graphName,
+  badge,
+  patch,
+  changed,
+  toast,
 } from './ui.js'
 
-function controls() {
-  const { data, project, search, view } = state
-  const count = [state.agent, state.priority, state.status].filter(Boolean).length
-  return `<div class="toolbar">
-    <label class="select-wrap">${icon('folder', 16)}
-      <select id="project" aria-label="按项目筛选">
-        ${option('', '全部项目', project)}${option('-', '独立任务', project)}
-        ${(data.projects || []).map((p) => option(p, p, project)).join('')}
-        ${option('+', '关联 Git 项目…')}
-      </select>${icon('down', 14)}
-    </label>
-    <div class="space"></div>
-    <label class="search">${icon('search', 16)}
-      <input type="search" id="search" autocomplete="off" aria-label="搜索任务" placeholder="搜索任务" value="${esc(search)}"><kbd>/</kbd>
-    </label>
-    <details class="filter">
-      <summary class="btn ${count ? 'active' : ''}">${icon('filter', 16)}筛选${count ? `<b>${count}</b>` : ''}</summary>
-      <div class="filter-box">
-        <div class="row"><strong>筛选任务</strong><button data-do="clear" class="text-btn">全部重置</button></div>
-        <label>执行代理<select id="filter-agent">${option('', '全部代理', state.agent)}
-          ${data.agents.map((a) => option(a.id, a.name, state.agent)).join('')}</select></label>
-        <label>优先级<select id="filter-priority">${option('', '全部优先级', state.priority)}
-          ${Object.entries(priorities)
-            .map(([k, v]) => option(k, v, state.priority))
-            .join('')}</select></label>
-        <label>任务状态<select id="filter-status">${option('', '全部状态', state.status)}
-          ${Object.entries(statusNames)
-            .map(([k, v]) => option(k, v, state.status))
-            .join('')}</select></label>
-      </div>
-    </details>
-    <div class="switch" role="group" aria-label="视图">
-      ${iconButton('view-board', '看板视图', 'board', `aria-pressed="${view === 'board'}"`)}
-      ${iconButton('view-list', '列表视图', 'list', `aria-pressed="${view === 'list'}"`)}
-    </div>
-  </div>`
+export function projectPicker() {
+  return `<div class="project-switch"><label class="select-wrap">${icon('folder', 17)}
+ <select id="project" aria-label="当前项目">${S.projects.map((p) => option(p.id, p.name, S.project.id)).join('')}${option('+', '＋ 新建项目…')}</select>${icon('down', 14)}</label>
+ ${iconButton('project-edit', '项目设置', 'settings')}${iconButton('project-new', '新建项目', 'plus')}
+ </div>`
 }
-function welcome() {
-  const ready = !!defaultAgent()
-  return `<section class="welcome">
-    <div>
-      <h2>${ready ? '把第一个需求交给代理' : '准备好你的第一个代理'}</h2>
-      <p>${
-        ready
-          ? '写下需求，代理会自动开始工作。完成后，在「待验收」查看结果。'
-          : '连接模型或安装命令行代理后，就能自动执行任务。现在也可以先保存草稿。'
-      }</p>
-      <div class="actions">${ready ? button('new', '新建任务', 'plus', 'btn primary') : button('agents', '配置代理', 'robot', 'btn primary')}
-        ${ready ? button('agents', '查看代理 ' + icon('arrow', 15), '', 'link') : button('new', '新建草稿', '', 'link')}
-      </div>
-    </div>
-    <img src="/welcome.svg" width="590" height="212" alt="">
-    ${iconButton('dismiss', '关闭引导', 'close')}
-  </section>`
+
+export function onboarding() {
+  return `<div class="page-title"><div class="title-group"><h1>任务看板</h1></div>
+ ${button('system', '运行中代理 <b>' + S.data.activeAgents + ' / ' + S.data.concurrency + '</b>', 'activity', 'capacity')}</div>
+ <section class="welcome">
+ <div><h2>从一个项目开始</h2>
+ <p>选择工作目录，写下需求。蓝图会安排代理执行并更新看板。</p>
+ <div class="actions">${button('project-new', '新建项目', 'plus', 'btn primary')}
+ ${actionLink('agents', '配置代理', 'robot', 'link')}</div></div>
+ <img src="/welcome.svg" width="590" height="212" alt=""></section>
+ <div class="board intro">${stages.map((s, i) => lane(s, [], ['添加需求，或从项目盘点导入', '跟踪进度，回答代理的问题', '检查成果，归档已完成的任务'][i])).join('')}</div>`
+}
+function trigger(op, taskId, short = false) {
+  return button(
+    'trigger',
+    esc(op.name) + (op.listenerCount ? '' : short ? ' · 未关联' : '<small>未关联有效蓝图</small>'),
+    'bolt',
+    short ? 'btn compact' : 'operation-link',
+    `data-op="${esc(op.id)}" data-task="${taskId || ''}"`
+  )
+}
+export function operationButtons(taskId) {
+  const list = S.catalog.operations.filter((o) => o.target === (taskId ? 'task' : 'project'))
+  const pinned = list
+    .filter((o) => o.pinned)
+    .map((op) => trigger(op, taskId, true))
+    .join('')
+  return `<div class="actions op-list">${pinned}${button('op-list', taskId ? '任务操作' : '项目操作', 'down', 'btn compact', `data-task="${taskId || ''}"`)}</div>`
+}
+export function operationMenu(taskId) {
+  const list = S.catalog.operations.filter((o) => o.target === (taskId ? 'task' : 'project'))
+  showModal(
+    taskId ? '任务操作' : '项目操作',
+    `<div class="modal-body stack">${list.map((op) => trigger(op, taskId)).join('') || '<p class="hint">还没有操作。新建后可在蓝图中添加同名事件。</p>'}</div>
+ <footer>${actionLink('operations', '管理操作', 'settings')}${actionLink('blueprints', '编辑蓝图', 'network')}</footer>`
+  )
 }
 
 export function boardPage() {
-  const showWelcome = !state.data.tasks?.length && !localStorage.getItem('vk-welcome')
-  return `<div class="page-title"><div class="title-group">
-    <h1>任务看板</h1><span class="total" id="total"></span>
-    </div><div class="actions">
-    <button class="capacity" data-do="system" title="查看运行状态"></button>
-    ${!showWelcome ? button('new', '新建任务', 'plus', 'btn primary') : ''}</div></div>
-    ${showWelcome ? welcome() : ''}${controls()}<section id="tasks"></section>`
+  return `<div class="page-title board-title"><div class="title-group"><h1>任务看板</h1><span class="total" id="total"></span></div>
+ <div class="actions"><button class="capacity" data-do="system" title="查看运行状态"></button>
+ ${button('new', '新建任务', 'plus', 'btn primary')}</div></div>
+ <div class="toolbar">${projectPicker()}${operationButtons()}<div class="space"></div>
+ <label class="search">${icon('search', 16)}<input type="search" id="search" autocomplete="off" aria-label="搜索任务" placeholder="搜索任务" value="${esc(S.search)}"><kbd>/</kbd></label>
+ ${button('archive-view', '已归档', 'inbox', 'btn compact', `aria-pressed="${S.archived}"`)}
+ <div class="switch" role="group" aria-label="视图">${['board', 'list'].map((v, i) => iconButton('view', i ? '列表视图' : '看板视图', v, `data-view="${v}" aria-pressed="${S.view === v}"`)).join('')}</div></div>
+ <div class="subline"><span id="project-requests"></span><span class="source" title="${esc(S.project.path)}">${esc(S.project.description || S.project.path)}</span>
+ ${S.blueprints.some((h) => h.enabled) ? '' : '<a href="#blueprints">已停用全部蓝图 · 管理蓝图</a>'}
+ ${!S.project.defaultProfileId ? '<button data-do="project-edit">尚未设置默认代理</button>' : ''}</div>
+ <section id="tasks" aria-label="项目任务"></section>`
 }
 
-function card(t) {
-  const meta = `<span class="card-id">VK-${t.id}</span>${priority(t.priority)}`
-  const label = `<span class="who">${agentMark(t.agent)}${esc(agentName(t.agent))}
-    ${t.workers?.length ? `<span class="crew" title="多代理协作">${icon('people', 15)}</span>` : ''}</span>`
+export function requestButton(id, label = '待回答') {
+  return button('answer', esc(label), 'inbox', 'pending-btn', `data-id="${esc(id)}"`)
+}
+
+function card({ task: t, requestIds, activeRuns }) {
   const title = `<span class="card-title">${esc(t.title)}</span>`
-  const time =
-    t.status === 'running'
-      ? `<time data-start="${t.started}">${duration(t.started)}</time>`
-      : `<time data-time="${t.updated}">${relative(t.updated)}</time>`
-  const tag = t.project ? `<span class="project-tag">${icon('git', 13)}${esc(t.project)}</span>` : ''
-  if (state.view === 'list') {
-    return `<button class="list-card" data-do="detail" data-id="${t.id}">
-      <span class="card-id">VK-${t.id}</span>
-      <span class="task-name">${title}${tag}</span>${badge(t)}${priority(t.priority)}${label}${time}
-      ${icon('right', 16)}
-    </button>`
-  }
-  const action = {
-    draft: ['start', '开始执行', 'play'],
-    failed: ['start', '重试', 'refresh'],
-    stopped: ['start', '继续执行', 'play'],
-    running: ['stop', '停止执行', 'stop'],
-    queued: ['stop', '取消排队', 'stop'],
-    review: ['done', '确认完成', 'check'],
-  }[t.status]
-  let status = ''
-  if (t.status === 'running') status = `<span class="phase"><i class="spinner"></i>${esc(t.phase)}</span>`
-  else if (stageFor(t).id === 'todo') status = badge(t)
-  return `<article class="card" draggable="${t.status !== 'running'}" data-id="${t.id}">
-    <div class="card-top">${meta}
-      ${action ? iconButton(...action, `data-id="${t.id}"`) : ''}
-    </div>
-    <button class="card-content" data-do="detail" data-id="${t.id}">
-      ${title}
-      ${t.description ? `<span class="card-description">${esc(t.description)}</span>` : ''}
-    </button>
-    ${status || tag ? `<div class="card-tags">${status}${tag}</div>` : ''}
-    <div class="card-bottom">${label}${time}</div>
-  </article>`
+  const times = `<time data-time="${t.updatedAt}">${relative(t.updatedAt)}</time>`
+  const requests = requestIds.length ? requestButton(requestIds[0], requestIds.length + ' 待回答') : ''
+  const progress = activeRuns
+    .map(
+      (r) =>
+        `<a class="run-chip" href="#run/${r.id}">${icon('network', 14)}<span>${esc(graphName(r.blueprintId))}</span>${badge(r.status)}</a>`
+    )
+    .join('')
+  const id = `<span class="card-id">VK-${t.id}</span>`
+  const taskOps = S.catalog.operations.filter((op) => op.target === 'task')
+  const pinned = taskOps
+    .filter((op) => op.pinned)
+    .map((op) => trigger(op, t.id, true))
+    .join('')
+  const actions = `<div class="card-controls">${iconButton('edit', '编辑任务', 'edit', `data-id="${t.id}"`)}${taskOps.length ? iconButton('op-list', '任务操作', 'more', `data-task="${t.id}"`) : ''}</div>`
+  if (S.view === 'list')
+    return `<article class="list-card"><a href="#task/${t.id}" draggable="false">${id}${title}</a>${badge(t.status)}
+ <div class="card-tags">${progress}${requests}${pinned}</div>${times}${actions}</article>`
+  return `<article class="card" draggable="${!S.archived}" data-id="${t.id}">
+ <div class="card-top">${id}${requests}${actions}</div>
+ <a href="#task/${t.id}" class="card-content" draggable="false">${title}${t.content ? `<span class="card-description">${esc(t.content)}</span>` : ''}</a>
+ ${progress ? `<div class="card-tags">${progress}</div>` : ''}
+ <div class="card-bottom"><div class="actions">${pinned || (t.completedAt ? '已完成' : '更新于')}</div>${times}</div></article>`
+}
+
+function lane(s, list, tip) {
+  const action = `data-status="${s.id}"`
+  return `<section class="lane ${s.id}" data-stage="${s.id}">
+ <div class="lane-head"><span class="stage-symbol">${icon(s.icon, 18)}</span><h2>${s.title}</h2>
+ <span class="lane-count">${list.length}</span><div class="space"></div>
+ ${S.project && !S.archived ? iconButton('new', '添加' + s.title + '任务', 'plus', action) : ''}</div>
+ <div class="cards">${list.map(card).join('')}</div>
+ ${!list.length ? `<div class="placeholder">${icon(s.icon, 27)}<span>${tip || '暂无任务'}</span></div>` : ''}
+ ${S.project && !S.archived && s.id === 'todo' ? button('new', '添加任务', 'plus', 'add-card', action) : ''}</section>`
 }
 
 export function renderTasks() {
-  const { data, project, priority, status, agent, view } = state
-  const all = data.tasks || []
-  const query = state.search.trim().toLowerCase()
-  const tasks = all.filter(
-    (t) =>
-      (!project || (t.project || '-') === project) &&
-      (!priority || priority === t.priority) &&
-      (!status || status === t.status) &&
-      (!agent || agent === t.agent || t.workers?.includes(agent)) &&
-      (!query || [t.title, t.description, t.project, 'VK-' + t.id].join(' ').toLowerCase().includes(query))
-  )
-  $('#total').textContent = tasks.length === all.length ? tasks.length : tasks.length + ' / ' + all.length
-  $('.capacity').innerHTML =
-    icon('activity', 16) + `<span>运行中代理</span><b>${data.activeAgents} / ${data.concurrency}</b>`
   const holder = $('#tasks')
-  holder.className = view
-  if (!tasks.length && (query || project || priority || status || agent)) {
-    holder.innerHTML = empty(
-      'search',
-      '没有符合条件的任务',
-      '可更换关键词或清除筛选条件。',
-      button('clear', '重置筛选')
-    )
-    return
-  }
-  if (view === 'list') {
-    holder.innerHTML = !tasks.length
-      ? empty('list', '还没有任务', '', button('new', '新建任务', 'plus'))
-      : `<div class="list-wrap"><div class="list-head"><span>编号</span><span>任务</span><span>状态</span>
-      <span>优先级</span><span>执行代理</span><span>更新时间</span><span></span></div>${tasks.map(card).join('')}</div>`
-    return
-  }
-  holder.innerHTML = stages
-    .map((s) => {
-      const matches = tasks.filter((t) => s.states.includes(t.status))
-      return `<section class="lane ${s.id}" data-stage="${s.id}">
-      <div class="lane-head"><span class="stage-symbol">${icon(s.id, 18)}</span>
-        <h2>${s.title}</h2><span class="lane-count">${matches.length}</span>
-        <div class="space"></div>
-        ${s.id === 'todo' ? iconButton('new', '新建任务', 'plus') : ''}
-      </div>
-      <div class="cards">${matches.map(card).join('')}</div>
-      ${matches.length ? '' : `<div class="placeholder">${icon(s.icon, 27)}<span>${s.empty}</span></div>`}
-      ${s.id === 'todo' ? button('new', '添加任务', 'plus', 'add-card') : ''}
-    </section>`
-    })
-    .join('')
+  const pending = S.requests.filter((q) => q.projectId === S.project.id).length
+  const requests = $('#project-requests')
+  requests.hidden = !pending
+  requests.innerHTML = pending
+    ? actionLink('requests?projectId=' + S.project.id, '本项目待回答 ' + pending + ' 项', 'inbox', 'text-btn')
+    : ''
+  const query = S.search.trim().toLowerCase()
+  const cards = S.cards.filter(({ task }) => !!task.archivedAt === S.archived)
+  const visible = cards.filter(
+    ({ task: t }) => !query || [t.title, t.content, 'VK-' + t.id].join(' ').toLowerCase().includes(query)
+  )
+  $('#total').textContent = visible.length + (query ? ' / ' + cards.length : '')
+  $('.capacity').innerHTML =
+    icon('activity', 16) +
+    '<span>运行中代理</span><b>' +
+    S.data.activeAgents +
+    ' / ' +
+    S.data.concurrency +
+    '</b>'
+  holder.className = S.view
+  if (!visible.length && (query || S.archived || S.view === 'list')) {
+    holder.className = ''
+    holder.innerHTML = query
+      ? empty('search', '没有符合条件的任务', '可更换关键词或清除筛选条件。', button('clear', '清除搜索'))
+      : S.archived
+        ? empty('inbox', '没有已归档的任务', '归档会保留原来的任务状态。', button('archive-view', '返回看板'))
+        : empty('list', '还没有任务', '', button('new', '新建任务', 'plus'))
+  } else
+    holder.innerHTML =
+      S.view === 'list'
+        ? `<div class="list-wrap">${visible.map(card).join('')}</div>`
+        : stages
+            .map((s) =>
+              lane(
+                s,
+                visible.filter(({ task }) => task.status === s.id)
+              )
+            )
+            .join('')
 }
 
-export function moveFor(t, stage) {
-  if (t.status === 'running' || stageFor(t).id === stage) return ''
-  if (stage === 'todo') return 'draft'
-  if (stage === 'running') return 'start'
-  if (stage === 'done' && t.status === 'review') return 'done'
-  if (stage === 'review' && t.status === 'done') return 'review'
-  return ''
+export function enableMoving() {
+  let moving, before
+  function clear() {
+    $$('.lane.over,.card.before').forEach((el) => el.classList.remove('over', 'before'))
+  }
+  document.addEventListener('dragstart', (e) => {
+    const el = e.target.closest('.card[draggable=true]')
+    if (!el) return
+    moving = el
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', el.dataset.id)
+    el.classList.add('dragging')
+  })
+  document.addEventListener('dragover', (e) => {
+    if (!moving) return
+    const lane = e.target.closest('.lane')
+    clear()
+    if (!lane) return
+    e.preventDefault()
+    lane.classList.add('over')
+    before = [...lane.querySelectorAll('.card:not(.dragging)')].find((el) => {
+      const { top, height } = el.getBoundingClientRect()
+      return e.clientY < top + height / 2
+    })
+    before?.classList.add('before')
+  })
+  document.addEventListener('drop', async (e) => {
+    const lane = e.target.closest('.lane')
+    if (!moving || !lane) return
+    e.preventDefault()
+    try {
+      await patch('tasks/' + moving.dataset.id, {
+        status: lane.dataset.stage,
+        beforeId: before ? Number(before.dataset.id) : null,
+      })
+      changed()
+    } catch (err) {
+      toast(err.message, true)
+    }
+  })
+  document.addEventListener('dragend', () => {
+    if (moving) {
+      moving.classList.remove('dragging')
+      moving = null
+      clear()
+      changed()
+    }
+  })
 }

@@ -1,0 +1,210 @@
+package board
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
+)
+
+func resolveDefault(q queryer, p Project, typ string, v any) (any, error) {
+	value, ok := v.(object)
+	if !ok {
+		return v, nil
+	}
+	if typ == "agent" && (value["resolve"] == "projectAgent" || value["resolve"] == "profile") {
+		id := p.DefaultProfileID
+		if value["resolve"] == "profile" {
+			id = bp.Text(value["profileId"])
+		}
+		record, err := profile(q, id)
+		return record.Value, err
+	}
+	if typ == "task" && value["resolve"] == "task" {
+		t, err := task(q, numberID(value["taskId"]))
+		if err != nil || t.ProjectID != p.ID {
+			return nil, errors.New("所选任务不在当前项目中")
+		}
+		return bp.Decode[object](t), nil
+	}
+	return v, nil
+}
+
+func formValues(q queryer, p Project, c bp.Catalog, fields []bp.Field, args object) (object, error) {
+	out := object{}
+	for _, f := range fields {
+		val, provided := args[f.ID]
+		if !provided {
+			val, provided = f.Rule["default"]
+		}
+		if !provided {
+			continue
+		}
+		val, err := resolveDefault(q, p, f.Type, val)
+		if err != nil {
+			return nil, err
+		}
+		if d := c.Check(f.Type, val, f.ID); d != nil {
+			return nil, d
+		}
+		out[f.ID] = val
+	}
+	return out, nil
+}
+
+func (b *Board) Trigger(opID string, tid int64, args object) (Dispatch, error) {
+	var out Dispatch
+	err := b.update(func(tx *sql.Tx) error {
+		var pid string
+		if err := tx.QueryRow("SELECT project_id FROM operations WHERE id=?", opID).Scan(&pid); err != nil {
+			return err
+		}
+		p, err := project(tx, pid)
+		if err != nil {
+			return err
+		}
+		c, err := catalog(tx, pid)
+		if err != nil {
+			return err
+		}
+		op, _ := c.Operation(opID)
+		values, err := formValues(tx, p, c, op.Params, args)
+		if err != nil {
+			return err
+		}
+		out, err = b.emit(tx, pid, op, tid, values, Origin{})
+		return err
+	})
+	return out, err
+}
+
+func (b *Board) emit(tx *sql.Tx, pid string, op bp.Operation, tid int64, args object, origin Origin) (Dispatch, error) {
+	payload := object{"operationName": op.Name, "args": args}
+	if op.Target == "task" {
+		t, err := task(tx, tid)
+		if err != nil || t.ProjectID != pid {
+			return Dispatch{}, errors.New("请选择当前项目的一张任务")
+		}
+		payload["task"] = t
+	} else if tid != 0 {
+		return Dispatch{}, errors.New("项目操作无需指定任务")
+	}
+	return b.dispatchEvent(tx, pid, "operation", op.ID, tid, payload, origin)
+}
+
+// 只创建入口步骤。新的执行不会阻塞发起操作的步骤。
+func (b *Board) dispatchEvent(tx *sql.Tx, pid, kind, opID string, tid int64, payload object, origin Origin) (Dispatch, error) {
+	d := Dispatch{EventID: uid(), RunIDs: []string{}}
+	source, key := "user", kind
+	if origin.RunID != "" {
+		source = "blueprint"
+	}
+	if opID != "" {
+		key = "operation:" + opID
+	}
+	_, err := tx.Exec(`INSERT INTO trigger_events(id,project_id,kind,source,operation_id,task_id,parent_run_id,parent_step_id,payload_json,created_at)
+ VALUES(?,?,?,?,?,nullif(?,0),?,nullif(?,0),?,?)`, d.EventID, pid, kind, source, optional(opID), tid, optional(origin.RunID), origin.StepID, encode(payload), now())
+	if err != nil {
+		return d, err
+	}
+	plans, err := b.listeners(tx, pid)
+	if err != nil {
+		return d, err
+	}
+	for _, l := range plans {
+		for _, entry := range l.plan.Entries[key] {
+			r := Run{ID: uid(), EventID: d.EventID, BlueprintID: l.id, Version: l.version, EntryID: entry}
+			if tid != 0 {
+				r.TaskIDs = []int64{tid}
+			}
+			if err := insertRun(tx, r); err != nil {
+				return d, err
+			}
+			if err := enqueue(tx, r.ID, uid(), bp.Endpoint{entry, "event"}, arrival{Refs: map[string]int64{}}); err != nil {
+				return d, err
+			}
+			d.RunIDs = append(d.RunIDs, r.ID)
+		}
+	}
+	return d, nil
+}
+
+func insertRun(tx *sql.Tx, r Run) error {
+	_, err := tx.Exec(`INSERT INTO runs(id,event_id,blueprint_id,version,entry_id,status,checkpoint_json,retry_of,retry_mode,created_at)
+ VALUES(?,?,?,?,?,'queued',?,?,?,?)`, r.ID, r.EventID, r.BlueprintID, r.Version, r.EntryID, encode(r.State), optional(r.RetryOf), optional(r.RetryMode), now())
+	if err != nil {
+		return err
+	}
+	for _, id := range r.TaskIDs {
+		if _, err := tx.Exec("INSERT INTO run_tasks VALUES(?,?)", r.ID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func enqueue(tx *sql.Tx, run, branch string, target bp.Endpoint, a arrival) error {
+	_, err := tx.Exec(`INSERT INTO steps(run_id,branch_id,node_id,input_port,phase,context_json,created_at) VALUES(?,?,?,?,'ready',?,?)`, run, branch, target[0], target[1], encode(a), now())
+	return err
+}
+
+const eventSQL = `SELECT id,project_id,kind,source,coalesce(operation_id,''),coalesce(task_id,0),coalesce(parent_run_id,''),coalesce(parent_step_id,0),payload_json,created_at FROM trigger_events`
+
+func scanEvent(s scanner) (object, error) {
+	var id, pid, kind, src, op, parent string
+	var tid, step, ts int64
+	var raw []byte
+	if err := s.Scan(&id, &pid, &kind, &src, &op, &tid, &parent, &step, &raw, &ts); err != nil {
+		return nil, err
+	}
+	e := object{}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return nil, err
+	}
+	e["id"], e["projectId"], e["kind"], e["source"], e["createdAt"] = id, pid, kind, src, stamp(ts)
+	if op != "" {
+		e["operationId"] = op
+	}
+	if tid != 0 {
+		e["taskId"] = tid
+	}
+	if parent != "" {
+		e["parentRunId"], e["parentStepId"] = parent, step
+	}
+	return e, nil
+}
+
+func eventOutputs(tx *sql.Tx, r Run, plan *bp.Plan) (object, error) {
+	e, err := scanEvent(tx.QueryRow(eventSQL+" WHERE id=?", r.EventID))
+	if err != nil {
+		return nil, err
+	}
+	if e["kind"] != "operation" {
+		out := object{"source": e["source"]}
+		for _, key := range []string{"before", "after"} {
+			if e[key] != nil {
+				out[key] = e[key]
+			}
+		}
+		return out, nil
+	}
+	op, ok := plan.Catalog.Operation(bp.Text(e["operationId"]))
+	if !ok {
+		return nil, fmt.Errorf("未找到操作 %s", e["operationName"])
+	}
+	p, err := project(tx, r.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	args, _ := e["args"].(object)
+	out, err := formValues(tx, p, plan.Catalog, op.Params, args)
+	if err != nil {
+		return nil, err
+	}
+	if op.Target == "task" {
+		out["task"] = e["task"]
+	}
+	return out, nil
+}

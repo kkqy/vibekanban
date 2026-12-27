@@ -1,4 +1,5 @@
 /.tmp/
+/tools/web/node_modules/
 /data/
 /projects/
 /imports/

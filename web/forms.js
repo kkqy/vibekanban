@@ -6,148 +6,215 @@ import {
   esc,
   option,
   showModal,
+  modalForm,
   button,
-  priorities,
-  defaultAgent,
-  agentMark,
   api,
   toast,
+  request,
+  post,
+  patch,
+  projectPath,
+  stages,
+  byID,
+  input,
+  area,
+  select,
+  changed,
+  actionLink,
 } from './ui.js'
+import { agentFields, parameterForm, summary } from './fields.js'
 
-export function editor(task) {
-  const editing = !!task
-  const { agents, projects, extensions } = state.data
-  const active = defaultAgent()
-  const value = task || {
-    agent: active,
-    priority: 'normal',
-    project: state.project === '-' ? '' : state.project,
-  }
-  const team = !!value.workers?.length
-  const list = agents
-    .map((a) =>
-      option(
-        a.id,
-        a.name + (a.available ? '' : '（未配置）'),
-        value.agent,
-        !a.available && a.id !== value.agent
-      )
-    )
-    .join('')
-  const options = (projects || []).map((p) => option(p, p, value.project)).join('')
-  const workers = agents
-    .filter((a) => a.available)
-    .map(
-      (a) => `<label class="choice">
-    <input type="checkbox" name="worker" value="${a.id}" ${value.workers?.includes(a.id) || (!team && a.id === value.agent) ? 'checked' : ''}>${agentMark(a.id)}${a.name}</label>`
-    )
-  const extra = extensions.map(
-    (ext) => `<label class="choice">
-      <input type="checkbox" name="ext" value="${esc(ext.id)}" ${value.extensions?.includes(ext.id) ? 'checked' : ''}>
-      ${icon(ext.kind === 'mcp' ? 'plug' : 'skill', 16)}${esc(ext.name)}</label>`
+export function projectEditor(project) {
+  const editing = !!project
+  const picker = select(
+    'defaultProfileId',
+    '默认代理',
+    option('', editing ? '暂不设置' : '自动选择可用代理', project?.defaultProfileId) +
+      state.profiles.map((p) => option(p.id, p.name, project?.defaultProfileId)).join('')
   )
-  showModal(
-    editing ? `编辑任务 <small>VK-${task.id}</small>` : '新建任务',
-    `
-    <form id="editor">
-      <div class="modal-body form-body">
-        <label>任务标题<input name="title" autocomplete="off" required placeholder="用一句话描述要做的事" value="${esc(value.title)}" autofocus></label>
-        <label>需求说明<textarea name="description" rows="4" placeholder="补充背景、目标和验收要求（选填）">${esc(value.description)}</textarea></label>
-        <div class="two-col">
-          <label>项目<select name="project" ${value.workspace ? 'disabled' : ''}>${option('', '独立任务', value.project)}${options}</select></label>
-          <label>优先级<select name="priority">${Object.entries(priorities)
-            .map(([k, v]) => option(k, v, value.priority))
-            .join('')}</select></label>
-        </div>
-        <div class="two-col">
-          <label><span id="agent-label">${team ? '主代理' : '执行代理'}</span>
-            <select name="agent">${!active || !value.agent ? option('', '暂不分配', value.agent) : ''}${list}</select></label>
-          <label>模型<input name="model" value="${esc(value.model)}" placeholder="使用代理默认模型"></label>
-        </div>
-        ${!active ? `<p class="notice">尚未配置代理。可以先保存草稿，配置代理后再执行。</p>` : ''}
-        ${
-          workers.length
-            ? `<div class="collab">
-          <label class="check-line"><input type="checkbox" name="team" ${team ? 'checked' : ''}>多代理协作</label>
-          <div id="workers" ${team ? '' : 'hidden'}><p class="hint">选择子代理。主代理会拆分任务、分配工作并整合结果，同一代理可同时执行多个子任务。</p>
-          <div class="choices">${workers.join('')}</div></div></div>`
-            : ''
-        }
-        ${
-          extra.length
-            ? `<details class="addon" ${value.extensions?.length ? 'open' : ''}>
-          <summary>${icon('blocks', 16)} MCP 和 Skills <span class="chosen">${value.extensions?.length || 0}</span>${icon('down', 16)}</summary>
-          <div class="choices">${extra.join('')}</div><p class="hint">所选扩展将供本任务的全部代理使用。</p>
-          </details>`
-            : ''
-        }
-        <label class="check-line"><input type="checkbox" name="autoComplete" ${value.autoComplete ? 'checked' : ''}>执行成功后直接完成，跳过验收</label>
-        <p class="form-error" role="alert"></p>
-      </div>
-      <footer>
-        ${!editing && active ? '<button class="btn ghost" value="draft">存为草稿</button>' : ''}
-        <div class="space"></div>${button('close', '取消')}
-        <button class="btn primary" value="${editing ? 'edit' : active ? 'start' : 'draft'}">
-          ${icon(editing || !active ? 'check' : 'play', 15)}${editing ? '保存修改' : active ? '创建并执行' : '保存草稿'}</button>
-      </footer>
-    </form>`,
-    'editor'
-  )
-  const form = $('#editor')
-  form.elements.title.focus()
-  form.addEventListener('change', (e) => {
-    if (e.target.name === 'agent' && !form.elements.team?.checked) {
-      for (const worker of $$('input[name=worker]')) worker.checked = worker.value === e.target.value
-    }
-    if (e.target.name === 'team') {
-      $('#workers').hidden = !e.target.checked
-      $('#agent-label').textContent = e.target.checked ? '主代理' : '执行代理'
-    }
-    if (e.target.name === 'ext') $('.chosen').textContent = $$('input[name=ext]:checked').length
-  })
-  form.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault()
-      form.requestSubmit(form.querySelector('.primary'))
-    }
-  })
-  form.onsubmit = async (e) => {
-    e.preventDefault()
-    const data = new FormData(form)
-    const draft = e.submitter?.value === 'draft' || (!editing && !active)
-    const input = {
-      title: data.get('title'),
-      description: data.get('description'),
-      priority: data.get('priority'),
-      project: data.get('project') ?? value.project,
-      agent: data.get('agent'),
-      model: data.get('model'),
-      extensions: data.getAll('ext'),
-      workers: data.has('team') ? data.getAll('worker') : [],
-      autoComplete: data.has('autoComplete'),
-      draft,
-    }
-    const error = form.querySelector('.form-error')
-    if (data.has('team') && !input.workers.length) {
-      error.textContent = '请至少选择一个子代理。'
-      error.scrollIntoView({ block: 'nearest' })
-      return
-    }
-    form.querySelectorAll('button').forEach((b) => (b.disabled = true))
-    try {
-      await api(editing ? 'tasks/' + task.id : 'tasks', editing ? 'PUT' : 'POST', input)
-      $('#modal').close()
+  const form = modalForm(
+    editing ? '项目设置' : '新建项目',
+    input('name', '项目名称', project?.name, 'required autofocus placeholder="如，订单服务"') +
+      (editing
+        ? ''
+        : select(
+            'mode',
+            '工作目录',
+            option('existing', '使用已有目录', 'existing') + option('managed', '在数据目录中新建独立文件夹')
+          )) +
+      input(
+        'path',
+        editing ? '项目目录' : '目录路径',
+        project?.path,
+        'required placeholder="如，/home/user/orders" spellcheck="false"',
+        '填写后端可访问的目录。相对路径从 ' + state.data.projectsDir + ' 开始。'
+      ) +
+      area(
+        'description',
+        '项目说明',
+        project?.description,
+        'rows="3" placeholder="简要说明项目的用途和范围"'
+      ) +
+      picker +
+      '<p class="hint">代理将直接在项目目录工作。新项目会启用默认开发蓝图，可在蓝图页停用。</p>',
+    editing ? '保存设置' : '创建项目',
+    async (data) => {
+      const body = { name: data.get('name'), description: data.get('description') }
+      if (data.get('mode') === 'managed') body.managed = true
+      else body.path = data.get('path')
+      if (editing || data.get('defaultProfileId'))
+        body.defaultProfileId = data.get('defaultProfileId') || null
+      const saved = editing ? await patch('projects/' + project.id, body) : await post('projects', body)
+      localStorage.setItem('vk-project', saved.id)
       if (!editing) {
-        state.search = state.agent = state.priority = state.status = ''
-        if (state.project && (input.project || '-') !== state.project) state.project = ''
+        state.search = ''
+        state.archived = false
         location.hash = 'board'
       }
-      window.dispatchEvent(new Event('vk-change'))
-      toast(editing ? '任务已更新' : draft ? '草稿已保存' : '已加入执行队列')
+      toast(editing ? '项目设置已保存' : '项目已创建')
+    }
+  )
+  if (!editing) {
+    const mode = form.elements.mode,
+      path = form.elements.path
+    mode.onchange = () => {
+      path.disabled = path.closest('.field').hidden = mode.value === 'managed'
+    }
+  }
+}
+
+export function taskEditor(task, status = 'todo') {
+  const selected = task?.status || status
+  const auto = state.blueprints.some((b) => b.enabled)
+  const form = modalForm(
+    task ? '编辑任务' : '新建任务',
+    input('title', '任务标题', task?.title, 'required autofocus placeholder="如，订单列表支持导出 CSV"') +
+      area('content', '任务内容', task?.content, 'rows="6" placeholder="写下需求、限制和验收方式"') +
+      select('status', '任务状态', stages.map((col) => option(col.id, col.title, selected)).join('')) +
+      (!task
+        ? `<small>${auto ? '创建后将按已启用的蓝图处理。' : '已停用所有蓝图，任务将保留在所选列。'}</small>`
+        : ''),
+    task ? '保存修改' : '创建任务',
+    async (data) => {
+      const body = Object.fromEntries(data)
+      if (task) await patch('tasks/' + task.id, body)
+      else {
+        await post(projectPath('tasks'), body)
+        state.search = ''
+        state.archived = false
+      }
+      toast(task ? '任务已更新' : '任务已创建')
+    },
+    'editor'
+  )
+  form.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault()
+      form.requestSubmit(form.querySelector('[type=submit]'))
+    }
+  }
+}
+
+export function profileEditor(profile) {
+  const form = modalForm(
+    profile?.id ? '编辑代理配置' : '新建代理配置',
+    input('name', '配置名称', profile?.name, 'required autofocus placeholder="日常审查"') +
+      '<div class="profile-control"></div><p class="hint">未选择的扩展不会由看板附加。命令行代理还可能加载自己的配置。</p>',
+    '保存配置',
+    async (data) => {
+      const body = { name: data.get('name'), value: fields.read() }
+      if (profile?.id) await request('profiles/' + profile.id, 'PUT', body)
+      else await post('profiles', body)
+      toast('代理配置已保存')
+    }
+  )
+  const fields = agentFields(profile?.value)
+  form.querySelector('.profile-control').append(fields)
+}
+
+export async function triggerOperation(op, taskId) {
+  const run = async (args) => {
+    const d = await post('operations/' + op.id + '/trigger', {
+      args,
+      ...(taskId ? { taskId: Number(taskId) } : {}),
+    })
+    if (!d.runIds.length) {
+      toast('未关联有效蓝图')
+      return
+    }
+    if ($('#modal').open) $('#modal').close()
+    if ($('#task').open) $('#task').close()
+    location.hash = 'event/' + d.eventId
+    changed()
+  }
+  if (!op.listenerCount) {
+    showModal(
+      esc(op.name),
+      `<div class="modal-body"><p>未关联有效蓝图。添加同名事件入口并启用蓝图后即可执行。</p></div><footer>${actionLink('blueprints', '去编辑', 'network', 'btn primary')}</footer>`
+    )
+    return
+  }
+  if (!op.params.length) return run({})
+  const form = modalForm(op.name, '<div class="arguments"></div>', '执行', () => run(fields.read()))
+  const fields = parameterForm(op.params)
+  form.querySelector('.arguments').append(fields)
+}
+
+export async function answerRequest(id) {
+  const q = await request('requests/' + id)
+  if (q.state !== 'pending') {
+    toast('该请求已经结束')
+    return
+  }
+  const r = await request('runs/' + q.runId)
+  const rev = await request('blueprints/' + r.run.blueprintId + '?version=' + r.run.version)
+  const isInput = q.kind === 'input'
+  const tasks =
+    isInput && state.project?.id !== q.projectId
+      ? (await request('projects/' + q.projectId + '/board?includeArchived=true')).cards.map((c) => c.task)
+      : undefined
+  const fields = isInput ? parameterForm(q.fields, { catalog: rev.catalog, tasks }) : null
+  const choices = isInput
+    ? ''
+    : `<fieldset class="options"><legend>${q.multiple ? `请选择 ${q.min} 至 ${q.max} 项` : '请选择一项'}</legend>
+ ${q.items.map((v, i) => `<div class="pick"><div class="row"><input id="pick-${i}" type="${q.multiple ? 'checkbox' : 'radio'}" name="indices" value="${i}" ${q.multiple ? '' : 'required'}><label for="pick-${i}">${esc(summary(q.itemType, v, rev.catalog))}</label></div>${v?.content ? `<p>${esc(v.content)}</p>` : ''}${v && typeof v === 'object' ? `<details><summary>查看完整内容</summary><pre class="path">${esc(JSON.stringify(v, null, 2))}</pre></details>` : ''}</div>`).join('')}</fieldset>`
+  const form = modalForm(
+    isInput ? '回答请求' : '选择条目',
+    `<small>${esc(byID(state.projects, q.projectId)?.name)} · ${esc(rev.blueprint.name)} · v${r.run.version}${q.taskIds.length ? ' · 任务 #' + q.taskIds.join('、#') : ''}</small><p>${esc(q.prompt)}</p><div class="arguments">${choices}</div>`,
+    '提交',
+    async (data) => {
+      const body = isInput ? { values: fields.read() } : { indices: data.getAll('indices').map(Number) }
+      await post('requests/' + id + '/answer', { action: 'submit', ...body })
+      toast('已提交，流程继续执行')
+    },
+    'editor',
+    '稍后处理'
+  )
+  if (fields) form.querySelector('.arguments').append(fields)
+  if (q.multiple) {
+    const legend = form.querySelector('legend')
+    const tip = legend.textContent
+    form.onchange = () => {
+      const count = form.querySelectorAll('input:checked').length
+      legend.textContent = tip + ' · 已选 ' + count + ' 项'
+      form.querySelector('[type=submit]').disabled = count < q.min || count > q.max
+    }
+    form.onchange()
+  }
+  form
+    .querySelector('footer')
+    .insertAdjacentHTML(
+      'afterbegin',
+      '<button type="button" class="text-btn danger-text decide-cancel">取消请求</button><span class="space"></span>'
+    )
+  form.querySelector('.decide-cancel').onclick = async () => {
+    try {
+      await post('requests/' + id + '/answer', { action: 'cancel' })
+      $('#modal').close()
+      changed()
+      toast('已取消请求')
     } catch (err) {
-      error.textContent = err.message
-      error.scrollIntoView({ block: 'nearest' })
-      form.querySelectorAll('button').forEach((b) => (b.disabled = false))
+      form.querySelector('.form-error').textContent = err.message
     }
   }
 }

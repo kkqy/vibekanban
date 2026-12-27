@@ -90,12 +90,15 @@ func (r Runner) chat(ctx context.Context, req Request, servers []Server) (string
 	}
 
 	messages := []message{
-		{Role: "system", Content: "你是看板的执行代理。请按要求完成工作，需要创建交付文件时使用文件工具。所有工作区路径均相对当前任务目录。除非指定其他格式，使用中文说明成果和验证结果。"},
-		{Role: "user", Content: req.Prompt},
+		{Role: "system", Content: "你是看板的执行代理。请按要求完成工作，需要创建交付文件时使用文件工具。所有工作区路径均相对当前项目目录。除非指定其他格式，使用中文说明成果和验证结果。"},
 	}
+	for _, turn := range req.History {
+		messages = append(messages, message{Role: "user", Content: turn.Prompt}, message{Role: "assistant", Content: turn.Reply})
+	}
+	messages = append(messages, message{Role: "user", Content: req.Prompt})
 	for round := 1; ; round++ {
 		req.Log(fmt.Sprintf("等待模型回复 · 第 %d 轮", round))
-		answer, err := r.complete(ctx, req.Model, messages, tools)
+		answer, err := r.complete(ctx, req.Model, messages, tools, req.Report)
 		if err != nil {
 			return "", err
 		}
@@ -117,6 +120,9 @@ func (r Runner) chat(ctx context.Context, req Request, servers []Server) (string
 				if err == nil {
 					data, _ := json.Marshal(res)
 					result = string(data)
+					if res.IsError {
+						err = fmt.Errorf("MCP 工具 %s 返回错误", remote.name)
+					}
 				}
 			} else {
 				var args struct{ Path, Content string }
@@ -127,15 +133,25 @@ func (r Runner) chat(ctx context.Context, req Request, servers []Server) (string
 				}
 			}
 			if err != nil {
-				result = "工具调用失败：" + err.Error()
-				req.Log(result)
+				msg := "工具调用失败：" + err.Error()
+				req.Log(msg)
+				if result == "" {
+					result = msg
+				}
+			}
+			if req.Report != nil {
+				name := fn.Name
+				if remote, ok := remote[fn.Name]; ok {
+					name = remote.name
+				}
+				req.Report.Tools = append(req.Report.Tools, map[string]any{"name": name, "success": err == nil})
 			}
 			messages = append(messages, message{Role: "tool", CallID: call.ID, Content: result})
 		}
 	}
 }
 
-func (r Runner) complete(ctx context.Context, model string, messages []message, tools []tool) (message, error) {
+func (r Runner) complete(ctx context.Context, model string, messages []message, tools []tool, report *Report) (message, error) {
 	body, err := json.Marshal(map[string]any{"model": model, "messages": messages, "tools": tools})
 	if err != nil {
 		return message{}, err
@@ -155,6 +171,9 @@ func (r Runner) complete(ctx context.Context, model string, messages []message, 
 	}
 	defer resp.Body.Close()
 	var reply struct {
+		Model string
+		Usage map[string]any
+
 		Choices []struct {
 			Message message
 			Finish  string `json:"finish_reason"`
@@ -173,6 +192,17 @@ func (r Runner) complete(ctx context.Context, model string, messages []message, 
 	}
 	if reply.Choices[0].Finish == "length" {
 		return message{}, errors.New("模型回复超过长度限制，请缩小任务范围")
+	}
+	if report != nil {
+		report.Model = reply.Model
+		for k, value := range reply.Usage {
+			if n, ok := value.(float64); ok {
+				if report.Usage == nil {
+					report.Usage = map[string]float64{}
+				}
+				report.Usage[k] += n
+			}
+		}
 	}
 	return reply.Choices[0].Message, nil
 }

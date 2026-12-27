@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "variables": [],
+  "nodes": [
+    {"id":"event","kind":"event.operation","at":[0,0],"config":{"operationId":"inventory"}},
+    {"id":"doc","kind":"file.read","at":[300,280]},
+    {"id":"board","kind":"board.list","at":[300,540]},
+    {
+      "id": "inspect",
+      "kind": "agent.call",
+      "at": [620,0],
+      "config": {
+        "args": [
+          {"id":"req","name":"需求文档","type":"text","rule":{"optional":true}},
+          {"id":"cards","name":"已有任务","type":"task[]","rule":{"optional":true}}
+        ],
+        "template": [{"text":"结合项目代码和已有任务，分别列出已实现和未实现的需求，跳过已有卡片。\n需求："},{"input":"req"},{"text":"\n看板："},{"input":"cards"}],
+        "outputs": [
+          {"id":"implemented","name":"已实现","type":"struct:suggestion[]","description":"已实现的建议"},
+          {"id":"planned","name":"未实现","type":"struct:suggestion[]","description":"仍需开发的建议"}
+        ]
+      }
+    },
+    {"id":"doneItems","kind":"foreach","at":[980,0],"config":{"itemType":"struct:suggestion"}},
+    {"id":"doneTitle","kind":"field","at":[1300,150],"config":{"of":"struct:suggestion","path":["title"]}},
+    {"id":"doneContent","kind":"field","at":[1300,390],"config":{"of":"struct:suggestion","path":["content"]}},
+    {"id":"doneCard","kind":"task.create","at":[1580,0],"inputs":{"status":{"default":"done"}}},
+    {"id":"todoItems","kind":"foreach","at":[980,730],"config":{"itemType":"struct:suggestion"}},
+    {"id":"todoTitle","kind":"field","at":[1300,880],"config":{"of":"struct:suggestion","path":["title"]}},
+    {"id":"todoContent","kind":"field","at":[1300,1120],"config":{"of":"struct:suggestion","path":["content"]}},
+    {"id":"todoCard","kind":"task.create","at":[1580,730],"inputs":{"status":{"default":"todo"}}}
+  ],
+  "edges": [
+    {"kind":"exec","from":["event","next"],"to":["inspect","in"]},
+    {"kind":"exec","from":["inspect","next"],"to":["doneItems","in"]},
+    {"kind":"exec","from":["doneItems","body"],"to":["doneCard","in"]},
+    {"kind":"exec","from":["doneItems","done"],"to":["todoItems","in"]},
+    {"kind":"exec","from":["todoItems","body"],"to":["todoCard","in"]},
+    {"kind":"data","from":["event","path"],"to":["doc","path"]},
+    {"kind":"data","from":["event","agent"],"to":["inspect","agent"]},
+    {"kind":"data","from":["doc","value"],"to":["inspect","req"]},
+    {"kind":"data","from":["board","value"],"to":["inspect","cards"]},
+    {"kind":"data","from":["inspect","implemented"],"to":["doneItems","items"]},
+    {"kind":"data","from":["inspect","planned"],"to":["todoItems","items"]},
+    {"kind":"data","from":["doneItems","item"],"to":["doneTitle","value"]},
+    {"kind":"data","from":["doneItems","item"],"to":["doneContent","value"]},
+    {"kind":"data","from":["doneTitle","value"],"to":["doneCard","title"]},
+    {"kind":"data","from":["doneContent","value"],"to":["doneCard","content"]},
+    {"kind":"data","from":["todoItems","item"],"to":["todoTitle","value"]},
+    {"kind":"data","from":["todoItems","item"],"to":["todoContent","value"]},
+    {"kind":"data","from":["todoTitle","value"],"to":["todoCard","title"]},
+    {"kind":"data","from":["todoContent","value"],"to":["todoCard","content"]}
+  ],
+  "groups": [],
+  "composites": []
+}

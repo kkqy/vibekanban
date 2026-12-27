@@ -1,239 +1,252 @@
 package board
 
 import (
-	"cmp"
-	"context"
+	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
-	"time"
-
-	"github.com/kkqy/vibekanban/internal/agent"
 )
 
-const (
-	Draft   = "draft"
-	Queued  = "queued"
-	Running = "running"
-	Review  = "review"
-	Done    = "done"
-	Failed  = "failed"
-	Stopped = "stopped"
-)
-
-var priorities = map[string]int{"low": 1, "normal": 2, "high": 3, "urgent": 4}
-
-func queueOrder(a, b Task) int {
-	if a.Priority != b.Priority {
-		return cmp.Compare(priorities[b.Priority], priorities[a.Priority])
-	}
-	return a.Updated.Compare(b.Updated)
+type Task struct {
+	ID          int64  `json:"id"`
+	ProjectID   string `json:"projectId"`
+	Title       string `json:"title"`
+	Content     string `json:"content"`
+	Status      string `json:"status"`
+	Position    int    `json:"position"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+	CompletedAt string `json:"completedAt,omitempty"`
+	ArchivedAt  string `json:"archivedAt,omitempty"`
 }
 
-func (b *Board) defaultAgent(agents []agent.Agent) string {
-	if b.config.DefaultAgent != "" {
-		return b.config.DefaultAgent
-	}
-	for _, a := range agents {
-		if a.Available {
-			return a.ID
-		}
-	}
-	return ""
+type Origin struct {
+	RunID  string
+	StepID int64
+}
+type Dispatch struct {
+	EventID string   `json:"eventId"`
+	RunIDs  []string `json:"runIds"`
+}
+type Mutation struct {
+	Task   *Task      `json:"task,omitempty"`
+	Events []Dispatch `json:"events"`
 }
 
-func (b *Board) validate(in *Input, run bool) error {
-	in.Title, in.Description = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description)
-	in.Model = strings.TrimSpace(in.Model)
-	if in.Title == "" {
-		return errors.New("请填写任务标题")
+const taskSQL = "SELECT id,project_id,title,content,status,position,created_at,updated_at,completed_at,archived_at FROM cards"
+
+func scanTask(s scanner) (Task, error) {
+	var t Task
+	var created, updated int64
+	var completed, archived sql.NullInt64
+	if err := s.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Content, &t.Status, &t.Position, &created, &updated, &completed, &archived); err != nil {
+		return t, err
 	}
-	in.Priority = cmp.Or(in.Priority, "normal")
-	if priorities[in.Priority] == 0 {
-		return errors.New("请选择有效的优先级")
+	t.CreatedAt, t.UpdatedAt = stamp(created), stamp(updated)
+	if completed.Valid {
+		t.CompletedAt = stamp(completed.Int64)
 	}
-	if in.Project != "" && !slices.Contains(b.projects(), in.Project) {
-		return errors.New("找不到所选 Git 项目")
+	if archived.Valid {
+		t.ArchivedAt = stamp(archived.Int64)
 	}
-	agents := b.runner.Agents()
-	in.Agent = cmp.Or(in.Agent, b.defaultAgent(agents))
-	for _, id := range append([]string{in.Agent}, in.Workers...) {
-		if id == "" && !run {
-			continue
-		}
-		i := slices.IndexFunc(agents, func(a agent.Agent) bool { return a.ID == id })
-		if i < 0 {
-			return errors.New("请选择代理或先保存为草稿")
-		}
-		if run && !agents[i].Available {
-			return fmt.Errorf("%s 尚未配置，请更换代理或保存为草稿", agents[i].Name)
-		}
-	}
-	for _, id := range in.Extensions {
-		if _, ok := b.extensions[id]; !ok {
-			return fmt.Errorf("扩展 %s 已移除，请重新选择", id)
-		}
-	}
-	return nil
+	return t, nil
 }
 
-func (b *Board) Create(in Input, draft bool) (Task, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := b.validate(&in, !draft); err != nil {
-		return Task{}, err
-	}
-	t := Task{Input: in, Created: time.Now(), Status: Queued}
-	msg := "创建任务，已加入执行队列"
-	if draft {
-		t.Status, msg = Draft, "保存为草稿"
-	}
-	if err := b.save(&t, msg); err != nil {
-		return Task{}, err
-	}
-	b.dispatch()
-	return b.tasks[t.ID], nil
+func task(q queryer, id int64) (Task, error) { return scanTask(q.QueryRow(taskSQL+" WHERE id=?", id)) }
+func (b *Board) Task(id int64) (Task, error) { return task(b.db, id) }
+
+func cards(q queryer, pid string, includeArchived bool) ([]Task, error) {
+	return collect(q, taskSQL+` WHERE project_id=? AND (? OR archived_at IS NULL)
+ ORDER BY CASE status WHEN 'todo' THEN 1 WHEN 'doing' THEN 2 ELSE 3 END,position,id`, scanTask, pid, includeArchived)
 }
 
-func (b *Board) Update(id int64, in Input) (Task, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	t, ok := b.tasks[id]
-	if !ok {
-		return Task{}, ErrMissing
-	}
-	if t.Status == Running {
-		return Task{}, errors.New("请先停止执行再编辑")
-	}
-	if t.Workspace != "" && t.Project != in.Project {
-		return Task{}, errors.New("工作区已建立，请新建任务来更换项目")
-	}
-	if err := b.validate(&in, t.Status == Queued); err != nil {
-		return Task{}, err
-	}
-	t.Input = in
-	err := b.save(&t, "修改任务信息")
-	return t, err
-}
-
-func (b *Board) Action(id int64, action, feedback string) (Task, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	t, ok := b.tasks[id]
-	if !ok {
-		return Task{}, ErrMissing
-	}
-	var msg string
-	switch {
-	case action == "start" && t.Status != Running && t.Status != Queued:
-		if err := b.validate(&t.Input, true); err != nil {
-			return Task{}, err
-		}
-		// 只有成功交付才会清空补充要求。中断或报错后可直接重试上一轮。
-		t.Feedback = cmp.Or(strings.TrimSpace(feedback), t.Feedback)
-		t.Status, t.Error = Queued, ""
-		msg = "加入执行队列"
-		if t.Feedback != "" {
-			msg += "，补充要求：" + t.Feedback
-		}
-	case action == "stop" && t.Status == Running:
-		b.active[id]()
-		return t, nil
-	case action == "stop" && t.Status == Queued:
-		t.Status, msg = Stopped, "已移出执行队列"
-	case action == "draft" && t.Status != Running:
-		t.Status, t.Error, msg = Draft, "", "移回待处理"
-	case action == "done" && t.Status == Review:
-		t.Status, msg = Done, "已验收，任务完成"
-	case action == "review" && t.Status == Done:
-		t.Status, msg = Review, "重新打开验收"
-	default:
-		return Task{}, errors.New("当前状态下无法执行此操作")
-	}
-	if err := b.save(&t, msg); err != nil {
-		return Task{}, err
-	}
-	b.dispatch()
-	return b.tasks[t.ID], nil
-}
-
-func (b *Board) Delete(id int64) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	t, ok := b.tasks[id]
-	if !ok {
-		return ErrMissing
-	}
-	if t.Status == Running {
-		return errors.New("请先停止执行再删除")
-	}
-	if _, err := b.db.Exec("DELETE FROM tasks WHERE id = ?", id); err != nil {
+func (b *Board) ChangeTask(pid string, id int64, patch object, remove bool) (Mutation, error) {
+	var out Mutation
+	err := b.update(func(tx *sql.Tx) error {
+		var err error
+		out, err = b.changeTask(tx, pid, id, patch, remove, Origin{})
 		return err
-	}
-	delete(b.tasks, id)
-	b.notify()
-	return nil
+	})
+	return out, err
 }
 
-// dispatch 在持锁时认领排队任务。主代理规划、子代理执行和主代理验收各自占用一个槽位。
-func (b *Board) dispatch() {
-	if b.ctx.Err() != nil || len(b.active) >= b.config.Concurrency {
-		return
+// 手动和蓝图写入共用此入口。每个事件带完整变更前后值，分发和卡片一起提交。
+func (b *Board) changeTask(tx *sql.Tx, pid string, id int64, patch object, remove bool, origin Origin) (Mutation, error) {
+	out := Mutation{Events: []Dispatch{}}
+	payload := object{}
+	ts := now()
+	var kinds []string
+	var before Task
+	if id != 0 {
+		var err error
+		before, err = task(tx, id)
+		if err != nil || pid != "" && before.ProjectID != pid {
+			return out, fmt.Errorf("找不到目标任务 %w", ErrMissing)
+		}
+		pid = before.ProjectID
+		payload["before"] = before
+	} else if _, err := project(tx, pid); err != nil {
+		return out, err
 	}
-	var pending []Task
-	for _, t := range b.tasks {
-		if t.Status == Queued {
-			pending = append(pending, t)
+	if remove {
+		if _, err := tx.Exec("DELETE FROM cards WHERE id=?", id); err != nil {
+			return out, err
 		}
-	}
-	slices.SortFunc(pending, queueOrder)
-	for _, t := range pending {
-		if len(b.active) >= b.config.Concurrency {
-			break
+		kinds = append(kinds, "task.deleted")
+	} else {
+		t := before
+		if id == 0 {
+			t.Status = "todo"
 		}
-		t.Attempt++
-		t.Status, t.Phase = Running, "准备工作区"
-		t.Started, t.Finished = time.Now(), time.Time{}
-		if err := b.save(&t, fmt.Sprintf("开始第 %d 次执行", t.Attempt)); err != nil {
-			log.Print("无法启动任务：", err)
-			return
-		}
-		ctx, cancel := context.WithTimeout(b.ctx, b.config.Timeout)
-		b.active[t.ID] = cancel
-		exts := make([]agent.Extension, 0, len(t.Extensions))
-		for _, id := range t.Extensions {
-			exts = append(exts, b.extensions[id])
-		}
-		b.wg.Go(func() {
-			defer cancel()
-			result, err := b.execute(ctx, &t, exts)
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			delete(b.active, t.ID)
-			t.Finished, t.Phase = time.Now(), ""
-			var msg string
-			switch {
-			case errors.Is(ctx.Err(), context.Canceled):
-				t.Status, msg = Stopped, "已停止执行"
-			case errors.Is(ctx.Err(), context.DeadlineExceeded):
-				t.Status, t.Error = Failed, "已超过任务时限 "+b.config.Timeout.String()
-				msg = t.Error
-			case err != nil:
-				t.Status, t.Error = Failed, err.Error()
-				msg = "执行失败：" + t.Error
+		for key, val := range patch {
+			switch key {
+			case "title", "content", "status":
+				s, ok := val.(string)
+				if !ok {
+					return out, fmt.Errorf("字段 %s 应为文本", key)
+				}
+				switch key {
+				case "title":
+					t.Title = strings.TrimSpace(s)
+				case "content":
+					t.Content = s
+				case "status":
+					t.Status = s
+				}
+			case "archived", "beforeId":
+				if id == 0 {
+					return out, errors.New("新建任务时不能同时移动或归档")
+				}
 			default:
-				t.Result, t.Feedback = result, ""
-				t.Status, msg = Review, "执行结束，等待验收"
-				if t.AutoComplete {
-					t.Status, msg = Done, "执行成功，已自动完成"
+				return out, fmt.Errorf("不支持任务字段 %s", key)
+			}
+		}
+		if t.Title == "" {
+			return out, errors.New("请填写任务标题")
+		}
+		if !slices.Contains([]string{"todo", "doing", "done"}, t.Status) {
+			return out, errors.New("任务状态无效")
+		}
+		moved := t.Status != before.Status
+		if moved {
+			if err := tx.QueryRow("SELECT coalesce(max(position),-1)+1 FROM cards WHERE project_id=? AND status=?", pid, t.Status).Scan(&t.Position); err != nil {
+				return out, err
+			}
+		}
+		if id == 0 {
+			err := tx.QueryRow(`INSERT INTO cards(project_id,title,content,status,position,created_at,updated_at,completed_at)
+      VALUES(?,?,?,?,?,?,?,CASE WHEN ?='done' THEN ? END) RETURNING id`, pid, t.Title, t.Content, t.Status, t.Position, ts, ts, t.Status, ts).Scan(&id)
+			if err != nil {
+				return out, err
+			}
+			kinds = append(kinds, "task.added")
+		} else {
+			if val, has := patch["beforeId"]; has {
+				var target int64
+				if val != nil {
+					target = numberID(val)
+					if target <= 0 {
+						return out, errors.New("无效的放置位置")
+					}
+				}
+				if target != id {
+					var err error
+					t.Position, err = reorder(tx, t, target)
+					if err != nil {
+						return out, err
+					}
 				}
 			}
-			if err := b.save(&t, msg); err != nil {
-				log.Print("无法保存执行结果：", err)
+			if t.Title != before.Title || t.Content != before.Content || !moved && t.Position != before.Position {
+				kinds = append(kinds, "task.edited")
 			}
-			b.dispatch()
-		})
+			if moved {
+				kinds = append(kinds, "task.status")
+			}
+			archived := before.ArchivedAt != ""
+			if val, has := patch["archived"]; has {
+				flag, ok := val.(bool)
+				if !ok {
+					return out, errors.New("归档应为逻辑值")
+				}
+				if archived != flag {
+					archived = flag
+					if flag {
+						kinds = append(kinds, "task.archived")
+					} else {
+						kinds = append(kinds, "task.restored")
+					}
+				}
+			}
+			if len(kinds) > 0 {
+				_, err := tx.Exec(`UPDATE cards SET title=?,content=?,status=?,position=?,updated_at=?,
+      completed_at=CASE WHEN ?='done' THEN coalesce(completed_at,?) END,
+      archived_at=CASE WHEN ? THEN coalesce(archived_at,?) END WHERE id=?`, t.Title, t.Content, t.Status, t.Position, ts, t.Status, ts, archived, ts, id)
+				if err != nil {
+					return out, err
+				}
+			}
+		}
+		current, err := task(tx, id)
+		if err != nil {
+			return out, err
+		}
+		out.Task = &current
+		payload["after"] = current
 	}
+	if origin.RunID != "" {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO run_tasks VALUES(?,?)", origin.RunID, id); err != nil {
+			return out, err
+		}
+	}
+	for _, kind := range kinds {
+		dispatched, err := b.dispatchEvent(tx, pid, kind, "", id, payload, origin)
+		if err != nil {
+			return out, err
+		}
+		out.Events = append(out.Events, dispatched)
+	}
+	return out, nil
+}
+
+func numberID(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		if n == float64(int64(n)) {
+			return int64(n)
+		}
+	}
+	return 0
+}
+
+func reorder(tx *sql.Tx, t Task, target int64) (int, error) {
+	ids, err := collect(tx, "SELECT id FROM cards WHERE project_id=? AND status=? AND id!=? ORDER BY position,id", func(s scanner) (int64, error) {
+		var id int64
+		err := s.Scan(&id)
+		return id, err
+	}, t.ProjectID, t.Status, t.ID)
+	if err != nil {
+		return 0, err
+	}
+	pos := len(ids)
+	if target != 0 {
+		pos = slices.Index(ids, target)
+		if pos < 0 {
+			return 0, errors.New("目标卡片不在这一列")
+		}
+	}
+	for i, id := range ids {
+		if i >= pos {
+			i++
+		}
+		if _, err = tx.Exec("UPDATE cards SET position=? WHERE id=?", i, id); err != nil {
+			return 0, err
+		}
+	}
+	return pos, nil
 }

@@ -1,0 +1,63 @@
+{
+  "types": [
+    {
+      "id": "priority",
+      "name": "优先级",
+      "kind": "enum",
+      "base": "text",
+      "members": [
+        {"id":"low","name":"低","value":"low"},
+        {"id":"normal","name":"普通","value":"normal"},
+        {"id":"high","name":"高","value":"high"}
+      ]
+    },
+    {
+      "id": "suggestion",
+      "name": "任务建议",
+      "kind": "struct",
+      "fields": [
+        {"id":"title","name":"标题","type":"text","description":"建议名称"},
+        {"id":"content","name":"内容","type":"text","description":"建议细节"},
+        {"id":"priority","name":"优先级","type":"enum:priority","description":"建议排序"},
+        {"id":"files","name":"相关文件","type":"text[]","description":"项目相对路径"}
+      ]
+    },
+    {
+      "id": "verdict",
+      "name": "审查结论",
+      "kind": "enum",
+      "base": "text",
+      "members": [{"id":"pass","name":"通过","value":"pass"},{"id":"reject","name":"不通过","value":"reject"}]
+    }
+  ],
+  "operations": [
+    {
+      "id": "inventory",
+      "name": "项目盘点",
+      "target": "project",
+      "pinned": false,
+      "builtinKey": "inventory",
+      "params": [
+        {"id":"path","name":"需求文档","type":"text","rule":{"default":"docs/prd.md"}},
+        {"id":"agent","name":"盘点代理","type":"agent","rule":{"default":{"resolve":"projectAgent"}}}
+      ]
+    },
+    {
+      "id": "switchModel",
+      "name": "切换审查模型",
+      "target": "project",
+      "pinned": false,
+      "params": [{"id":"modelName","name":"模型名称","type":"text","rule":{"optional":true}}]
+    },
+    {
+      "id": "review",
+      "name": "代码审查",
+      "target": "task",
+      "pinned": false,
+      "params": [
+        {"id":"checks","name":"检查要求","type":"text","rule":{"default":""}},
+        {"id":"includeTests","name":"运行测试","type":"bool","rule":{"default":true}}
+      ]
+    }
+  ]
+}

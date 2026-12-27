@@ -58,15 +58,19 @@ func TestCrossSiteWrites(t *testing.T) {
 	}
 	defer b.Close()
 	handler := newHandler(cfg, b)
+	p, err := b.SaveProject("", map[string]any{"name": "测试", "path": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, source := range []struct {
 		site, origin string
 		want         int
 	}{
 		{"cross-site", "https://other.example", 403},
 		{"", "https://other.example", 403},
-		{"same-origin", "http://localhost", 200},
+		{"same-origin", "http://localhost", 201},
 	} {
-		req := httptest.NewRequest("POST", "http://localhost/api/tasks", strings.NewReader(`{"title":"草稿","draft":true}`))
+		req := httptest.NewRequest("POST", "http://localhost/api/v1/projects/"+p.ID+"/tasks", strings.NewReader(`{"title":"已完成的任务","status":"done"}`))
 		req.RemoteAddr = "127.0.0.1:1234"
 		req.Header.Set("Sec-Fetch-Site", source.site)
 		req.Header.Set("Origin", source.origin)
@@ -76,7 +80,11 @@ func TestCrossSiteWrites(t *testing.T) {
 			t.Fatalf("来源 %s 返回 %d，希望 %d", source.origin, w.Code, source.want)
 		}
 	}
-	if len(b.View().Tasks) != 1 {
+	view, err := b.Board(p.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view["cards"].([]board.Card)) != 1 {
 		t.Fatal("只有同源请求可以创建任务")
 	}
 }

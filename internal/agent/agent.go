@@ -41,7 +41,20 @@ func (r Runner) Agents() []Agent {
 	})
 }
 
+type Turn struct {
+	Prompt string `json:"prompt"`
+	Reply  string `json:"reply"`
+}
+
+type Report struct {
+	Model string             `json:"model,omitempty"`
+	Usage map[string]float64 `json:"usage,omitempty"`
+	Tools []map[string]any   `json:"tools,omitempty"`
+}
+
 type Request struct {
+	History    []Turn
+	Report     *Report
 	Agent      string
 	Model      string
 	Dir        string
