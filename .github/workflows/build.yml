@@ -57,6 +57,58 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  appimage:
+    name: AppImage / ${{ matrix.arch }}
+    needs: binary
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            goarch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      APPIMAGE_PATH: dist/vibekanban-${{ matrix.arch }}.AppImage
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: vibekanban-linux-${{ matrix.goarch }}
+          path: dist
+      - name: 使用已编译的 Linux 程序打包 AppImage
+        run: |
+          export TMPDIR="$PWD/.tmp"
+          appdir="$TMPDIR/VibeKanban.AppDir"
+          install -Dm755 "dist/vibekanban-linux-${{ matrix.goarch }}" "$appdir/usr/bin/vibekanban"
+          ln -s usr/bin/vibekanban "$appdir/AppRun"
+          cp packaging/vibekanban.desktop "$appdir/"
+          cp web/logo.svg "$appdir/vibekanban.svg"
+          ln -s vibekanban.svg "$appdir/.DirIcon"
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$ARCH.AppImage" -o "$TMPDIR/appimagetool"
+          curl -fsSL "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$ARCH" -o "$TMPDIR/runtime"
+          chmod +x "$TMPDIR/appimagetool"
+          "$TMPDIR/appimagetool" --appimage-extract-and-run --runtime-file "$TMPDIR/runtime" "$appdir" "$APPIMAGE_PATH"
+      - name: 启动 AppImage 并检查 Web 界面和看板接口
+        env:
+          VK_ADDR: 127.0.0.1:18081
+        run: |
+          export TMPDIR="$PWD/.tmp" VK_DATA_DIR="$PWD/.tmp/data"
+          # 解压运行时会启动 AppRun 子进程，检查完后一并停止。
+          setsid "$APPIMAGE_PATH" --appimage-extract-and-run &
+          pid=$!
+          trap 'kill -- "-$pid"' EXIT
+          curl -fsS --retry 8 --retry-connrefused "http://$VK_ADDR/" -o /dev/null
+          curl -fsS "http://$VK_ADDR/api/board" | jq -e '.version == env.VERSION'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vibekanban-appimage-${{ matrix.arch }}
+          path: ${{ env.APPIMAGE_PATH }}
+          if-no-files-found: error
+
   image:
     name: 构建容器并验证启动
     needs: test
@@ -117,9 +169,9 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    name: 将可执行文件附到版本发布页
+    name: 将可执行文件和 AppImage 附到版本发布页
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [binary, image]
+    needs: [binary, appimage, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write

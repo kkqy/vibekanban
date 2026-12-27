@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VibeKanban
+Comment=启动多代理任务看板，在浏览器中管理和验收任务
+Exec=vibekanban
+Icon=vibekanban
+Terminal=true
+Categories=Development;

@@ -38,6 +38,23 @@ export VK_MODEL=你的模型名称
 
 如果接口需要密钥，再设置 `VK_API_KEY`。直接运行时从进程环境读取参数，修改后重启。所有参数见[配置说明](docs/configuration.md)。
 
+## Linux AppImage
+
+在 [Actions](https://github.com/kkqy/vibekanban/actions/workflows/build.yml) 的成功构建中下载 `vibekanban-appimage-x86_64` 或 `vibekanban-appimage-aarch64` 并解压。发布版本也可从 [Releases](https://github.com/kkqy/vibekanban/releases) 直接下载 `.AppImage` 文件。
+
+在希望保存数据的目录运行下列命令。ARM64 设备将文件名中的 `x86_64` 换成 `aarch64`。
+
+```sh
+chmod +x vibekanban-x86_64.AppImage
+./vibekanban-x86_64.AppImage
+```
+
+打开 [本机看板](http://127.0.0.1:8080)，在终端按 `Ctrl+C` 停止。AppImage 使用与普通可执行文件相同的环境变量和数据目录。若系统没有 FUSE，可使用 [AppImage 自带的解压运行模式](https://docs.appimage.org/user-guide/troubleshooting/fuse.html)。
+
+```sh
+./vibekanban-x86_64.AppImage --appimage-extract-and-run
+```
+
 ## Docker Compose
 
 [compose.yaml](compose.yaml) 直接拉取 `ghcr.io/kkqy/vibekanban:latest`。首次部署需要仓库的默认分支已通过 Actions 发布镜像。包可见性为私有时，请先[登录 GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
@@ -91,7 +108,9 @@ go test -race ./...
 docker compose config --quiet
 ```
 
-测试使用临时 Git 仓库、本机模拟模型和 MCP 服务，无需真实模型账号。[构建工作流](.github/workflows/build.yml) 在拉取请求和主分支提交时验证代码、构建六种可执行文件并启动容器检查访问控制。默认分支发布 Linux amd64、arm64 镜像及 `latest`。推送 `v*` 标签后发布同名 GHCR 镜像和 GitHub Release，附带可执行文件及 `SHA256SUMS`。
+测试使用临时 Git 仓库、本机模拟模型和 MCP 服务，无需真实模型账号。[构建工作流](.github/workflows/build.yml) 在拉取请求和主分支提交时验证代码、构建六种可执行文件并启动容器检查访问控制。Linux 程序会通过 [appimagetool](https://github.com/AppImage/appimagetool) 打包为两种架构的 AppImage，并在对应架构的运行器上启动，检查 Web 界面和版本号。
+
+默认分支发布 Linux amd64、arm64 镜像及 `latest`。推送 `v*` 标签后发布同名 GHCR 镜像和 GitHub Release，附带六个可执行文件、两个 AppImage 及覆盖全部八个文件的 `SHA256SUMS`。
 
 ## 设计参考
 
