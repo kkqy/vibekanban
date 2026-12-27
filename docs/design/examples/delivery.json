@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "variables": [],
+  "nodes": [
+    {
+      "id": "move", "kind": "event.task", "label": "手动移到已完成", "at": [0, 260],
+      "config": {"event":"task.status","source":"user","beforeStatus":"doing","status":"done"},
+      "expand": [{"id":"title","port":"after","path":["title"]}]
+    },
+    {
+      "id": "prompt", "kind": "text.format", "label": "生成验收提示", "at": [230, 530],
+      "config": {
+        "args": [{"id":"title","name":"标题","type":"text","rule":{"optional":true}}],
+        "template": [{"text":"「"},{"input":"title"},{"text":"」已移到已完成。请选择验收结果。"}]
+      }
+    },
+    {
+      "id": "review", "kind": "ui.buttons", "label": "确认交付结果", "at": [515, 45],
+      "config": {"buttons":[{"id":"accept","name":"通过验收"},{"id":"revise","name":"退回修改"},{"id":"later","name":"稍后提醒"}]}
+    },
+    {
+      "id": "accept", "kind": "task.note", "label": "记录验收结论", "at": [875, 0],
+      "inputs":{"text":{"default":"已通过人工验收。"}}
+    },
+    {
+      "id": "revise", "kind": "task.edit", "label": "退回进行中", "at": [875, 265],
+      "inputs":{"status":{"default":"doing"}}
+    },
+    {
+      "id": "delay", "kind": "delay", "label": "一分钟后再问", "at": [875, 550],
+      "inputs":{"seconds":{"default":60}}
+    }
+  ],
+  "edges": [
+    {"kind":"exec","from":["move","next"],"to":["review","in"]},
+    {"kind":"exec","from":["review","button.accept"],"to":["accept","in"]},
+    {"kind":"exec","from":["review","button.revise"],"to":["revise","in"]},
+    {"kind":"exec","from":["review","button.later"],"to":["delay","in"]},
+    {"kind":"exec","from":["delay","next"],"to":["review","in"]},
+    {"kind":"data","from":["move","title"],"to":["prompt","title"]},
+    {"kind":"data","from":["prompt","value"],"to":["review","prompt"]},
+    {"kind":"data","from":["move","after"],"to":["accept","task"]},
+    {"kind":"data","from":["move","after"],"to":["revise","task"]}
+  ],
+  "groups": [],
+  "composites": []
+}

@@ -1,4 +1,4 @@
--- VibeKanban 目标结构 v1。由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
+-- VibeKanban 目标结构 v2。由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
 -- 连接打开时在事务外启用 foreign_keys 和 WAL。旧 tasks、events 仅供历史读取。
 -- 时间为 UTC 毫秒。表外生成的不透明 ID 使用 TEXT，任务、步骤和日志使用递增整数。
 CREATE TABLE IF NOT EXISTS extensions (
@@ -20,7 +20,8 @@ CREATE TABLE projects (
     description TEXT NOT NULL DEFAULT '',
     default_profile_id TEXT REFERENCES agent_profiles(id),
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    commands_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE cards (
@@ -140,6 +141,7 @@ CREATE TABLE steps (
         'ready', 'evaluating', 'calling', 'waiting', 'succeeded', 'failed', 'interrupted', 'stopped'
     )),
     context_json TEXT NOT NULL,
+    wake_at INTEGER,
     inputs_json TEXT,
     outputs_json TEXT,
     call_json TEXT,
@@ -151,6 +153,7 @@ CREATE TABLE steps (
 );
 CREATE INDEX steps_run ON steps(run_id, id);
 CREATE INDEX steps_ready ON steps(phase, id);
+CREATE INDEX steps_wake ON steps(wake_at) WHERE phase='waiting' AND wake_at IS NOT NULL;
 CREATE TABLE interactions (
     id TEXT PRIMARY KEY,
     step_id INTEGER NOT NULL UNIQUE REFERENCES steps(id),

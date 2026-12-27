@@ -216,6 +216,7 @@ export function operationChanges(g, previous, current) {
       const target = [node.id, p.id]
       return (
         (direction === 'in' && node.inputs?.[p.id]) ||
+        (direction === 'out' && node.expand?.some((x) => x.port === p.id)) ||
         g.edges.some((e) => same(e[end], target)) ||
         g.composites.some((c) =>
           c.ports.some((port) => port.direction === direction && port.targets.some((t) => same(t, target)))
@@ -231,7 +232,12 @@ export function disconnectMissing(g, changes) {
     const node = byID(g.nodes, id)
     for (const param of missing) {
       if (end === 'to' && node.inputs) delete node.inputs[param.id]
-      g.edges = g.edges.filter((e) => !same(e[end], [id, param.id]))
+      const ids = [param.id]
+      if (end === 'from' && node.expand) {
+        ids.push(...node.expand.filter((x) => x.port === param.id).map((x) => x.id))
+        node.expand = node.expand.filter((x) => x.port !== param.id)
+      }
+      g.edges = g.edges.filter((e) => e[end][0] !== id || !ids.includes(e[end][1]))
     }
   }
 }

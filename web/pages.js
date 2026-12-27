@@ -127,6 +127,12 @@ export function extensionsPage() {
 export function requestsPage() {
   const projectId = state.query.get('projectId')
   const list = state.requests.filter((q) => !projectId || q.projectId === projectId)
+  const prompts = {
+    breakpoint: '执行已暂停，请检查数据',
+    buttons: '请选择下一步',
+    input: '请填写信息',
+    choice: '请选择条目',
+  }
   return `<div class="page-title"><div class="title-group"><h1>待处理</h1><span class="total">${list.length}</span></div>${button('reload', '刷新', 'refresh')}</div>
  <p class="subtitle">${projectId ? esc(projectName(projectId)) + ' · ' + actionLink('requests', '查看所有项目', '', 'text-btn') : '所有项目中正在等待回答的请求。'} 稍后处理会保留当前进度。</p>
  ${
@@ -134,10 +140,10 @@ export function requestsPage() {
      ? `<div class="stack">${list
          .map(
            (q) => `<article class="panel row spread wrap">
- <div class="stack"><h2>${esc(q.prompt || '请填写信息')}</h2>
- <span class="muted">${esc(projectName(q.projectId))} · ${date(q.createdAt)} · ${q.kind === 'input' ? '填写信息' : q.multiple ? '多选' : '单选'}
+ <div class="stack"><h2>${esc(q.prompt || prompts[q.kind])}</h2>
+ <span class="muted">${esc(projectName(q.projectId))} · ${date(q.createdAt)} · ${q.kind === 'breakpoint' ? '断点' : q.kind === 'buttons' ? '选择下一步' : q.kind === 'input' ? '填写信息' : q.multiple ? '多选' : '单选'}
  ${q.taskIds.map((id) => actionLink('task/' + id, '任务 #' + id, '', 'text-btn')).join(' ')}</span></div>
- <div class="actions">${actionLink('run/' + q.runId + '/' + q.stepId, '查看执行', 'network', 'btn compact')}${requestButton(q.id, '现在回答')}</div></article>`
+ <div class="actions">${actionLink('run/' + q.runId + '/' + q.stepId, '查看执行', 'network', 'btn compact')}${requestButton(q.id, q.kind === 'breakpoint' ? '查看断点' : '现在回答')}</div></article>`
          )
          .join('')}</div>`
      : empty('inbox', '没有待处理的请求', '蓝图需要输入或选择时，请求会出现在这里。')

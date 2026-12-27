@@ -4,27 +4,18 @@
   "nodes": [
     {"id":"added","kind":"event.task","at":[0,0],"config":{"event":"task.added"}},
     {
-      "id": "manual",
-      "kind": "equals",
-      "at": [280,240],
-      "config": {"type":"enum:source"},
-      "inputs": {"right":{"default":"user"}}
+      "id":"accept","kind":"branch","label":"用户新增的未完成任务","at":[250,0],
+      "config":{"logic":"all","conditions":[
+        {"id":"origin","type":"enum:source","op":"eq"},
+        {"id":"state","type":"task","path":["status"],"op":"eq"}
+      ]},
+      "inputs":{"origin.right":{"default":"user"},"state.right":{"default":"todo"}}
     },
-    {"id":"state","kind":"field","at":[270,510],"config":{"of":"task","path":["status"]}},
-    {
-      "id": "todo",
-      "kind": "equals",
-      "at": [530,510],
-      "config": {"type":"enum:status"},
-      "inputs": {"right":{"default":"todo"}}
-    },
-    {"id":"both","kind":"and","at":[810,370]},
-    {"id":"accept","kind":"branch","at":[1060,0]},
-    {"id":"begin","kind":"task.edit","at":[1330,0],"inputs":{"status":{"default":"doing"}}},
+    {"id":"begin","kind":"task.edit","at":[545,0],"inputs":{"status":{"default":"doing"}}},
     {
       "id": "work",
       "kind": "agent.call",
-      "at": [1630,0],
+      "at": [845,0],
       "config": {
         "args": [{"id":"card","name":"任务","type":"task","rule":{"optional":true}}],
         "template": [
@@ -39,35 +30,30 @@
         ]
       }
     },
-    {"id":"result","kind":"branch","at":[1970,0]},
-    {"id":"finish","kind":"task.edit","at":[2250,0],"inputs":{"status":{"default":"done"}}},
-    {"id":"reopen","kind":"task.edit","at":[2250,300],"inputs":{"status":{"default":"todo"}}},
-    {"id":"rollback","kind":"task.edit","at":[2250,600],"inputs":{"status":{"default":"todo"}}},
-    {"id":"show","kind":"ui.show","at":[2560,130]},
-    {"id":"error","kind":"ui.show","at":[2560,600]}
+    {
+      "id":"result","kind":"select","label":"按完成情况选择任务状态","at":[1145,265],
+      "config":{"type":"enum:status"},"inputs":{"yes":{"default":"done"},"no":{"default":"todo"}}
+    },
+    {"id":"finish","kind":"task.edit","at":[1440,0]},
+    {"id":"rollback","kind":"task.edit","at":[1440,510],"inputs":{"status":{"default":"todo"}}},
+    {"id":"show","kind":"ui.show","at":[1740,0]},
+    {"id":"error","kind":"ui.show","at":[1740,510]}
   ],
   "edges": [
     {"kind":"exec","from":["added","next"],"to":["accept","in"]},
     {"kind":"exec","from":["accept","yes"],"to":["begin","in"]},
     {"kind":"exec","from":["begin","next"],"to":["work","in"]},
-    {"kind":"exec","from":["work","next"],"to":["result","in"]},
-    {"kind":"exec","from":["result","yes"],"to":["finish","in"]},
-    {"kind":"exec","from":["result","no"],"to":["reopen","in"]},
+    {"kind":"exec","from":["work","next"],"to":["finish","in"]},
     {"kind":"exec","from":["work","fail"],"to":["rollback","in"]},
     {"kind":"exec","from":["finish","next"],"to":["show","in"]},
-    {"kind":"exec","from":["reopen","next"],"to":["show","in"]},
     {"kind":"exec","from":["rollback","next"],"to":["error","in"]},
-    {"kind":"data","from":["added","source"],"to":["manual","left"]},
-    {"kind":"data","from":["added","after"],"to":["state","value"]},
-    {"kind":"data","from":["state","value"],"to":["todo","left"]},
-    {"kind":"data","from":["manual","value"],"to":["both","left"]},
-    {"kind":"data","from":["todo","value"],"to":["both","right"]},
-    {"kind":"data","from":["both","value"],"to":["accept","condition"]},
+    {"kind":"data","from":["added","source"],"to":["accept","origin.left"]},
+    {"kind":"data","from":["added","after"],"to":["accept","state.left"]},
     {"kind":"data","from":["added","after"],"to":["begin","task"]},
     {"kind":"data","from":["begin","task"],"to":["work","card"]},
     {"kind":"data","from":["work","complete"],"to":["result","condition"]},
     {"kind":"data","from":["begin","task"],"to":["finish","task"]},
-    {"kind":"data","from":["begin","task"],"to":["reopen","task"]},
+    {"kind":"data","from":["result","value"],"to":["finish","status"]},
     {"kind":"data","from":["begin","task"],"to":["rollback","task"]},
     {"kind":"data","from":["work","report"],"to":["show","text"]},
     {"kind":"data","from":["work","error"],"to":["error","text"]}

@@ -411,6 +411,9 @@ export function setupCanvas(s) {
       graph.resetSelection(ids)
       updating = false
     },
-    destroy: () => graph.dispose(),
+    destroy() {
+      graph.off('resize', adjust)
+      graph.dispose()
+    },
   }
 }

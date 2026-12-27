@@ -79,8 +79,8 @@ export const versionLabel = (h) =>
   h.activeVersion === h.savedVersion
     ? (h.busy ? '运行中 ' : '已生效 ') + 'v' + h.activeVersion
     : `运行中 v${h.activeVersion} · 已保存 v${h.savedVersion} · 空闲后自动生效`
-export const badge = (status) =>
-  `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`
+export const badge = (status, label = statusNames[status] || status) =>
+  `<span class="badge ${esc(status)}">${esc(label)}</span>`
 export const changed = () => window.dispatchEvent(new Event('vk-change'))
 export const jsonText = (v) => esc(JSON.stringify(v, null, 2))
 export const request = (path, method = 'GET', body) => api('v1/' + path, method, body)

@@ -71,7 +71,7 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 		return nil, err
 	}
 	card := Card{Task: task, ActiveRuns: []Run{}, Requests: []string{}}
-	runs, err := collect(b.db, runSQL+" WHERE r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?) ORDER BY r.created_at DESC,r.id DESC", scanRun, id)
+	runs, err := b.taskRuns(id)
 	if err != nil {
 		return nil, err
 	}
@@ -87,19 +87,7 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 	for _, q := range requests {
 		card.Requests = append(card.Requests, bp.Text(q["id"]))
 	}
-	// 成果仅来自关联执行已经产出的展示内容、代理回复和工具输出。
-	results, err := collect(b.db, `SELECT s.run_id,s.id,s.node_id,s.outputs_json,s.finished_at FROM steps s
- JOIN run_tasks t ON t.run_id=s.run_id WHERE t.task_id=? AND s.outputs_json IS NOT NULL AND s.finished_at IS NOT NULL
- AND (s.call_json IS NOT NULL OR EXISTS(SELECT 1 FROM run_logs l WHERE l.step_id=s.id AND l.kind='display'))
- ORDER BY s.finished_at DESC,s.id DESC`, func(s scanner) (object, error) {
-		var run, node string
-		var stepID, ts int64
-		var raw []byte
-		if err := s.Scan(&run, &stepID, &node, &raw, &ts); err != nil {
-			return nil, err
-		}
-		return object{"runId": run, "stepId": stepID, "nodeId": node, "outputs": json.RawMessage(raw), "finishedAt": stamp(ts)}, nil
-	}, id)
+	results, err := b.taskResults(id)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +100,39 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 		out["legacy"] = legacy
 	}
 	return out, nil
+}
+
+func (b *Board) taskRuns(id int64) ([]Run, error) {
+	return collect(b.db, runSQL+" WHERE r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?) ORDER BY r.created_at DESC,r.id DESC", scanRun, id)
+}
+
+// 一次执行可以关联多张卡片，单独追加的记录只归入指定任务。
+func (b *Board) taskResults(id int64) ([]object, error) {
+	return collect(b.db, `SELECT s.run_id,s.id,s.node_id,s.outputs_json,s.finished_at FROM steps s
+ JOIN run_tasks t ON t.run_id=s.run_id WHERE t.task_id=? AND s.outputs_json IS NOT NULL AND s.finished_at IS NOT NULL
+ AND (s.call_json IS NOT NULL OR EXISTS(SELECT 1 FROM run_logs l WHERE l.step_id=s.id AND l.kind='display')
+ OR json_extract(s.outputs_json,'$.noteTaskId')=t.task_id)
+ ORDER BY s.finished_at DESC,s.id DESC`, func(s scanner) (object, error) {
+		var run, node string
+		var stepID, ts int64
+		var raw []byte
+		if err := s.Scan(&run, &stepID, &node, &raw, &ts); err != nil {
+			return nil, err
+		}
+		return object{"runId": run, "stepId": stepID, "nodeId": node, "outputs": json.RawMessage(raw), "finishedAt": stamp(ts)}, nil
+	}, id)
+}
+
+func resultText(out object) string {
+	for _, key := range []string{"text", "raw", "diff", "path", "error"} {
+		if v, ok := out[key].(string); ok {
+			return v
+		}
+	}
+	if _, ok := out["stdout"]; ok {
+		return strings.TrimSpace(bp.Text(out["stdout"]) + "\n" + bp.Text(out["stderr"]))
+	}
+	return bp.Render(out)
 }
 
 type Filter struct {
@@ -250,7 +271,7 @@ func (b *Board) RunDetail(id string) (object, error) {
 		branch := object{"id": s.BranchID, "stepId": s.ID, "nodeId": s.NodeID, "phase": s.Phase}
 		kind := plan.Nodes[s.NodeID].Kind
 		if s.Phase == "waiting" {
-			branch["waitingFor"] = map[string]string{"ui.choose": "choice", "ui.input": "input", "join": "join"}[kind]
+			branch["waitingFor"] = map[string]string{"ui.choose": "choice", "ui.input": "input", "join": "join", "delay": "delay", "wait": "condition", "ui.buttons": "buttons", "ui.confirm": "confirm", "debug.break": "breakpoint"}[kind]
 		} else if s.Phase == "ready" && kind == "agent.call" {
 			branch["waitingFor"] = "agent"
 		}
@@ -273,7 +294,7 @@ func (b *Board) RunDetail(id string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return object{"run": r, "event": e, "steps": steps, "branches": branches, "joinCounts": counts, "unhandledStepIds": append([]int64{}, r.State.Unhandled...), "childEventIds": children, "retryIds": retries}, nil
+	return object{"localValues": r.State.Locals, "branchValues": r.State.Branches, "run": r, "event": e, "steps": steps, "branches": branches, "joinCounts": counts, "unhandledStepIds": append([]int64{}, r.State.Unhandled...), "childEventIds": children, "retryIds": retries}, nil
 }
 
 func (b *Board) StepDetail(run string, id int64) (object, error) {

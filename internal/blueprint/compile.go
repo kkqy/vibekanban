@@ -31,6 +31,9 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 		if v.ID == "" || vars[v.ID] || v.Name == "" || !c.Known(v.Type) {
 			issue("", v.ID, "请检查变量标识、名称和类型")
 		}
+		if !slices.Contains([]string{"", "blueprint", "run", "branch"}, v.Scope) {
+			issue("", v.ID, "未知变量作用域")
+		}
 		vars[v.ID] = true
 		if d := c.Check(v.Type, v.Initial, v.Name); d != nil {
 			issues = append(issues, *d)
@@ -60,7 +63,7 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			if err := c.Check(n.Str("type"), n.Config["value"]); err != nil {
 				issue(n.ID, "value", err.Error())
 			}
-		case "agent.call":
+		case "agent.call", "text.format":
 			if err := c.CheckFields(n.Fields("args"), true); err != nil {
 				issue(n.ID, "", err.Error())
 			}
@@ -74,7 +77,7 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 				name := Text(part["input"])
 				idx := slices.IndexFunc(n.Fields("args"), func(f Field) bool { return f.ID == name })
 				if idx < 0 {
-					issue(n.ID, "prompt", "提示词引用了未声明的输入 "+name)
+					issue(n.ID, "prompt", "模板引用了未声明的输入 "+name)
 					continue
 				}
 				if _, err := c.FieldType(n.Fields("args")[idx].Type, Decode[[]string](part["path"]), false); err != nil {
@@ -98,13 +101,13 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			if n.Str("serverId") == "" || n.Str("tool") == "" {
 				issue(n.ID, "", "请选择服务和工具")
 			}
+		case "project.command":
+			if n.Str("commandId") == "" {
+				issue(n.ID, "", "请选择项目命令")
+			}
 		case "agent.profile":
 			if n.Str("profileId") == "" {
 				issue(n.ID, "", "请选择代理配置")
-			}
-		case "math":
-			if !slices.Contains([]string{"add", "sub", "mul", "div"}, n.Str("op")) || !slices.Contains([]string{"int", "decimal"}, n.Str("type")) {
-				issue(n.ID, "", "请检查算术运算类型")
 			}
 		}
 		for _, pin := range d.Ports {

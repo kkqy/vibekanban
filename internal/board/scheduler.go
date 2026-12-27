@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
+	"maps"
+	"math"
+	"strings"
+	"time"
 
 	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
@@ -25,12 +28,26 @@ type work struct {
 	cancel  context.CancelFunc
 }
 
+// 断点挂起本次执行的后续步骤，已开始的外部调用仍可记录结果。
+const runnable = ` NOT EXISTS(SELECT 1 FROM interactions question JOIN steps paused ON paused.id=question.step_id
+ WHERE question.state='pending' AND paused.run_id=s.run_id AND json_extract(question.prompt_json,'$.kind')='breakpoint')`
+
 func (b *Board) schedule() {
-	for {
+	for b.ctx.Err() == nil {
+		var timer <-chan time.Time
+		var due sql.NullInt64
+		err := b.db.QueryRow("SELECT min(s.wake_at) FROM steps s WHERE s.phase='waiting' AND s.wake_at IS NOT NULL AND " + runnable).Scan(&due)
+		if err != nil {
+			log.Printf("查询等待时间失败 %v", err)
+		}
+		if due.Valid {
+			timer = time.After(time.Until(time.UnixMilli(due.Int64)))
+		}
 		select {
 		case <-b.ctx.Done():
 			return
 		case <-b.wake:
+		case <-timer:
 		}
 		for b.ctx.Err() == nil {
 			w, err := b.claim()
@@ -72,7 +89,7 @@ func (b *Board) claim() (*work, error) {
 	}
 	var after int64
 	for {
-		s, err := scanStep(tx.QueryRow(stepSQL+" WHERE s.phase='ready' AND s.id>? ORDER BY s.id LIMIT 1", after))
+		s, err := scanStep(tx.QueryRow(stepSQL+" WHERE (s.phase='ready' OR (s.phase='waiting' AND s.wake_at<=?)) AND s.id>? AND "+runnable+" ORDER BY s.id LIMIT 1", now(), after))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -97,7 +114,7 @@ func (b *Board) claim() (*work, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec("UPDATE steps SET phase='evaluating',started_at=? WHERE id=?", now(), s.ID); err != nil {
+		if _, err = tx.Exec("UPDATE steps SET phase='evaluating',started_at=coalesce(started_at,?) WHERE id=?", now(), s.ID); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec("UPDATE runs SET status='running' WHERE id=?", r.ID); err != nil {
@@ -147,6 +164,9 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 			case "project.description":
 				return p.Description, nil
 			case "variable.get":
+				if v, ok := w.plan.Graph.Variable(n.Str("variableId")); ok && v.Local() {
+					return w.run.localValue(v, w.step.BranchID), nil
+				}
 				v, err := variable(b.db, w.run.BlueprintID, n.Str("variableId"))
 				return v.Value, err
 			case "agent.default", "agent.profile":
@@ -162,24 +182,61 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 					return nil, errors.New("未找到项目任务")
 				}
 				return bp.Decode[object](t), nil
-			case "board.list":
-				list, err := cards(b.db, p.ID, in["includeArchived"] == true)
-				return bp.Decode[[]any](list), err
-			case "file.read":
-				path := bp.Text(in["path"])
-				if path == "" {
-					return nil, errors.New("未提供文件路径")
+			case "task.history", "task.results":
+				t, _ := in["task"].(object)
+				id := numberID(t["id"])
+				current, err := task(b.db, id)
+				if err != nil || current.ProjectID != p.ID {
+					return nil, errors.New("请选择当前项目的任务")
 				}
-				root, err := os.OpenRoot(p.Path)
+				values := []any{}
+				if n.Kind == "task.history" {
+					runs, err := b.taskRuns(id)
+					if err != nil {
+						return nil, err
+					}
+					for _, r := range runs {
+						values = append(values, object{"id": r.ID, "blueprintId": r.BlueprintID, "version": float64(r.Version), "status": r.Status, "eventId": r.EventID, "createdAt": r.CreatedAt, "finishedAt": r.FinishedAt})
+					}
+				} else {
+					list, err := b.taskResults(id)
+					if err != nil {
+						return nil, err
+					}
+					for _, result := range list {
+						record := bp.Decode[object](result)
+						out := record["outputs"].(object)
+						record["text"] = resultText(out)
+						files, _ := out["files"].([]any)
+						paths := []any{}
+						for _, file := range files {
+							if path, ok := file.(string); ok {
+								paths = append(paths, path)
+							}
+						}
+						record["files"] = paths
+						record["outputs"] = bp.Render(out)
+						values = append(values, record)
+					}
+				}
+				return values, nil
+			case "run.info":
+				r := w.run
+				e, err := scanEvent(b.db.QueryRow(eventSQL+" WHERE id=?", r.EventID))
 				if err != nil {
 					return nil, err
 				}
-				defer root.Close()
-				data, err := root.ReadFile(path)
-				if err != nil {
-					return nil, fmt.Errorf("读取 %s 失败 %w", path, err)
-				}
-				return string(data), nil
+				return object{"id": r.ID, "branchId": w.step.BranchID, "projectId": p.ID, "blueprintId": r.BlueprintID, "version": float64(r.Version), "createdAt": r.CreatedAt, "eventId": r.EventID, "event": e["kind"], "source": e["source"], "triggeredAt": e["createdAt"]}, nil
+			case "board.stats":
+				var todo, doing, done int
+				err := b.db.QueryRow(`SELECT count(*) FILTER(WHERE status='todo'),count(*) FILTER(WHERE status='doing'),count(*) FILTER(WHERE status='done')
+				 FROM cards WHERE project_id=? AND (archived_at IS NULL OR ?)`, p.ID, in["includeArchived"] == true).Scan(&todo, &doing, &done)
+				return object{"todo": float64(todo), "doing": float64(doing), "done": float64(done), "total": float64(todo + doing + done)}, err
+			case "board.list":
+				list, err := cards(b.db, p.ID, in["includeArchived"] == true)
+				return bp.Decode[[]any](list), err
+			case "file.read", "file.exists", "file.list", "file.search":
+				return readFiles(w.ctx, p.Path, n, in)
 			}
 			return nil, fmt.Errorf("不支持的读取节点 %s", n.Kind)
 		},
@@ -189,12 +246,34 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 func (b *Board) perform(w *work) {
 	var d *bp.Diagnostic
 	var out, call object
-	if w.step.InputPort != "item" {
+	delayDone := w.node.Kind == "delay" && w.step.WakeAt > 0
+	evaluate := w.step.InputPort != "item"
+	if !evaluate && w.node.Kind == "while" {
+		evaluate = !w.run.State.Loops[w.step.Context.Frames[0]].Break
+	}
+	if !delayDone && evaluate {
 		w.inputs, d = b.resolve(w)
 	}
-	external := w.node.Kind == "agent.call" || w.node.Kind == "mcp.call"
-	if d == nil && external && w.ctx.Err() == nil {
-		out, call, d = b.external(w)
+	external := false
+	exit := "next"
+	if d == nil && w.ctx.Err() == nil {
+		switch w.node.Kind {
+		case "agent.call", "mcp.call", "file.write", "file.append", "project.command":
+			external = true
+			out, call, d = b.external(w)
+			if w.node.Kind == "project.command" && d == nil && out["code"] != 0 {
+				exit = "notPassed"
+			}
+		case "git.status", "git.diff", "git.log":
+			external = true
+			ctx, cancel := context.WithTimeout(w.ctx, b.config.Timeout)
+			var err error
+			out, err = queryGit(ctx, w.project.Path, w.node.Kind, w.inputs.Values)
+			cancel()
+			if err != nil {
+				d = &bp.Diagnostic{Code: "git_failed", NodeID: w.node.ID, Message: err.Error()}
+			}
+		}
 	}
 	if w.ctx.Err() != nil {
 		return
@@ -215,8 +294,10 @@ func (b *Board) perform(w *work) {
 		if call != nil {
 			details = encode(call)
 		}
-		if _, err = tx.Exec("UPDATE steps SET inputs_json=?,call_json=? WHERE id=?", encode(w.inputs), details, s.ID); err != nil {
-			return err
+		if !delayDone {
+			if _, err = tx.Exec("UPDATE steps SET inputs_json=?,call_json=? WHERE id=?", encode(w.inputs), details, s.ID); err != nil {
+				return err
+			}
 		}
 		if external && w.turn.Reply != "" && out["sessionId"] != nil {
 			_, err = tx.Exec("INSERT INTO agent_sessions(id,project_id,provider,parent_id,step_id,context_json,created_at) VALUES(?,?,'api',?,?,?,?)", out["sessionId"], w.project.ID, optional(bp.Text(w.inputs.Values["sessionId"])), s.ID, encode(w.turn), now())
@@ -225,7 +306,15 @@ func (b *Board) perform(w *work) {
 			}
 		}
 		if d != nil || external {
-			err = r.advance(tx, w.plan, s, out, "next", d)
+			if s.InputPort == "item" {
+				key := s.Context.Frames[0]
+				// 条件失败时从循环外走失败出口，无后继时保留帧供原位置重试。
+				s.Context = r.State.Loops[key].Base
+				if _, handled := w.plan.Next[bp.Endpoint{s.NodeID, "fail"}]; handled {
+					delete(r.State.Loops, key)
+				}
+			}
+			err = r.advance(tx, w.plan, s, out, exit, d)
 		} else {
 			err = b.local(tx, &r, w)
 		}
@@ -254,6 +343,24 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 			return err
 		}
 		out = result
+	case "task.note":
+		t, _ := in["task"].(object)
+		id := numberID(t["id"])
+		v, err := task(tx, id)
+		if err != nil || v.ProjectID != r.ProjectID {
+			return errors.New("请选择当前项目的任务")
+		}
+		if strings.TrimSpace(bp.Text(in["text"])) == "" && len(bp.Decode[[]string](in["files"])) == 0 {
+			return errors.New("请填写记录或关联文件")
+		}
+		if _, err = tx.Exec("INSERT OR IGNORE INTO run_tasks VALUES(?,?)", r.ID, id); err != nil {
+			return err
+		}
+		out["noteTaskId"], out["text"] = id, bp.Text(in["text"])
+		out["files"] = []string{}
+		if in["files"] != nil {
+			out["files"] = in["files"]
+		}
 	case "task.create", "task.edit", "task.delete", "task.archive", "task.restore":
 		var id int64
 		if n.Kind != "task.create" {
@@ -286,25 +393,43 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 			out["task"] = e["before"]
 		}
 	case "variable.set":
-		v, err := writeVariable(tx, p, r.BlueprintID, n.Str("variableId"), n.Path(), in["value"])
-		if err != nil {
-			return err
+		v, _ := p.Graph.Variable(n.Str("variableId"))
+		if v.Local() {
+			value, err := r.assignLocal(p, v, s.BranchID, n.Path(), in["value"])
+			if err != nil {
+				return err
+			}
+			out["value"] = value
+		} else {
+			value, err := writeVariable(tx, p, r.BlueprintID, v.ID, n.Path(), in["value"])
+			if err != nil {
+				return err
+			}
+			out["value"] = value.Value
 		}
-		out["value"] = v.Value
 	case "operation.emit":
 		op, ok := p.Catalog.Operation(n.Str("operationId"))
-		if !ok || op.Target != "project" {
-			return errors.New("没有可触发的项目操作")
+		if !ok {
+			return errors.New("没有可触发的操作")
 		}
-		d, err := b.emit(tx, r.ProjectID, op, 0, in, origin)
+		var tid int64
+		if op.Target == "task" {
+			t, _ := in["task"].(object)
+			tid = numberID(t["id"])
+			in = maps.Clone(in)
+			delete(in, "task")
+		}
+		d, err := b.emit(tx, r.ProjectID, op, tid, in, origin)
 		if err != nil {
 			return err
 		}
 		out["eventId"] = d.EventID
+	case "switch":
+		exit = n.Choice(p.Catalog, in["key"])
 	case "branch":
-		flag, ok := in["condition"].(bool)
-		if !ok {
-			return errors.New("未提供判断条件")
+		flag, err := n.Decide(in)
+		if err != nil {
+			return err
 		}
 		exit = "no"
 		if flag {
@@ -314,18 +439,114 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		return r.fork(tx, p, s)
 	case "join":
 		return r.join(tx, p, s)
-	case "foreach":
-		items, ok := in["items"].([]any)
-		if !ok && s.InputPort != "item" {
-			return errors.New("未提供遍历数组")
+	case "foreach", "for", "while":
+		return r.iterate(tx, p, s, in)
+	case "break", "continue":
+		if len(s.Context.Frames) == 0 {
+			return errors.New("当前步骤不在循环内")
 		}
-		return r.iterate(tx, p, s, items)
-	case "ui.show":
-		out["text"] = in["text"]
-		if _, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'display',?,?)", s.ID, in["text"], now()); err != nil {
+		if n.Kind == "break" {
+			for _, key := range s.Context.Frames {
+				r.State.Loops[key].Break = true
+			}
+		}
+		exit = ""
+	case "delay", "wait":
+		if n.Kind == "delay" && s.WakeAt > 0 {
+			break
+		}
+		seconds, has := in["seconds"].(float64)
+		if n.Kind == "wait" {
+			ready, ok := in["condition"].(bool)
+			if !ok {
+				return errors.New("未提供等待条件")
+			}
+			if ready {
+				break
+			}
+			seconds, has = in["interval"].(float64)
+			if !has || seconds <= 0 {
+				return errors.New("检查间隔需要大于零")
+			}
+		}
+		if !has || seconds < 0 {
+			return errors.New("请指定非负的延时秒数")
+		}
+		if seconds > 0 {
+			due := now() + int64(math.Ceil(seconds*1000))
+			_, err := tx.Exec("UPDATE steps SET phase='waiting',wake_at=? WHERE id=?", due, s.ID)
 			return err
 		}
-	case "ui.input", "ui.choose":
+	case "gate", "once":
+		if r.State.Flags == nil {
+			r.State.Flags = map[string]bool{}
+		}
+		flag, set := r.State.Flags[n.ID]
+		if !set && n.Kind == "gate" {
+			flag = n.Config["open"] == true
+		}
+		switch s.InputPort {
+		case "reset":
+			flag, exit = false, "reset"
+		case "open":
+			flag, exit = true, "changed"
+		case "close":
+			flag, exit = false, "changed"
+		case "toggle":
+			flag, exit = !flag, "changed"
+		case "in":
+			if n.Kind == "once" {
+				if flag {
+					exit = "skipped"
+				}
+				flag = true
+			} else if !flag {
+				exit = "closed"
+			}
+		}
+		r.State.Flags[n.ID] = flag
+		if n.Kind == "gate" {
+			out["open"] = flag
+		}
+	case "end":
+		exit = ""
+		out["reason"] = in["reason"]
+		if n.Config["failed"] == true {
+			reason := bp.Text(in["reason"])
+			if reason == "" {
+				reason = "分支以失败结束"
+			}
+			return r.advance(tx, p, s, out, "", &bp.Diagnostic{Code: "end_failed", Message: reason})
+		}
+	case "debug.error":
+		return r.advance(tx, p, s, out, "", &bp.Diagnostic{Code: "explicit_error", Message: bp.Text(in["message"])})
+	case "debug.log":
+		value, ok := in["value"]
+		text := "未提供"
+		if ok {
+			text = bp.Render(value)
+			out["value"] = value
+		}
+		if label := bp.Text(in["label"]); label != "" {
+			text = label + " · " + text
+		}
+		if _, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'debug',?,?)", s.ID, text, now()); err != nil {
+			return err
+		}
+	case "ui.diff":
+		out["comparison"] = in
+		if _, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'display',?,?)", s.ID, bp.Text(in["title"]), now()); err != nil {
+			return err
+		}
+	case "ui.show":
+		out["text"] = bp.Text(in["text"])
+		if n.Str("format") == "plain" {
+			out["format"] = "plain"
+		}
+		if _, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'display',?,?)", s.ID, out["text"], now()); err != nil {
+			return err
+		}
+	case "ui.input", "ui.choose", "ui.confirm", "ui.buttons", "debug.break":
 		return createRequest(tx, w)
 	default:
 		return fmt.Errorf("无法执行 %s", n.Kind)

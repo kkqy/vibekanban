@@ -9,8 +9,8 @@
 | 字段 | 约定 |
 | --- | --- |
 | `format` | 此版为整数 1 |
-| `variables[]` | `id, name, type, initial`。当前值从变量接口单独读取 |
-| `nodes[]` | `id, kind, at:[x,y]`，可带 `label, config, inputs`。`kind` 选定节点定义，`config` 决定动态引脚，`inputs` 按引脚 ID 覆盖缺省取值规则 |
+| `variables[]` | `id, name, type, initial, scope`。变量接口提供共享值，执行详情提供局部值 |
+| `nodes[]` | `id, kind, at:[x,y]`，可带 `label, config, inputs, expand`。`kind` 选定节点定义，`config` 决定动态引脚，`inputs` 按引脚 ID 覆盖缺省取值规则 |
 | `edges[]` | `kind` 为 `exec` 或 `data`，`from`、`to` 都是 `[节点ID,引脚ID]`。方向由端点位置确定，同一节点的输入和输出可同名 |
 | `groups[]` | `id, name, members`。成员节点仍可见，移动分组时一起修改坐标 |
 | `composites[]` | `id, name, members, ports`。每个外部引脚记录 `id, name, direction, kind, targets, hidden`，合并输入另存 `rule`。`targets` 指向实际节点及引脚 |
@@ -45,11 +45,13 @@
 
 ## 节点目录
 
+[节点使用指南](nodes.md)覆盖选择、数组与文本、项目命令、Git 查询、循环、交互和调试。以下记录基础接口约定。
+
 `internal/blueprint` 提供一份节点目录，描述种类、固定引脚、动态引脚生成规则和编辑控件。编辑器从接口获取它，服务端按同一份定义编译。下表中 `T` 表示在添加节点或首次接线时确定的类型。普通动作默认有 `in → next`，可能失败的动作另有 `fail` 与文本 `error`。未写明固定默认的数据输入按允许省略生成，消费时按上节处理。
 
 | 种类与标识 | 配置、数据和执行语义 |
 | --- | --- |
-| 事件 `event.task` | `config.event` 选[任务事件](data.md#项目与任务写入)。输出 `source:enum:source, before:task, after:task` 以及执行 `next` |
+| 事件 `event.task` | `config.event` 选[任务事件](data.md#项目与任务写入)。`source, beforeStatus, status` 分别按来源、变更前后状态过滤，留空不限，删除时用删除前状态。输出 `source:enum:source, before:task, after:task` 以及执行 `next` |
 | 事件 `event.operation` | `operationId` 选择项目内操作。输出各参数 ID 和 `next`，任务操作另有 `task`。一个入口对应一次独立执行 |
 | 常量 `constant`、变量 `variable.get` | 前者配置 `type, value`，后者配置 `variableId`。各输出 `value:T` |
 | 函数 `project.name / project.path / project.description` | 返回触发图所属项目的一项信息，输出 `value:text` |
@@ -57,11 +59,11 @@
 | 函数 `file.read / board.list / task.get` | 分别按项目相对 `path` 读文本、按 `includeArchived` 默认假读有序任务数组、按 `id` 重读一张任务。均输出 `value` |
 | 函数 `field / struct.make` | `of, path` 从 `value` 逐层取字段，输出 `value`。构造函数按选定结构体字段 ID 取参，输出完整对象 |
 | 函数 `equals / and / or / not` | 前三者取 `left, right`，等值要求同一 `type`，逻辑运算要求布尔。取反用 `value`，输出均为 `value:bool` |
-| 函数 `math / convert` | `op` 选加减乘除，使用 `left, right`，或指定源和目标类型转换 `value`。输出 `value`，除零或无法转换定位在本函数 |
-| 函数 `array.filter / array.at / array.count` | `items:T[]` 按字段路径等值筛选、按零基 `index` 取项或计数。输出 `value` 分别为 `T[]`、`T`、`int`。越界报告下标 |
+| 函数 `math / convert` | `op` 选择单目或双目数值运算，使用 `left, right`，或指定源和目标类型转换 `value`。输出 `value`，除零或无法转换定位在本函数 |
+| 函数 `array.filter / array.at / array.count` | `items:T[]` 按字段路径或条件组筛选、按零基 `index` 取项或计数。输出 `value` 分别为 `T[]`、`T`、`int`。越界报告下标 |
 | 动作 `task.create / task.edit` | 创建取 `title, content, status`，内容默认空、状态默认 `todo`。编辑额外取 `task`，只写传入字段。均输出 `task` |
 | 动作 `task.archive / task.restore / task.delete` | 取目标 `task`，输出归档或恢复后的任务，删除输出删除前的任务。均走统一任务用例 |
-| 动作 `operation.emit` | 按 `operationId` 选择当前项目的项目操作，参数 ID 各生一个输入。输出 `eventId:text`。分发提交后走 `next` |
+| 动作 `operation.emit` | 按 `operationId` 选择项目或任务操作。任务操作有 `task` 输入，每个参数 ID 对应一个输入。输出 `eventId:text`。分发提交后走 `next` |
 | 动作 `variable.set` | 选定 `variableId, path`，新值接 `value`，输出 `value` 始终是该变量写入后的完整类型 |
 | 动作 `branch / fork / join / foreach` | 判断输入 `condition` 走 `yes/no`。并发按 `outputs` 列表分路。WaitGroup 用 `count` 个输入 `in0…inN-1`、一个 `next`。遍历按 `itemType` 接 `items`，走 `body/done`，体内输出 `item,index`。见[分支规则](runtime.md#并发与汇合) |
 | 动作 `agent.call / mcp.call` | `args, template, outputs` 或服务及工具签名产生动态引脚。见[调用契约](agents.md) |
@@ -75,11 +77,20 @@
 4. 每个动作到达时新建求值上下文。只沿这个动作需要的输入递归求值。同一个函数节点在这次取参期按节点 ID 缓存一次。不同动作、遍历的下一项、重试各自重新计算。空文件返回 `""`。读取失败在函数上记录路径与原因，在消费动作标记「取参失败」，动作主体不运行，可从消费动作的失败出口继续。
 5. 常量来自当前执行所用版本。变量、项目属性、配置和看板取当前值。事件和已执行动作从本路径引用的步骤读取不可变输出。任何数据线都不主动调度动作。
 
+### 动态引脚和条件
+
+- `expand` 的元素为 `{"id":"cardTitle","port":"after","path":["title"]}`。引脚类型按字段逐级推导，边的来源为 `[节点ID,"cardTitle"]`，在读取时取原始输出中的字段。重命名和修改未展开的其他字段不改变该引脚。
+- `switch / pick` 的 `keyType` 是枚举、文本或整数。枚举由定义生成成员，其他类型配置 `cases`，每一项含 `id, name, value`。每项引脚为 `case.成员ID`，另有 `other`。`select / pick / coalesce` 只求需要的参数。
+- `branch / array.filter / array.find` 的 `conditions` 每项含 `id, op, path`，判断还指定左值 `type`。`logic` 为 `all` 或 `any`。判断生成 `ID.left`，数组使用当前项，二者都生成 `ID.right`。比较值按字段类型连线。未配置条件组时兼容单逻辑输入和原有等值筛选。
+- `fork.outputs` 记录分支 ID 顺序，`names` 按分支 ID 指定名称。`ui.buttons.buttons` 的每项有 `id, name`，对应出口为 `button.按钮ID`，另有 `cancel`。
+
 ### 变量与属性赋值
+
+作用范围 `scope` 为 `blueprint`、`run` 或 `branch`，缺省按蓝图共享。后两者存放在执行检查点。并发从当前分支复制局部变量，汇合创建的新分支使用声明初始值。属性赋值只复制修改路径上的对象，不改变旧步骤、同级分支或版本声明。
 
 编辑器根据变量声明生成「读」「整值赋值」和可写属性菜单，插入时只保存用户选中的节点。整体赋值路径为 `[]`，代理模型为 `["model"]`，嵌套属性可为 `["reviewer","model"]`。结构体按定义递归，数组字段整体替换，任务只允许改标题、内容、状态等业务字段，任务身份和时间只读。读取属性使用 `field`，不为每个属性实现一个执行器。
 
-手工修改与节点执行调用同一[写入事务](data.md#事务边界)。任务变量的变更留在变量中，须显式执行 `task.edit` 才更新看板。变量在第一次生效时初始化，禁用、重启、编辑初始值都不覆盖当前值。恢复初始值按当前生效声明重写。待生效版的新变量只预览初始值。
+手工修改与节点执行调用同一[写入事务](data.md#事务边界)。任务变量的变更留在变量中，须显式执行 `task.edit` 才更新看板。共享变量在第一次生效时初始化，禁用、重启、编辑初始值都不覆盖当前值。恢复初始值按当前生效声明重写。待生效版的新变量只预览初始值。
 
 ### 操作签名与模板
 
@@ -96,15 +107,16 @@
 
 ## 可复用的联调样例
 
-[联调目录](examples/catalog.json)给出三种自定义类型和三项操作。`status, source, provider` 由引擎内置。开发和盘点图随新项目安装，切换模型与并行审查图仅用于联调。
+[联调目录](examples/catalog.json)给出三种自定义类型和三项操作。`status, source, provider` 由引擎内置。开发和盘点图随新项目安装，交付验收、切换模型与并行审查图仅用于联调。
 
-1. 测试库按目录中的 ID 装入定义，四份文件均可直接作为 `graph` 字段。通过 HTTP 联调时，先从项目目录取得已安装的定义，依次创建缺少的枚举、结构体和操作，保留响应中的 ID。
+1. 测试库按目录中的 ID 装入定义，五份文件均可直接作为 `graph` 字段。通过 HTTP 联调时，先从项目目录取得已安装的定义，依次创建缺少的枚举、结构体和操作，保留响应中的 ID。
 2. 例如服务端分配 `verdict → t9`、`review → op7` 时，将该项目中所有 `enum:verdict` 替换为 `enum:t9`，将入口 `operationId` 改为 `op7`。同理映射 `struct:suggestion[]` 和字段类型，图内部节点、变量及参数 ID 保持原值。
 3. 先调用校验接口，再新建图或保存到现有模板。已有开发模板时更新该图，避免误装两份同时监听的开发图。
 
 | 图 | 测试输入 | 应观察的效果 |
 | --- | --- | --- |
 | [默认开发](examples/default-development.json) | `task.added`，来源 `user`，新任务 `todo`，代理返回 `{"complete":false,"report":"待确认导出范围"}` | `doing → todo`，展示说明。改来源为 `blueprint` 时止于判断，不调用代理 |
+| [交付验收](examples/delivery.json) | 手动把进行中的任务移到已完成 | 通过后保留内容并追加记录，退回时移至进行中，稍后提醒在一分钟后重新请求选择 |
 | [切换审查模型](examples/review-agent.json) | 执行 `switchModel`，提供 `{"modelName":"review-b"}` | 先整值赋值再改模型，`review` 使用 `patch.value`，原指令和列表不变，原常量仍为空模型 |
 | [项目盘点](examples/inventory.json) | 执行 `inventory`，指定需求路径和代理。模拟回复包含两项 `implemented` 和一项 `planned` | 顺序创建两张已完成和一张未完成卡，每张各发一次添加事件。两个数组均空时不创建 |
 | [并行审查](examples/parallel-review.json) | 在任务 42 触发 `review`，先返回检查要点，再分别给出测试、代码审查结果。汇总返回三条建议 | 汇合一次，提交下标 0、2 后按原顺序建两张卡。跳过测试时通过显式连线到达第一路，取消时不建卡 |

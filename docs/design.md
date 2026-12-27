@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 统一概念 | [领域词汇](../CONTEXT.md) · [产品验收](prd.md#12-验收示例) | [49 个场景与工程验收](design/acceptance.md) · [本地联调记录](design/acceptance.md#本地联调记录) |
 | 存储和升级 | [实体、事务、迁移与回退](design/data.md) | [SQLite 运行表](design/schema.sql) |
-| 蓝图编译和编辑 | [类型、引脚、节点目录与组合](design/graph.md) | [默认开发](design/examples/default-development.json) · [切换审查模型](design/examples/review-agent.json) · [项目盘点](design/examples/inventory.json) · [并行审查](design/examples/parallel-review.json) |
+| 蓝图编译和编辑 | [节点使用指南](design/nodes.md) · [类型、引脚、节点目录与组合](design/graph.md) | [默认开发](design/examples/default-development.json) · [切换审查模型](design/examples/review-agent.json) · [项目盘点](design/examples/inventory.json) · [并行审查](design/examples/parallel-review.json) · [交付验收](design/examples/delivery.json) |
 | 执行引擎 | [调度、汇合、交互、恢复与版本](design/runtime.md) | [执行验收](design/acceptance.md#交互执行与恢复) |
 | 代理和工具 | [调用、输出、会话与扩展](design/agents.md) | [代理验收](design/acceptance.md#agent-调用与扩展) |
 | HTTP 与 Web | [接口用法、页面和交互](design/web.md) | [OpenAPI 3.1 契约](design/openapi.yaml) |
@@ -89,7 +89,7 @@ flowchart LR
 | M1 数据与手工看板 | 固定契约，落地表与迁移、项目管理、三列看板、独立归档、时间规则和历史读取。先让分发器在无监听时正常返回 | 新旧库都能启动，旧任务数量及原日志可核对。所有蓝图停用也能完整管理任务 |
 | M2 第一条自动化 | 接 M1。实现图编译、事件匹配、版本指针、调用记录、调度、条件、任务动作、展示和代理接口。直接装载默认开发图 | 模拟代理分别返回真、假、格式错误和启动错误。通过上方链路及停用、重复入口、排队与切版测试 |
 | M3 编排与协作 | 接 M2。增加项目类型与操作、变量、组合、分支、遍历、汇合、交互、停止重试和重启恢复。同步实现代理适配与扩展 | 运行盘点、切换模型、并行审查及拆分子任务。逐步重启后保留请求、变量、已到达信号和结果 |
-| M4 可视化闭环 | 契约确定后可并行做表单、节点面板和画布。接 M2、M3 实现保存、实时状态、版本标识、历史回看和关联跳转 | 只用界面重新搭建四份样例，折叠、复制、改名、保存重开后仍可执行。49 个验收场景全部通过 |
+| M4 可视化闭环 | 契约确定后可并行做表单、节点面板和画布。接 M2、M3 实现保存、实时状态、版本标识、历史回看和关联跳转 | 只用界面重新搭建五份样例，折叠、复制、改名、保存重开后仍可执行。49 个验收场景全部通过 |
 | M5 升级和发行 | 接 M4。切换入口、移除旧调度写路径，更新说明、镜像构建和 CI，演练升级、回退 | 旧库只迁移一次，升级不调用代理。可执行文件、AppImage、Compose 都能离线加载画布并完成同一条模拟链路 |
 
 ## 发布与运维约束

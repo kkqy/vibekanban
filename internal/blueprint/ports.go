@@ -29,6 +29,28 @@ var Events = map[string]string{
 	"task.archived": "任务归档", "task.restored": "任务恢复", "task.deleted": "任务删除",
 }
 var Names = map[string]string{
+	"while": "条件循环", "for": "次数循环", "break": "跳出循环",
+	"continue": "继续循环", "delay": "延时", "wait": "等待条件",
+	"once": "执行一次", "gate": "开关", "end": "主动结束",
+	"ui.confirm": "请求确认", "ui.buttons": "自定义按钮", "ui.diff": "展示差异",
+	"debug.log": "输出调试信息", "debug.break": "断点", "debug.error": "主动报错",
+	"task.history": "获取任务执行记录", "task.results": "获取任务成果", "task.note": "追加任务记录",
+	"board.stats": "获取项目任务统计", "run.info": "获取当前执行信息", "file.list": "获取项目文件列表",
+	"file.exists": "文件是否存在", "file.search": "搜索项目文件", "file.write": "写入文件",
+	"file.append": "追加文件", "git.status": "获取 Git 状态", "git.diff": "获取 Git 差异",
+	"git.log": "获取提交记录", "project.command": "执行项目命令",
+	"compare": "比较", "provided": "是否提供", "empty": "是否为空",
+	"between": "范围判断", "select": "条件选择", "pick": "多路选择",
+	"coalesce": "取首个有效值", "switch": "多路分支", "text.format": "格式化文本",
+	"text.concat": "拼接文本", "text.split": "拆分文本", "text.join": "合并文本数组",
+	"text.contains": "包含文本", "text.replace": "替换文本", "text.slice": "截取文本",
+	"text.length": "文本长度", "text.trim": "去除首尾空白", "text.match": "正则匹配",
+	"array.make": "构造数组", "array.append": "追加元素", "array.merge": "合并数组",
+	"array.remove": "移除元素", "array.contains": "数组包含", "array.find": "查找元素",
+	"array.unique": "数组去重", "array.sort": "数组排序", "array.slice": "数组切片",
+	"array.project": "提取属性", "array.diff": "数组差集", "array.intersect": "数组交集",
+	"random": "随机数", "time.now": "当前时间", "time.format": "格式化时间",
+	"time.diff": "时间差", "time.add": "时间加减",
 	"event.task": "任务事件", "event.operation": "操作事件",
 	"constant": "常量", "variable.get": "读取变量", "variable.set": "写入变量",
 	"project.name": "获取项目名称", "project.path": "获取项目路径", "project.description": "获取项目说明",
@@ -37,7 +59,7 @@ var Names = map[string]string{
 	"field": "读取属性", "struct.make": "构造结构体", "equals": "相等", "and": "并且", "or": "或者", "not": "取反", "math": "算术运算", "convert": "转换类型",
 	"array.filter": "筛选数组", "array.at": "取数组项", "array.count": "数组计数",
 	"task.create": "创建任务", "task.edit": "编辑任务", "task.archive": "归档任务", "task.restore": "恢复任务", "task.delete": "删除任务",
-	"operation.emit": "触发项目操作", "branch": "判断", "fork": "并发", "join": "WaitGroup 汇合", "foreach": "遍历数组",
+	"operation.emit": "触发操作", "branch": "判断", "fork": "并发", "join": "WaitGroup 汇合", "foreach": "遍历数组",
 	"agent.call": "调用 Agent", "mcp.call": "调用 MCP 工具", "ui.show": "展示信息", "ui.input": "请求输入", "ui.choose": "请求选择",
 }
 
@@ -45,10 +67,21 @@ func Library() []Descriptor {
 	list := []Descriptor{}
 	for kind := range Names {
 		n := Node{Kind: kind, Config: Values{
-			"type": "text", "of": "task", "path": []string{"title"}, "itemType": "task", "count": float64(2), "outputs": []string{"a", "b"},
+			"type": "text", "of": "task", "path": []string{"title"}, "itemType": "task",
+			"count": 2, "keyType": "enum:status",
 		}}
-		if kind == "math" {
+		switch kind {
+		case "fork":
+			n.Config["outputs"] = []string{"a", "b"}
+		case "ui.buttons":
+			n.Config["buttons"] = []Member{{ID: "first", Name: "选项一"}, {ID: "second", Name: "选项二"}}
+		case "compare":
+			n.Config["op"] = "eq"
+		case "math", "between", "random":
 			n.Config["type"] = "decimal"
+			n.Config["op"] = "add"
+		case "struct.make":
+			n.Config["type"] = "agent"
 		}
 		d, _ := Describe(n, Graph{}, Catalog{})
 		if d.Name == "" {
@@ -92,6 +125,25 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 	value := func(typ string) { output("value", "值", typ) }
 	typ := n.Str("type")
 	item := n.Str("itemType")
+	conditions := Decode[[]Condition](n.Config["conditions"])
+	conditionPins := func() error {
+		for i, test := range conditions {
+			origin := item
+			if n.Kind == "branch" {
+				origin = test.Type
+				input(test.ID+".left", fmt.Sprintf("条件 %d 左值", i+1), origin)
+			}
+			t, e := c.FieldType(origin, test.Path, false)
+			if e != nil {
+				return e
+			}
+			if test.ID == "" || !validComparison(t, test.Op) {
+				return fmt.Errorf("请检查第 %d 个条件的字段及比较方式", i+1)
+			}
+			input(test.ID+".right", fmt.Sprintf("条件 %d 比较值", i+1), t)
+		}
+		return nil
+	}
 	switch n.Kind {
 	case "event.task":
 		d.Category = "event"
@@ -100,6 +152,15 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			return d, fmt.Errorf("请选择任务事件")
 		}
 		d.Name = Events[n.Str("event")]
+		for _, field := range []string{"source", "status", "beforeStatus"} {
+			t := "enum:status"
+			if field == "source" {
+				t = "enum:source"
+			}
+			if filter := n.Str(field); filter != "" && c.Check(t, filter) != nil {
+				return d, fmt.Errorf("请检查任务事件过滤条件")
+			}
+		}
 		output("source", "来源", "enum:source")
 		output("before", "变更前", "task")
 		output("after", "变更后", "task")
@@ -113,7 +174,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			exec("out", "next", "继续")
 		}
 		op, ok := c.Operation(n.Str("operationId"))
-		if !ok || emit && op.Target != "project" {
+		if !ok {
 			return d, fmt.Errorf("请选择当前项目的操作")
 		}
 		d.Name = op.Name
@@ -122,7 +183,11 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			output("eventId", "事件标识", "text")
 		}
 		if op.Target == "task" {
-			output("task", "目标任务", "task")
+			if emit {
+				input("task", "目标任务", "task")
+			} else {
+				output("task", "目标任务", "task")
+			}
 		}
 		for _, f := range op.Params {
 			if emit {
@@ -171,6 +236,76 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		value("text")
 	case "agent.default", "agent.profile":
 		value("agent")
+	case "task.history", "task.results":
+		input("task", "目标任务", "task")
+		if n.Kind == "task.history" {
+			value("struct:taskRun[]")
+		} else {
+			value("struct:taskResult[]")
+		}
+	case "task.note":
+		action()
+		success()
+		input("task", "目标任务", "task")
+		input("text", "记录内容", "text")
+		input("files", "关联文件", "text[]")
+		output("text", "记录内容", "text")
+		output("files", "关联文件", "text[]")
+	case "board.stats":
+		input("includeArchived", "包含归档", "bool", false)
+		value("struct:boardStats")
+	case "run.info":
+		value("struct:runInfo")
+	case "file.list", "file.search":
+		input("directory", "目录", "text", ".")
+		input("pattern", "文件名模式", "text", "*")
+		input("recursive", "包含子目录", "bool", true)
+		if n.Kind == "file.search" {
+			input("query", "搜索文本", "text")
+			input("caseSensitive", "区分大小写", "bool", true)
+		}
+		value("text[]")
+	case "file.exists":
+		input("path", "相对路径", "text")
+		value("bool")
+	case "file.write", "file.append":
+		action()
+		success()
+		input("path", "相对路径", "text")
+		input("text", "内容", "text")
+		output("path", "文件路径", "text")
+		output("bytes", "写入字节数", "int")
+	case "git.status":
+		action()
+		success()
+		output("branch", "当前分支", "text")
+		output("clean", "无变更", "bool")
+		output("files", "变更文件", "text[]")
+		output("staged", "已暂存", "text[]")
+		output("unstaged", "未暂存", "text[]")
+		output("untracked", "未跟踪", "text[]")
+	case "git.diff":
+		action()
+		success()
+		input("from", "起始版本", "text")
+		input("to", "结束版本", "text")
+		input("staged", "仅暂存区", "bool", false)
+		input("path", "文件路径", "text")
+		output("diff", "差异", "text")
+	case "git.log":
+		action()
+		success()
+		input("count", "提交数量", "int", float64(10))
+		input("path", "文件路径", "text")
+		output("entries", "提交记录", "text[]")
+		output("text", "提交摘要", "text")
+	case "project.command":
+		action()
+		exec("out", "next", "通过")
+		exec("out", "notPassed", "未通过")
+		output("code", "退出码", "int")
+		output("stdout", "标准输出", "text")
+		output("stderr", "错误输出", "text")
 	case "file.read":
 		input("path", "相对路径", "text")
 		value("text")
@@ -197,39 +332,206 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			input(f.ID, f.Name, f.Type)
 		}
 		value(typ)
-	case "equals", "and", "or", "math":
+
+	case "equals", "compare", "and", "or":
 		if n.Kind == "and" || n.Kind == "or" {
 			typ = "bool"
 		}
+		if n.Kind == "compare" && !validComparison(typ, n.Str("op")) {
+			return d, fmt.Errorf("该类型不支持所选比较方式")
+		}
 		input("left", "左值", typ)
 		input("right", "右值", typ)
-		if n.Kind == "math" {
-			value(typ)
-		} else {
-			value("bool")
-		}
+		value("bool")
 	case "not":
 		input("value", "输入", "bool")
 		value("bool")
+	case "provided", "empty":
+		if n.Kind == "empty" && typ != "text" && !strings.HasSuffix(typ, "[]") {
+			return d, fmt.Errorf("请选择文本或数组")
+		}
+		input("value", "输入", typ)
+		value("bool")
+	case "between", "random":
+		if !slices.Contains([]string{"int", "decimal"}, typ) {
+			return d, fmt.Errorf("请选择数值类型")
+		}
+		if n.Kind == "between" {
+			input("value", "输入", typ)
+			value("bool")
+		} else {
+			value(typ)
+		}
+		input("min", "下限", typ, float64(0))
+		input("max", "上限", typ, float64(100))
+	case "select":
+		input("condition", "条件", "bool")
+		input("yes", "为真时", typ)
+		input("no", "为假时", typ)
+		value(typ)
+	case "pick", "switch":
+		actionNode := n.Kind == "switch"
+		if actionNode {
+			action()
+		}
+		input("key", "匹配值", n.Str("keyType"))
+		cases, err := n.Cases(c)
+		if err != nil {
+			return d, err
+		}
+		for _, m := range cases {
+			if actionNode {
+				exec("out", "case."+m.ID, m.Name)
+			} else {
+				input("case."+m.ID, m.Name, typ)
+			}
+		}
+		if actionNode {
+			exec("out", "other", "其他")
+		} else {
+			input("other", "其他", typ)
+			value(typ)
+		}
+	case "coalesce", "array.make", "array.merge", "text.concat":
+		count := Decode[int](n.Config["count"])
+		if count < 1 {
+			return d, fmt.Errorf("至少需要一个输入")
+		}
+		inType := typ
+		switch n.Kind {
+		case "array.make":
+			inType, typ = item, item+"[]"
+		case "array.merge":
+			inType, typ = item+"[]", item+"[]"
+		case "text.concat":
+			inType, typ = "text", "text"
+			input("separator", "分隔符", "text", "")
+		}
+		for i := range count {
+			input(fmt.Sprintf("item%d", i), fmt.Sprintf("输入 %d", i+1), inType)
+		}
+		value(typ)
+	case "math":
+		if !slices.Contains([]string{"int", "decimal"}, typ) {
+			return d, fmt.Errorf("请选择数值类型")
+		}
+		input("left", "左值", typ)
+		switch n.Str("op") {
+		case "abs", "round", "floor", "ceil", "trunc":
+			d.Ports[0].Name = "数值"
+		case "add", "sub", "mul", "div", "mod", "pow", "min", "max":
+			input("right", "右值", typ)
+		default:
+			return d, fmt.Errorf("请检查算术运算类型")
+		}
+		value(typ)
 	case "convert":
 		input("value", "输入", n.Str("of"))
 		value(typ)
-	case "array.at", "array.count", "array.filter":
-		input("items", "数组", item+"[]")
+	case "text.format":
+		for _, f := range n.Fields("args") {
+			param(f)
+		}
+		value("text")
+	case "text.join":
+		input("items", "文本数组", "text[]")
+		input("separator", "分隔符", "text", "\n")
+		value("text")
+	case "text.trim", "text.split", "text.contains", "text.replace", "text.slice", "text.length", "text.match":
+		input("text", "文本", "text")
 		switch n.Kind {
+		case "text.trim":
+			value("text")
+		case "text.split":
+			input("separator", "分隔符", "text", "\n")
+			value("text[]")
+		case "text.contains":
+			input("part", "查找内容", "text")
+			value("bool")
+		case "text.replace":
+			input("old", "查找内容", "text")
+			input("new", "替换为", "text", "")
+			value("text")
+		case "text.slice":
+			input("start", "起始下标", "int", float64(0))
+			input("length", "长度", "int")
+			value("text")
+		case "text.length":
+			value("int")
+		case "text.match":
+			input("pattern", "正则表达式", "text")
+			value("text[]")
+		}
+	case "time.now":
+		value("text")
+	case "time.format", "time.add", "time.diff":
+		input("time", "时间", "text")
+		switch n.Kind {
+		case "time.format":
+			input("layout", "时间格式", "text", "2006-01-02 15:04:05")
+			value("text")
+		case "time.add":
+			input("seconds", "增减秒数", "decimal")
+			value("text")
+		case "time.diff":
+			input("end", "结束时间", "text")
+			value("decimal")
+		}
+	case "array.at", "array.count", "array.filter", "array.append", "array.remove", "array.contains", "array.find", "array.unique", "array.sort", "array.slice", "array.project", "array.diff", "array.intersect":
+		input("items", "数组", item+"[]")
+		t, err := c.FieldType(item, n.Path(), false)
+		if err != nil {
+			return d, err
+		}
+		result := item + "[]"
+		switch n.Kind {
+		case "array.count":
+			result = "int"
 		case "array.at":
 			input("index", "下标", "int", float64(0))
-			value(item)
-		case "array.count":
-			value("int")
-		case "array.filter":
-			t, err := c.FieldType(item, n.Path(), false)
-			if err != nil {
-				return d, err
+			result = item
+		case "array.filter", "array.find":
+			if len(conditions) > 0 {
+				if err := conditionPins(); err != nil {
+					return d, err
+				}
+			} else {
+				input("value", "等于", t)
 			}
-			input("value", "等于", t)
-			value(item + "[]")
+			if n.Kind == "array.find" {
+				result = item
+				if n.Str("result") == "index" {
+					result = "int"
+				}
+			}
+		case "array.append":
+			input("value", "元素", item)
+		case "array.remove":
+			if n.Str("by") == "index" {
+				input("index", "下标", "int", float64(0))
+			} else {
+				input("value", "移除值", t)
+			}
+		case "array.contains":
+			input("value", "查找值", t)
+			result = "bool"
+		case "array.sort":
+			def, _ := c.Type(t)
+			if !slices.Contains([]string{"text", "int", "decimal", "bool"}, t) && def.Kind != "enum" {
+				return d, fmt.Errorf("请选择可排序的字段")
+			}
+		case "array.slice":
+			input("start", "起始下标", "int", float64(0))
+			input("length", "长度", "int")
+		case "array.project":
+			if len(n.Path()) == 0 {
+				return d, fmt.Errorf("请选择要提取的属性")
+			}
+			result = t + "[]"
+		case "array.diff", "array.intersect":
+			input("other", "对照数组", item+"[]")
 		}
+		value(result)
 	case "task.create", "task.edit", "task.archive", "task.restore", "task.delete":
 		action()
 		success()
@@ -249,7 +551,11 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		output("task", "任务", "task")
 	case "branch":
 		action()
-		input("condition", "条件", "bool")
+		if len(conditions) == 0 {
+			input("condition", "条件", "bool")
+		} else if err := conditionPins(); err != nil {
+			return d, err
+		}
 		exec("out", "yes", "真")
 		exec("out", "no", "假")
 	case "fork":
@@ -258,8 +564,9 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		if len(labels) < 2 {
 			return d, fmt.Errorf("并发至少需要两条分支")
 		}
+		names := Decode[map[string]string](n.Config["names"])
 		for i, id := range labels {
-			exec("out", id, fmt.Sprintf("分支 %d", i+1))
+			exec("out", id, cmp.Or(names[id], fmt.Sprintf("分支 %d", i+1)))
 		}
 	case "join":
 		d.Category = "action"
@@ -271,6 +578,47 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			exec("in", fmt.Sprintf("in%d", i), fmt.Sprintf("输入 %d", i+1))
 		}
 		exec("out", "next", "继续")
+	case "while", "for":
+		action()
+		if n.Kind == "while" {
+			input("condition", "继续条件", "bool")
+		} else {
+			input("start", "起始值", "int", float64(0))
+			input("end", "结束值（含）", "int")
+			input("step", "步长", "int", float64(1))
+		}
+		exec("out", "body", "循环体")
+		exec("out", "done", "循环结束")
+		output("index", "当前序号", "int")
+	case "break", "continue":
+		action()
+	case "delay", "wait":
+		action()
+		success()
+		if n.Kind == "wait" {
+			input("condition", "条件", "bool")
+			input("interval", "检查间隔（秒）", "decimal", float64(1))
+		} else {
+			input("seconds", "延时（秒）", "decimal", float64(1))
+		}
+	case "once":
+		action()
+		exec("in", "reset", "重置")
+		exec("out", "next", "首次执行")
+		exec("out", "skipped", "已执行")
+		exec("out", "reset", "已重置")
+	case "gate":
+		action()
+		exec("in", "open", "打开")
+		exec("in", "close", "关闭")
+		exec("in", "toggle", "切换")
+		exec("out", "next", "放行")
+		exec("out", "closed", "未放行")
+		exec("out", "changed", "已设置")
+		output("open", "已打开", "bool")
+	case "end":
+		action()
+		input("reason", "结束原因", "text", "")
 	case "foreach":
 		action()
 		input("items", "数组", item+"[]")
@@ -288,6 +636,8 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		input("sessionId", "会话标识", "text")
 		input("mcpIds", "MCP 服务", "text[]")
 		input("skillIds", "技能", "text[]")
+		input("directory", "工作目录", "text")
+		input("timeout", "超时秒数", "int")
 		for _, f := range n.Fields("args") {
 			param(f)
 		}
@@ -319,6 +669,51 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		out, _ := n.Config["outputSchema"].(Values)
 		value(cmp.Or(n.Str("outputType"), ToolType(out)))
 		output("raw", "原始结果", "text")
+	case "ui.confirm", "ui.buttons", "debug.break":
+		action()
+		input("prompt", "提示语", "text", "")
+		if n.Kind == "debug.break" {
+			exec("out", "next", "继续")
+			input("value", "观察值", typ)
+		} else {
+			if n.Kind == "ui.confirm" {
+				exec("out", "confirm", "确认")
+				exec("out", "reject", "拒绝")
+				output("confirmed", "已确认", "bool")
+			} else {
+				buttons := Decode[[]Member](n.Config["buttons"])
+				if len(buttons) == 0 {
+					return d, fmt.Errorf("请添加按钮")
+				}
+				for _, btn := range buttons {
+					if btn.ID == "" || strings.TrimSpace(btn.Name) == "" {
+						return d, fmt.Errorf("请填写按钮名称")
+					}
+					exec("out", "button."+btn.ID, btn.Name)
+				}
+				output("selected", "所选按钮", "text")
+			}
+			exec("out", "cancel", "取消")
+		}
+	case "ui.diff":
+		action()
+		success()
+		input("title", "标题", "text", "变更对比")
+		if n.Str("mode") == "patch" {
+			input("diff", "差异", "text")
+		} else {
+			input("before", "修改前", "text", "")
+			input("after", "修改后", "text", "")
+		}
+	case "debug.log":
+		action()
+		success()
+		input("label", "标题", "text", "")
+		input("value", "数据", typ)
+		output("value", "数据", typ)
+	case "debug.error":
+		action()
+		input("message", "错误信息", "text", "主动报错")
 	case "ui.show":
 		action()
 		success()
@@ -342,9 +737,37 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 	default:
 		return d, fmt.Errorf("未知节点 %s", n.Kind)
 	}
-	if d.Category == "action" && n.Kind != "join" && n.Kind != "fork" {
-		exec("out", "fail", "失败")
+	if d.Category == "action" && !slices.Contains([]string{"join", "fork", "once", "gate", "end", "debug.error", "ui.confirm", "ui.buttons", "debug.break", "break", "continue"}, n.Kind) {
+		label := "失败"
+		if n.Kind == "project.command" {
+			label = "执行失败"
+		}
+		exec("out", "fail", label)
 		output("error", "错误信息", "text")
+	}
+	// 保留原始复合输出，展开的字段各有稳定引脚，仍复用同一次求值。
+	base := d.Ports
+	for _, extra := range n.Expand {
+		i := slices.IndexFunc(base, func(p Port) bool { return p.ID == extra.Port && p.Direction == "out" && p.Kind == "data" })
+		if i < 0 || len(extra.Path) == 0 {
+			return d, fmt.Errorf("请检查展开的属性来源")
+		}
+		t := base[i].Type
+		var keys []string
+		for _, key := range extra.Path {
+			def, _ := c.Type(t)
+			j := slices.IndexFunc(def.Fields, func(f Field) bool { return f.ID == key })
+			if j < 0 {
+				return d, fmt.Errorf("找不到展开的属性 %s", key)
+			}
+			keys = append(keys, def.Fields[j].Name)
+			t = def.Fields[j].Type
+		}
+		name := strings.Join(keys, ".")
+		if extra.Port != "value" {
+			name = base[i].Name + "." + name
+		}
+		output(extra.ID, name, t)
 	}
 	if n.Label != "" && n.Kind != "event.operation" {
 		d.Name = n.Label

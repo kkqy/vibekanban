@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
@@ -147,6 +148,9 @@ func saveRevision(tx *sql.Tx, h Blueprint, version int, g bp.Graph, c bp.Catalog
 
 func activate(tx *sql.Tx, id string, version int, g bp.Graph) error {
 	for _, v := range g.Variables {
+		if v.Local() {
+			continue
+		}
 		if _, err := tx.Exec("INSERT OR IGNORE INTO variable_values VALUES(?,?,?,?)", id, v.ID, encode(v.Initial), now()); err != nil {
 			return err
 		}
@@ -264,6 +268,9 @@ func (b *Board) Variables(id string) ([]VariableValue, error) {
 	}
 	list := []VariableValue{}
 	for _, item := range p.Graph.Variables {
+		if item.Local() {
+			continue
+		}
 		v, err := variable(b.db, id, item.ID)
 		if err != nil {
 			return nil, err
@@ -307,28 +314,78 @@ func writeVariable(tx *sql.Tx, p *bp.Plan, bid, id string, path []string, value 
 	if !ok {
 		return out, ErrMissing
 	}
+	if v.Local() {
+		return out, errors.New("局部变量只能在所属执行中赋值")
+	}
 	current, err := variable(tx, bid, id)
 	if err != nil || value == nil {
 		return current, err
 	}
-	typ, err := p.Catalog.FieldType(v.Type, path, true)
+	current.Value, err = assignValue(p, v, current.Value, path, value)
 	if err != nil {
 		return out, err
-	}
-	if d := p.Catalog.Check(typ, value); d != nil {
-		return out, d
-	}
-	if len(path) == 0 {
-		current.Value = value
-	} else {
-		parent := current.Value
-		for _, key := range path[:len(path)-1] {
-			parent = parent.(object)[key]
-		}
-		parent.(object)[path[len(path)-1]] = value
 	}
 	ts := now()
 	current.UpdatedAt = stamp(ts)
 	_, err = tx.Exec("UPDATE variable_values SET value_json=?,updated_at=? WHERE blueprint_id=? AND variable_id=?", encode(current.Value), ts, bid, id)
 	return current, err
+}
+
+func assignValue(p *bp.Plan, v bp.Variable, current any, path []string, value any) (any, error) {
+	if value == nil {
+		return current, nil
+	}
+	typ, err := p.Catalog.FieldType(v.Type, path, true)
+	if err != nil {
+		return nil, err
+	}
+	if d := p.Catalog.Check(typ, value); d != nil {
+		return nil, d
+	}
+	if len(path) == 0 {
+		return value, nil
+	}
+	// 初始值、分支副本和历史步骤可能共用原对象，只复制被更新的字段路径。
+	result := maps.Clone(current.(object))
+	parent := result
+	for _, key := range path[:len(path)-1] {
+		child := maps.Clone(parent[key].(object))
+		parent[key] = child
+		parent = child
+	}
+	parent[path[len(path)-1]] = value
+	return result, nil
+}
+
+func (r *Run) localValue(v bp.Variable, branch string) any {
+	values := r.State.Locals
+	if v.Scope == "branch" {
+		values = r.State.Branches[branch]
+	}
+	if value, ok := values[v.ID]; ok {
+		return value
+	}
+	return v.Initial
+}
+
+func (r *Run) assignLocal(p *bp.Plan, v bp.Variable, branch string, path []string, value any) (any, error) {
+	next, err := assignValue(p, v, r.localValue(v, branch), path, value)
+	if err != nil {
+		return nil, err
+	}
+	if v.Scope == "branch" {
+		if r.State.Branches == nil {
+			r.State.Branches = map[string]object{}
+		}
+		if r.State.Branches[branch] == nil {
+			r.State.Branches[branch] = object{}
+		}
+		r.State.Branches[branch][v.ID] = next
+	} else {
+		if r.State.Locals == nil {
+			r.State.Locals = object{}
+		}
+		r.State.Locals[v.ID] = next
+	}
+	return next, nil
 }

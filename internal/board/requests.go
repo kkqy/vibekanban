@@ -19,7 +19,20 @@ type Answer struct {
 func createRequest(tx *sql.Tx, w *work) error {
 	n, in := w.node, w.inputs.Values
 	data := object{"prompt": bp.Text(in["prompt"])}
-	if n.Kind == "ui.input" {
+	switch n.Kind {
+	case "debug.break":
+		data["kind"] = "breakpoint"
+		data["value"], data["valueType"] = in["value"], n.Str("type")
+	case "ui.confirm", "ui.buttons":
+		data["kind"] = "buttons"
+		buttons := []object{}
+		for _, pin := range w.plan.Layout[n.ID].Ports {
+			if pin.Kind == "exec" && pin.Direction == "out" && pin.ID != "cancel" {
+				buttons = append(buttons, object{"id": pin.ID, "name": pin.Name})
+			}
+		}
+		data["buttons"] = buttons
+	case "ui.input":
 		data["kind"] = "input"
 		fields := n.Fields("fields")
 		for i, f := range fields {
@@ -32,7 +45,7 @@ func createRequest(tx *sql.Tx, w *work) error {
 			}
 		}
 		data["fields"] = fields
-	} else {
+	case "ui.choose":
 		items, ok := in["items"].([]any)
 		if !ok {
 			return errors.New("未提供候选项")
@@ -119,12 +132,33 @@ func (b *Board) Answer(id string, answer Answer) (object, error) {
 		output := object{}
 		switch answer.Action {
 		case "cancel":
+			if q["kind"] == "breakpoint" {
+				return errors.New("断点只能继续执行或停止整次执行")
+			}
 			if answer.Values != nil || answer.Indices != nil {
 				return errors.New("取消时不能提交答案")
 			}
 			next, state = "cancel", "cancelled"
 		case "submit":
-			if q["kind"] == "input" {
+			switch q["kind"] {
+			case "breakpoint":
+				if answer.Values != nil || answer.Indices != nil {
+					return errors.New("继续执行时不需要填写答案")
+				}
+			case "buttons":
+				buttons := bp.Decode[[]object](q["buttons"])
+				if answer.Values != nil || len(answer.Indices) != 1 || answer.Indices[0] < 0 || answer.Indices[0] >= len(buttons) {
+					return errors.New("请选择一个可用的按钮")
+				}
+				button := buttons[answer.Indices[0]]
+				next = bp.Text(button["id"])
+				decision["button"] = button
+				if p.Nodes[st.NodeID].Kind == "ui.confirm" {
+					output["confirmed"] = next == "confirm"
+				} else {
+					output["selected"] = button["name"]
+				}
+			case "input":
 				if answer.Values == nil || answer.Indices != nil {
 					return errors.New("请填写输入表单")
 				}
@@ -137,7 +171,7 @@ func (b *Board) Answer(id string, answer Answer) (object, error) {
 					return err
 				}
 				decision["values"] = output
-			} else {
+			case "choice":
 				lo, hi := int(numberID(q["min"])), int(numberID(q["max"]))
 				if answer.Values != nil || answer.Indices == nil || len(answer.Indices) < lo || len(answer.Indices) > hi {
 					return fmt.Errorf("请选择 %d 到 %d 项", lo, hi)

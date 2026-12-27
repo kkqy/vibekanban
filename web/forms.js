@@ -8,6 +8,7 @@ import {
   showModal,
   modalForm,
   button,
+  uid,
   api,
   toast,
   request,
@@ -23,6 +24,67 @@ import {
   actionLink,
 } from './ui.js'
 import { agentFields, parameterForm, summary } from './fields.js'
+
+function commandEditor(host, commands) {
+  const presets = [
+    ['自定义', '', ''],
+    ['Go · 测试', 'go', 'test\n./...'],
+    ['Go · 构建', 'go', 'build\n./...'],
+    ['Go · 格式化', 'go', 'fmt\n./...'],
+    ['Go · 静态检查', 'go', 'vet\n./...'],
+    ['npm · 测试', 'npm', 'test'],
+    ['npm · 构建', 'npm', 'run\nbuild'],
+    ['npm · 格式化', 'npm', 'run\nformat'],
+    ['npm · 静态检查', 'npm', 'run\nlint'],
+  ]
+  host.innerHTML =
+    '<div class="row spread"><b>项目命令</b>' +
+    button('add-command', '添加命令', 'plus', 'text-btn') +
+    '</div>' +
+    '<small>蓝图可按名称选用。程序在后端运行，参数每行一项，原样传入。</small><div class="command-list stack"></div>'
+  const list = host.querySelector('.command-list')
+  function append(cmd) {
+    const row = document.createElement('details')
+    row.className = 'addon'
+    row.open = !cmd
+    row.dataset.id = cmd?.id || uid()
+    row.innerHTML = `<summary>${icon('terminal', 16)}<span>${esc(cmd?.name || '新命令')}</span>${icon('down', 14)}</summary>
+      <div class="stack command-fields">
+        <div class="two-col">${select('preset', '从预设填写', presets.map(([name], i) => option(i, name)).join(''))}${input('cmdName', '命令名称', cmd?.name, 'required placeholder="如，单元测试"')}</div>
+        <div class="two-col">${input('program', '可执行程序', cmd?.program, 'required placeholder="如，go" spellcheck="false"')}${input('directory', '工作目录', cmd?.directory, 'placeholder="项目根目录" spellcheck="false"')}</div>
+        ${area('args', '参数', (cmd?.args || []).join('\n'), 'rows="3" placeholder="每行填写一个参数" spellcheck="false"')}
+        <div class="two-col">${input('timeout', '超时秒数', cmd?.timeout || '', 'type="number" min="0" step="1" placeholder="跟随全局时限"')}
+        <div class="row">${button('remove-command', '移除命令', 'trash', 'text-btn danger-text')}</div></div>
+      </div>`
+    const get = (name) => row.querySelector('[name=' + name + ']')
+    const title = get('cmdName')
+    title.oninput = () => {
+      row.querySelector('summary span').textContent = title.value.trim() || '新命令'
+    }
+    get('preset').onchange = () => {
+      const [name, program, args] = presets[Number(get('preset').value)]
+      if (!program) return
+      title.value = name
+      title.oninput()
+      get('program').value = program
+      get('args').value = args
+    }
+    row.querySelector('button').onclick = () => row.remove()
+    row.read = () => ({
+      id: row.dataset.id,
+      name: title.value.trim(),
+      program: get('program').value.trim(),
+      args: get('args').value ? get('args').value.split('\n') : [],
+      directory: get('directory').value.trim(),
+      timeout: Number(get('timeout').value),
+    })
+    list.append(row)
+    if (!cmd) get('preset').focus()
+  }
+  commands.forEach(append)
+  host.querySelector('[data-do=add-command]').onclick = () => append()
+  return () => [...list.children].map((row) => row.read())
+}
 
 export function projectEditor(project) {
   const editing = !!project
@@ -56,10 +118,11 @@ export function projectEditor(project) {
         'rows="3" placeholder="简要说明项目的用途和范围"'
       ) +
       picker +
+      '<section class="project-commands stack"></section>' +
       '<p class="hint">代理将直接在项目目录工作。新项目会启用默认开发蓝图，可在蓝图页停用。</p>',
     editing ? '保存设置' : '创建项目',
     async (data) => {
-      const body = { name: data.get('name'), description: data.get('description') }
+      const body = { name: data.get('name'), description: data.get('description'), commands: commands() }
       if (data.get('mode') === 'managed') body.managed = true
       else body.path = data.get('path')
       if (editing || data.get('defaultProfileId'))
@@ -72,8 +135,10 @@ export function projectEditor(project) {
         location.hash = 'board'
       }
       toast(editing ? '项目设置已保存' : '项目已创建')
-    }
+    },
+    'editor'
   )
+  const commands = commandEditor(form.querySelector('.project-commands'), project?.commands || [])
   if (!editing) {
     const mode = form.elements.mode,
       path = form.elements.path
@@ -168,6 +233,40 @@ export async function answerRequest(id) {
   }
   const r = await request('runs/' + q.runId)
   const rev = await request('blueprints/' + r.run.blueprintId + '?version=' + r.run.version)
+  if (q.kind === 'buttons' || q.kind === 'breakpoint') {
+    const paused = q.kind === 'breakpoint'
+    const ctx = `<small>${esc(byID(state.projects, q.projectId)?.name)} · ${esc(rev.blueprint.name)} · v${r.run.version}${q.taskIds.length ? ' · 任务 #' + q.taskIds.join('、#') : ''}</small>`
+    const view = paused
+      ? `<div class="stack"><b>观察值</b><pre class="path">${esc(q.value == null ? '未提供' : typeof q.value === 'string' ? q.value : JSON.stringify(q.value, null, 2))}</pre>${actionLink('run/' + q.runId + '/' + q.stepId, '检查执行数据', 'activity', 'text-btn')}</div>`
+      : `<div class="answer-actions">${q.buttons.map((b, i) => `<button type="submit" class="btn${i === 0 ? ' primary' : ''}" data-option="${i}">${esc(b.name)}</button>`).join('')}</div>`
+    let selected
+    const form = modalForm(
+      paused ? '执行已暂停' : q.buttons[0]?.id === 'confirm' ? '请求确认' : '选择下一步',
+      ctx + `<p class="answer-prompt">${esc(q.prompt)}</p>` + view,
+      '继续执行',
+      async () => {
+        if (!paused && selected === undefined) return false
+        await post(
+          'requests/' + id + '/answer',
+          paused ? { action: 'submit' } : { action: 'submit', indices: [selected] }
+        )
+        toast('已提交，流程继续执行')
+      },
+      'editor',
+      '稍后处理'
+    )
+    if (paused) {
+      form.querySelector('a').onclick = () => $('#modal').close()
+      return
+    }
+    form.querySelector('footer [type=submit]').remove()
+    for (const btn of form.querySelectorAll('[data-option]'))
+      btn.onclick = () => {
+        selected = Number(btn.dataset.option)
+      }
+    addCancel(form, id)
+    return
+  }
   const isInput = q.kind === 'input'
   const tasks =
     isInput && state.project?.id !== q.projectId
@@ -201,6 +300,10 @@ export async function answerRequest(id) {
     }
     form.onchange()
   }
+  addCancel(form, id)
+}
+
+function addCancel(form, id) {
   form
     .querySelector('footer')
     .insertAdjacentHTML(

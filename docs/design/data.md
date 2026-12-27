@@ -4,13 +4,13 @@
 
 ## 数据落点
 
-延用 `VK_DATA_DIR/board.db`、现有 SQLite 驱动、WAL 和单进程写入。SQLite [一次只有一个写事务](https://www.sqlite.org/lang_transaction.html)，[外键检查按连接启用](https://www.sqlite.org/foreignkeys.html)。继续用一个数据库连接，在连接初始化时启用外键。一个写命令持有 `Board.mu` 完成一个短事务，事务内部所有查询使用同一个 `sql.Tx`。启动和正常运行都先读完并关闭结果集，再发起下一次查询。
+沿用 `VK_DATA_DIR/board.db`、现有 SQLite 驱动、WAL 和单进程写入。SQLite [一次只有一个写事务](https://www.sqlite.org/lang_transaction.html)，[外键检查按连接启用](https://www.sqlite.org/foreignkeys.html)。继续用一个数据库连接，在连接初始化时启用外键。一个写命令持有 `Board.mu` 完成一个短事务，事务内部所有查询使用同一个 `sql.Tx`。启动和正常运行都先读完并关闭结果集，再发起下一次查询。
 
 ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、代理配置及会话用不透明字符串，任务、步骤和日志沿用整数。图内节点、字段、引脚、变量 ID 在各自定义范围稳定。时间写入 UTC 毫秒，HTTP 使用 RFC 3339，未发生的时间字段省略。JSON 列用类型化结构编码，数组保存顺序。
 
 | 实体 | 表和关键列 | 读写规则 |
 | --- | --- | --- |
-| 项目与看板 | `projects`、`cards` | 一个项目一组卡片。`completed_at` 和 `archived_at` 独立，卡片无代理排队字段 |
+| 项目与看板 | `projects`、`cards` | `projects.commands_json` 保存可选命令、参数、工作目录与超时。一个项目一组卡片。`completed_at` 和 `archived_at` 独立，卡片无代理排队字段 |
 | 代理和扩展 | `agent_profiles.value_json`、`extensions.body` | 全局代理库，项目指向默认配置。代理值只含选择项。沿用现有扩展正文格式和 ID |
 | 项目级定义 | `type_defs.definition_json`、`operations.params_json` | 结构体字段、枚举成员及操作参数按显示顺序保存。内置操作用 `builtin_key` 找回模板 |
 | 蓝图头与版本 | `blueprints`、`blueprint_versions` | 头保存名称、启用、`active_version` 和 `saved_version`。每次保存追加图及当时用到的类型、操作签名和节点描述快照 |
@@ -21,7 +21,7 @@ ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、�
 | 人工输入 | `interactions` | 请求 ID 对应唯一等待步骤，冻结原问题、字段、选项和值。答案和决定随继续执行一起写入 |
 | 代理会话 | `agent_sessions` | 一次受支持的调用可生成一个续接标识，通过 `parent_id` 表达显式续接关系 |
 
-**唯一事实来源**是持久化表。`steps.phase` 表示一项工作的进度，`runs.checkpoint_json` 只存分支协作所需的引用和帧。`runs.status` 在推进事务末尾按步骤和检查点归纳，用于历史筛选和判断版本是否可切换。内存中的已编译图可以按 `(blueprintId, version)` 丢弃重建。
+**唯一事实来源**是持久化表。`steps.phase` 表示一项工作的进度，`runs.checkpoint_json` 保存结果引用、循环帧、局部变量、开关和执行一次的状态。`runs.status` 在推进事务末尾按步骤和检查点归纳，用于历史筛选和判断版本是否可切换。内存中的已编译图可以按 `(blueprintId, version)` 丢弃重建。
 
 ## 项目与任务写入
 
@@ -66,7 +66,8 @@ ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、�
 2. 读 `PRAGMA user_version`。空库和未升级库都从 0 开始。开启事务，建新表并复用 `extensions`。有旧 `tasks` 时按行读 `id, body`，主键以行 ID 为准，不能信任旧 JSON 内的 ID。旧 `tasks` 和 `events` 保留只读，旧日志没有入口或执行语义。
 3. 旧 `project` 按原 [workspace.go](../../internal/board/workspace.go) 规则还原项目根或其子目录，同目录归一为一个项目。无项目但有独立工作区的任务各自登记原工作区，无工作区的独立任务归入数据目录下的「未分配」项目。无法找到原目录时保留路径并允许用户修改，历史可读。
 4. 把旧 `description` 映射到 `content`，转换时间，按原列内更新时间和 ID 排序后写入 `cards`，保留原 ID。递增序号取旧 `sqlite_sequence` 与已导入最大 ID 的较大值，已删除任务的旧 ID 不再分配。配置、协作者、优先级、反馈、尝试、工作区和补丁基线从旧正文按 ID 读取，历史仍显示其原义。
-5. 迁移直接写行，不调用新增任务用例，不生成历史触发事件或虚构执行。给迁入项目安装同样的模板。完成核对后在本事务内设置 `PRAGMA user_version = 1` 并提交。再次打开版本 1 只执行[重启恢复](runtime.md#重启恢复)，不重复装入模板或旧任务。
+5. 迁移直接写行，不调用新增任务用例，不生成历史触发事件或虚构执行。给迁入项目安装同样的模板。完成核对后在本事务内设置 `PRAGMA user_version = 2` 并提交。
+6. 版本 1 在同一事务为项目加上空命令列表，为步骤加上 `wake_at` 和等待索引，设置 `user_version = 2`。已有蓝图及执行无需改写。再次打开版本 2 只执行[重启恢复](runtime.md#重启恢复)，不重复装入模板或旧任务。
 6. 核对 `PRAGMA foreign_key_check` 为空、卡片 ID 集合与旧库一致、日志和扩展数不变、旧补丁可读、迁入时 Agent 调用数为零。迁移失败先回滚事务。需要退回旧程序时停新实例，另存升级后数据，恢复备份和原路径，再启动旧程序。旧程序不会读取升级后新增的卡片。
 
 | 旧状态 | 新状态 | 历史呈现和处理 |

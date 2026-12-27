@@ -16,17 +16,24 @@ import { icon } from '../icons.js'
 import { typeName, summary, definition } from '../fields.js'
 import { properties, compatible, connect } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
+import { sortable } from './options.js'
 
 const sections = {
   事件入口: 'event',
-  任务和交互: 'action',
+  任务管理: 'action',
   控制流程: 'action',
   代理和工具: 'action',
   触发操作: 'action',
   变量: 'variable',
   项目和文件: 'function',
+  开发工具: 'action',
+  交互和调试: 'action',
+  比较和选择: 'function',
+  文本: 'function',
+  数组: 'function',
+  数学和时间: 'function',
   常量: 'constant',
-  计算与数组: 'function',
+  数组常量: 'constant',
   读取属性: 'function',
   构造结构体: 'function',
 }
@@ -57,16 +64,40 @@ export function palette(s, bound) {
   const itemType = type.endsWith('[]') ? type.slice(0, -2) : bound?.pin.type || 'task'
   for (const o of S.catalog.operations) add('事件入口', 'event.operation', { operationId: o.id }, o.name)
   for (const [event, name] of Object.entries(taskEvents)) add('事件入口', 'event.task', { event }, name)
-  for (const kind of ['task.create', 'task.edit', 'task.archive', 'task.restore', 'task.delete', 'ui.show'])
-    add('任务和交互', kind)
-  add('任务和交互', 'ui.input', {
+  for (const kind of ['task.create', 'task.edit', 'task.archive', 'task.restore', 'task.delete', 'task.note'])
+    add('任务管理', kind)
+  for (const k of ['ui.show', 'ui.diff', 'ui.confirm']) add('交互和调试', k)
+  add('交互和调试', 'ui.input', {
     fields: [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }],
   })
-  add('任务和交互', 'ui.choose', { itemType, multiple: type.endsWith('[]') })
+  add('交互和调试', 'ui.choose', { itemType, multiple: type.endsWith('[]') })
+  add('交互和调试', 'ui.buttons', {
+    buttons: [
+      { id: 'first', name: '接受修改' },
+      { id: 'second', name: '继续修改' },
+    ],
+  })
+  for (const k of ['debug.log', 'debug.break']) add('交互和调试', k, { type })
+  add('交互和调试', 'debug.error')
+  const keyType = type.startsWith('enum:')
+    ? type
+    : ['int', 'text'].includes(bound?.pin.type)
+      ? type
+      : 'enum:status'
+  const cases = keyType.startsWith('enum:')
+    ? []
+    : [0, 1].map((i) => ({
+        id: 'option' + i,
+        name: '选项 ' + (i + 1),
+        value: keyType === 'int' ? i : String(i),
+      }))
   add('控制流程', 'branch')
+  add('控制流程', 'switch', { keyType, cases })
   add('控制流程', 'fork', { outputs: ['a', 'b'] })
   add('控制流程', 'join', { count: 2 })
   add('控制流程', 'foreach', { itemType })
+  for (const k of ['for', 'while', 'break', 'continue', 'delay', 'wait', 'once', 'gate', 'end'])
+    add('控制流程', k)
   for (const kind of ['agent.call', 'mcp.call', 'agent.default', 'agent.profile'])
     add(
       '代理和工具',
@@ -77,8 +108,13 @@ export function palette(s, bound) {
           ? { args: [], outputs: [], template: [] }
           : {}
     )
-  for (const o of S.catalog.operations.filter((o) => o.target === 'project'))
-    add('触发操作', 'operation.emit', { operationId: o.id }, '触发 · ' + o.name)
+  for (const o of S.catalog.operations)
+    add(
+      '触发操作',
+      'operation.emit',
+      { operationId: o.id },
+      '触发' + (o.target === 'task' ? '任务' : '项目') + '操作 · ' + o.name
+    )
   for (const v of s.g.variables) {
     const variableId = v.id
     add('变量', 'variable.get', { variableId }, '读取' + v.name, { variableId })
@@ -97,15 +133,27 @@ export function palette(s, bound) {
     'project.name',
     'project.path',
     'project.description',
-    'file.read',
     'board.list',
+    'board.stats',
     'task.get',
+    'task.history',
+    'task.results',
+    'run.info',
+    'file.read',
+    'file.list',
+    'file.exists',
+    'file.search',
   ])
     add('项目和文件', k)
+  for (const k of ['file.write', 'file.append', 'git.status', 'git.diff', 'git.log']) add('开发工具', k)
+  add('开发工具', 'project.command', { commandId: S.project.commands?.[0]?.id || '' })
+  const definitions = [...S.builtins, ...S.catalog.types]
   const shapes = [
     'task',
     'agent',
-    ...S.catalog.types.filter((t) => t.kind === 'struct').map((t) => 'struct:' + t.id),
+    ...definitions
+      .filter((t) => t.kind === 'struct' && !['task', 'agent'].includes(t.id))
+      .map((t) => 'struct:' + t.id),
   ]
   const types = [
     'text',
@@ -113,23 +161,76 @@ export function palette(s, bound) {
     'int',
     'decimal',
     ...shapes,
-    ...[...S.builtins, ...S.catalog.types].filter((t) => t.kind === 'enum').map((t) => 'enum:' + t.id),
+    ...definitions.filter((t) => t.kind === 'enum').map((t) => 'enum:' + t.id),
   ]
-  for (const t of bound?.pin.type ? [type] : types)
-    add('常量', 'constant', { type: t, value: defaultValue(t) }, typeName(t) + '常量')
-  if (!bound) add('常量', 'constant', { type: 'text[]', value: [] }, '数组常量')
-  add('计算与数组', 'equals', { type })
-  for (const k of ['and', 'or', 'not']) add('计算与数组', k)
-  add('计算与数组', 'math', { type: type === 'int' ? 'int' : 'decimal', op: 'add' })
-  add('计算与数组', 'convert', {
+  for (const t of bound?.pin.type ? [type] : [...types, ...types.map((t) => t + '[]')])
+    add(
+      t.endsWith('[]') ? '数组常量' : '常量',
+      'constant',
+      { type: t, value: defaultValue(t) },
+      typeName(t) + '常量'
+    )
+  add('比较和选择', 'compare', { type, op: 'eq' })
+  add('比较和选择', 'equals', { type })
+  for (const k of ['and', 'or', 'not']) add('比较和选择', k)
+  for (const k of ['provided', 'select']) add('比较和选择', k, { type })
+  add('比较和选择', 'empty', { type: type.endsWith('[]') ? type : 'text' })
+  add('比较和选择', 'between', { type: type === 'int' ? 'int' : 'decimal' })
+  add('比较和选择', 'pick', { type, keyType, cases })
+  add('比较和选择', 'coalesce', { type, count: 2 })
+  add('比较和选择', 'convert', {
     of: bound?.pin.direction === 'out' ? type : 'int',
     type: bound?.pin.direction === 'in' ? type : 'text',
   })
-  for (const k of ['array.count', 'array.at', 'array.filter']) {
-    const conf = { itemType: k === 'array.count' && type === 'int' ? 'task' : itemType }
-    if (k === 'array.filter' && itemType === 'task') conf.path = ['status']
-    add('计算与数组', k, conf)
+  const argument = bound?.pin.direction === 'out' && bound.pin.type
+  add(
+    '文本',
+    'text.format',
+    argument
+      ? {
+          args: [{ id: 'param', name: bound.pin.name, type, rule: { optional: true } }],
+          template: [{ input: 'param' }],
+        }
+      : { args: [], template: [] }
+  )
+  add('文本', 'text.concat', { count: 2 })
+  for (const k of ['split', 'join', 'contains', 'replace', 'slice', 'length', 'trim', 'match'])
+    add('文本', 'text.' + k)
+  for (const k of [
+    'make',
+    'append',
+    'merge',
+    'remove',
+    'contains',
+    'find',
+    'filter',
+    'unique',
+    'sort',
+    'slice',
+    'project',
+    'diff',
+    'intersect',
+    'count',
+    'at',
+  ]) {
+    const conf = { itemType: k === 'count' && type === 'int' ? 'task' : itemType }
+    if (['make', 'merge'].includes(k)) conf.count = 2
+    if (['filter', 'find'].includes(k) && itemType === 'task') conf.path = ['status']
+    if (['sort', 'project'].includes(k)) {
+      if (k === 'project' && !properties(itemType).length) conf.itemType = 'task'
+      const fields = properties(conf.itemType).filter((f) => k === 'project' || sortable(f.type))
+      const field =
+        fields.find((f) => bound?.pin.direction === 'in' && f.type === itemType) ||
+        fields.find((f) => f.type === 'text') ||
+        fields[0]
+      if (field) conf.path = field.path
+      else if (k === 'sort' && !sortable(conf.itemType)) continue
+    }
+    add('数组', 'array.' + k, conf)
   }
+  add('数学和时间', 'math', { type: type === 'int' ? 'int' : 'decimal', op: 'add' })
+  add('数学和时间', 'random', { type: type === 'decimal' ? 'decimal' : 'int' })
+  for (const k of ['time.now', 'time.format', 'time.add', 'time.diff']) add('数学和时间', k)
   for (const t of shapes) {
     for (const f of properties(t))
       add('读取属性', 'field', { of: t, path: f.path }, typeName(t) + '.' + f.name)
@@ -212,7 +313,7 @@ export function renderPalette(s) {
   const scroll = box.scrollTop
   const open = box.childElementCount
     ? [...box.querySelectorAll('details[open] summary')].map((x) => x.textContent.trim())
-    : ['事件入口', '任务和交互', '变量', '常量', '项目和文件']
+    : ['事件入口', '任务管理', '变量', '常量', '项目和文件']
   const items = palette(s)
   const data = !!box.querySelector('.palette-tabs [data-kind=data][aria-pressed=true]')
   box.innerHTML =
@@ -296,7 +397,8 @@ export async function addNode(s, item, pos, tail) {
       [id]
     )
     s.added(id, pos)
-    if (['constant', 'mcp.call'].includes(item.kind)) s.configure(id)
+    if (['constant', 'mcp.call', 'project.command', 'text.format', 'ui.buttons'].includes(item.kind))
+      s.configure(id)
   } catch (err) {
     toast(err.message, true)
   }
@@ -310,14 +412,20 @@ export function variableList(s) {
     (variables.length
       ? variables
           .map((v) => {
-            const active = s.live.find((l) => l.variableId === v.id)
-            const val = active ? active.value : v.initial
+            const local = v.scope === 'run' || v.scope === 'branch'
+            const active = !local && s.live.find((l) => l.variableId === v.id)
+            const values =
+              v.scope === 'run'
+                ? s.detail?.localValues
+                : s.detail?.branchValues?.[byID(s.steps, s.stepId)?.branchId]
+            const val = active ? active.value : (values?.[v.id] ?? v.initial)
+            const scope = v.scope === 'run' ? '本次执行' : v.scope === 'branch' ? '当前分支' : '蓝图共享'
             const id = `data-id="${esc(v.id)}"`
             return `<section class="var-row" data-var="${esc(v.id)}" draggable="${!s.readonly}">
- <div class="row spread"><b>${esc(v.name)}</b><small>${esc(typeName(v.type, s.catalog))}</small></div>
+ <div class="row spread"><b>${esc(v.name)}</b><small>${scope} · ${esc(typeName(v.type, s.catalog))}</small></div>
  <p>${esc(summary(v.type, val, s.catalog))}</p>
  <div class="row wrap">
- ${active ? (s.readonly ? '<small>当前共享值</small>' : button('variable-live', '当前值', '', 'text-btn', id)) : '<small>初始值</small>'}
+ ${active ? (s.readonly ? '<small>当前共享值</small>' : button('variable-live', '当前值', '', 'text-btn', id)) : values && v.id in values ? '<small>当前值</small>' : '<small>初始值</small>'}
  ${s.readonly ? '' : button('variable-add', '添加节点', '', 'text-btn', id) + iconButton('variable-config', '编辑变量定义', 'settings', id)}</div></section>`
           })
           .join('')

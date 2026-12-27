@@ -39,13 +39,24 @@ type Boundary struct {
 }
 
 type Variable struct {
+	Scope   string `json:"scope,omitempty"`
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Type    string `json:"type"`
 	Initial any    `json:"initial"`
 }
 
+// 展开字段仍从原始输出取值，独立的引脚 ID 用于改名、连线和组合。
+type Projection struct {
+	ID   string   `json:"id"`
+	Port string   `json:"port"`
+	Path []string `json:"path"`
+}
+
+func (v Variable) Local() bool { return v.Scope == "run" || v.Scope == "branch" }
+
 type Node struct {
+	Expand []Projection      `json:"expand,omitempty"`
 	ID     string            `json:"id"`
 	Kind   string            `json:"kind"`
 	At     [2]float64        `json:"at"`
@@ -147,6 +158,42 @@ func (g Graph) Variable(id string) (Variable, bool) {
 }
 
 var builtins = []TypeDef{
+	{ID: "taskRun", Name: "任务执行", Kind: "struct", Fields: []Field{
+		{ID: "id", Name: "执行标识", Type: "text"},
+		{ID: "blueprintId", Name: "蓝图标识", Type: "text"},
+		{ID: "version", Name: "版本", Type: "int"},
+		{ID: "status", Name: "执行状态", Type: "text"},
+		{ID: "eventId", Name: "事件标识", Type: "text"},
+		{ID: "createdAt", Name: "创建时间", Type: "text"},
+		{ID: "finishedAt", Name: "结束时间", Type: "text"},
+	}},
+	{ID: "taskResult", Name: "任务成果", Kind: "struct", Fields: []Field{
+		{ID: "runId", Name: "执行标识", Type: "text"},
+		{ID: "stepId", Name: "步骤编号", Type: "int"},
+		{ID: "nodeId", Name: "节点标识", Type: "text"},
+		{ID: "text", Name: "内容", Type: "text"},
+		{ID: "files", Name: "文件", Type: "text[]"},
+		{ID: "outputs", Name: "完整输出", Type: "text"},
+		{ID: "finishedAt", Name: "产出时间", Type: "text"},
+	}},
+	{ID: "boardStats", Name: "任务统计", Kind: "struct", Fields: []Field{
+		{ID: "todo", Name: "未完成", Type: "int"},
+		{ID: "doing", Name: "进行中", Type: "int"},
+		{ID: "done", Name: "已完成", Type: "int"},
+		{ID: "total", Name: "合计", Type: "int"},
+	}},
+	{ID: "runInfo", Name: "执行信息", Kind: "struct", Fields: []Field{
+		{ID: "id", Name: "执行标识", Type: "text"},
+		{ID: "branchId", Name: "分支标识", Type: "text"},
+		{ID: "blueprintId", Name: "蓝图标识", Type: "text"},
+		{ID: "version", Name: "版本", Type: "int"},
+		{ID: "projectId", Name: "项目标识", Type: "text"},
+		{ID: "eventId", Name: "事件标识", Type: "text"},
+		{ID: "event", Name: "事件类型", Type: "text"},
+		{ID: "source", Name: "来源", Type: "enum:source"},
+		{ID: "triggeredAt", Name: "触发时间", Type: "text"},
+		{ID: "createdAt", Name: "创建时间", Type: "text"},
+	}},
 	{ID: "provider", Name: "代理类型", Kind: "enum", Base: "text", Members: []Member{
 		{"codex", "Codex", "codex"}, {"claude", "Claude Code", "claude"}, {"gemini", "Gemini CLI", "gemini"}, {"opencode", "OpenCode", "opencode"}, {"api", "内置代理", "api"},
 	}},

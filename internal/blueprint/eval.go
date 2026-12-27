@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -35,7 +36,7 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 	cache := map[string]any{}
 	var inputs func(string) (Values, *Diagnostic)
 	var resolve func(Endpoint) (any, *Diagnostic)
-	resolve = func(source Endpoint) (any, *Diagnostic) {
+	resolveBase := func(source Endpoint) (any, *Diagnostic) {
 		key := source[0]
 		n := p.Nodes[key]
 		kind := p.Layout[key].Category
@@ -50,7 +51,7 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 			if d != nil {
 				return nil, d
 			}
-			v, err := eval(n, args, reads)
+			v, err := p.eval(n, args, reads)
 			trace := Values{"inputs": args}
 			result.Functions[key] = trace
 			if err != nil {
@@ -58,6 +59,14 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 				return nil, &Diagnostic{Code: "read_failed", Message: err.Error(), NodeID: key, PortID: "value"}
 			}
 			if v != nil {
+				ports := p.Layout[key].Ports
+				idx := slices.IndexFunc(ports, func(pin Port) bool { return pin.Direction == "out" && pin.ID == "value" })
+				if d := p.Catalog.Check(ports[idx].Type, v); d != nil {
+					trace["error"] = d.Message
+					d.NodeID = key
+					d.PortID = "value"
+					return nil, d
+				}
 				trace["value"] = v
 			}
 			cache[key] = v
@@ -70,11 +79,37 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 			return v, nil
 		}
 	}
+	resolve = func(source Endpoint) (any, *Diagnostic) {
+		for _, extra := range p.Nodes[source[0]].Expand {
+			if extra.ID == source[1] {
+				v, d := resolveBase(Endpoint{source[0], extra.Port})
+				return ReadPath(v, extra.Path), d
+			}
+		}
+		return resolveBase(source)
+	}
 	inputs = func(key string) (Values, *Diagnostic) {
 		out := Values{}
+		n := p.Nodes[key]
+		var chosen string
+		// 选择节点只读取命中的一路，未走到的文件读取或其他计算不应影响当前路径。
 		for _, pin := range p.Layout[key].Ports {
 			if pin.Kind != "data" || pin.Direction != "in" {
 				continue
+			}
+			switch n.Kind {
+			case "select":
+				if pin.ID != "condition" && ((pin.ID == "yes") != (out["condition"] == true) || out["condition"] == nil) {
+					continue
+				}
+			case "pick":
+				if pin.ID != "key" && pin.ID != chosen {
+					continue
+				}
+			case "coalesce":
+				if len(out) > 0 {
+					return out, nil
+				}
 			}
 			var v any
 			var d *Diagnostic
@@ -103,6 +138,9 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 					return out, d
 				}
 				out[pin.ID] = v
+				if n.Kind == "pick" && pin.ID == "key" {
+					chosen = n.Choice(p.Catalog, v)
+				}
 			}
 		}
 		return out, nil
@@ -112,7 +150,7 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 	return result, diag
 }
 
-func eval(n Node, in Values, reads Reads) (any, error) {
+func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 	required := func(keys ...string) error {
 		for _, key := range keys {
 			if in[key] == nil {
@@ -126,7 +164,7 @@ func eval(n Node, in Values, reads Reads) (any, error) {
 		return ReadPath(in["value"], n.Path()), nil
 	case "struct.make":
 		return in, nil
-	case "equals", "and", "or", "math":
+	case "equals", "compare", "and", "or":
 		if err := required("left", "right"); err != nil {
 			return nil, err
 		}
@@ -134,33 +172,43 @@ func eval(n Node, in Values, reads Reads) (any, error) {
 		switch n.Kind {
 		case "equals":
 			return reflect.DeepEqual(l, r), nil
+		case "compare":
+			return matches(n.Str("op"), l, r), nil
 		case "and":
 			return l == true && r == true, nil
-		case "or":
+		default:
 			return l == true || r == true, nil
 		}
-		a, b := l.(float64), r.(float64)
-		var v float64
-		switch n.Str("op") {
-		case "add":
-			v = a + b
-		case "sub":
-			v = a - b
-		case "mul":
-			v = a * b
-		case "div":
-			if b == 0 {
-				return nil, fmt.Errorf("除数不能为零")
-			}
-			v = a / b
-			if n.Str("type") == "int" {
-				v = math.Trunc(v)
-			}
+	case "provided":
+		return in["value"] != nil, nil
+	case "empty":
+		switch v := in["value"].(type) {
+		case string:
+			return v == "", nil
+		case []any:
+			return len(v) == 0, nil
 		}
-		if math.IsInf(v, 0) {
-			return nil, fmt.Errorf("运算结果超出数值范围")
+		return nil, fmt.Errorf("未提供待检查的文本或数组")
+	case "select":
+		if err := required("condition"); err != nil {
+			return nil, err
 		}
-		return v, nil
+		if in["condition"] == true {
+			return in["yes"], nil
+		}
+		return in["no"], nil
+	case "pick":
+		if err := required("key"); err != nil {
+			return nil, err
+		}
+		return in[n.Choice(p.Catalog, in["key"])], nil
+	case "coalesce":
+		for _, v := range in {
+			return v, nil
+		}
+		return nil, nil
+	case "math", "between", "random":
+		return numbers(n, in)
 	case "not":
 		if err := required("value"); err != nil {
 			return nil, err
@@ -195,36 +243,18 @@ func eval(n Node, in Values, reads Reads) (any, error) {
 			}
 			return v, nil
 		}
-	case "array.count", "array.filter", "array.at":
-		if err := required("items"); err != nil {
-			return nil, err
-		}
-		items := in["items"].([]any)
-		switch n.Kind {
-		case "array.count":
-			return float64(len(items)), nil
-		case "array.at":
-			if err := required("index"); err != nil {
-				return nil, err
-			}
-			idx := int(in["index"].(float64))
-			if idx < 0 || idx >= len(items) {
-				return nil, fmt.Errorf("下标 %d 超出数组范围", idx)
-			}
-			return items[idx], nil
-		default:
-			if err := required("value"); err != nil {
-				return nil, err
-			}
-			filtered := []any{}
-			for _, v := range items {
-				if reflect.DeepEqual(ReadPath(v, n.Path()), in["value"]) {
-					filtered = append(filtered, v)
-				}
-			}
-			return filtered, nil
-		}
+	case "text.format":
+		return renderTemplate(n, in), nil
 	default:
+		if strings.HasPrefix(n.Kind, "array.") {
+			return arrays(n, in)
+		}
+		if strings.HasPrefix(n.Kind, "text.") {
+			return texts(n, in)
+		}
+		if strings.HasPrefix(n.Kind, "time.") {
+			return times(n, in)
+		}
 		return reads.Read(n, in)
 	}
 }
@@ -240,19 +270,24 @@ func Render(v any) string {
 	return string(raw)
 }
 
+func renderTemplate(n Node, in Values) string {
+	var buf strings.Builder
+	for _, part := range Decode[[]Values](n.Config["template"]) {
+		if text, ok := part["text"].(string); ok {
+			buf.WriteString(text)
+		} else {
+			buf.WriteString(Render(ReadPath(in[Text(part["input"])], Decode[[]string](part["path"]))))
+		}
+	}
+	return buf.String()
+}
+
 func (p *Plan) Prompt(n Node, in Values) string {
 	var prompt strings.Builder
 	if v, ok := in["prompt"].(string); ok {
 		prompt.WriteString(v)
 	} else {
-		for _, part := range Decode[[]Values](n.Config["template"]) {
-			if t, ok := part["text"].(string); ok {
-				prompt.WriteString(t)
-			} else {
-				v := ReadPath(in[Text(part["input"])], Decode[[]string](part["path"]))
-				prompt.WriteString(Render(v))
-			}
-		}
+		prompt.WriteString(renderTemplate(n, in))
 	}
 	fields := n.Fields("outputs")
 	if len(fields) == 0 {

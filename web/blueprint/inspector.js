@@ -8,6 +8,8 @@ import {
   byID,
   option,
   modalForm,
+  check,
+  uid,
   select,
   request,
   providerName,
@@ -20,12 +22,12 @@ import {
   changed,
   confirmAction,
 } from '../ui.js'
-import { markdown, jsonPanel } from '../detail.js'
+import { markdown, jsonPanel, comparison, commandOutput } from '../detail.js'
 import { summary, typeName, providerCapabilities } from '../fields.js'
 import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
-import { connect, keyOf, pair, same, source, portAt, compatible } from './document.js'
-import { pinColor } from './cards.js'
+import { connect, keyOf, pair, same, source, portAt, compatible, properties } from './document.js'
+import { pinColor, waitingLabel } from './cards.js'
 import { ruleForm, boundaryForm, groupForm } from './config.js'
 import { icon } from '../icons.js'
 
@@ -109,10 +111,50 @@ function pinRow(s, n, p) {
   return `<div class="pin-row">
  <div class="row"><span class="pin ${p.kind}${p.type?.endsWith('[]') ? ' array' : ''}" style="--pin:${pinColor(p)}"></span><b>${esc(p.name)}</b>
  <small>${p.kind === 'exec' ? '执行线' : esc(typeName(p.type, s.catalog))}</small><div class="space"></div>
+ ${!s.readonly && expandable(n, p) ? iconButton('expand-fields', '展开' + p.name + '字段', 'expand', attr) : ''}
  ${!s.readonly && !(one && edges.length) ? iconButton('link', '连接' + p.name, 'network', attr) : ''}</div>
  ${p.targets ? `<small>${esc(p.targets.map((t) => title(s, t[0])).join('、'))}</small>` : ''}
  ${meta ? `<small>${n.config.inputSchema.required?.includes(p.id) ? '必填 · ' : ''}${esc(meta.description || meta.type || 'JSON 文本')}</small>` : ''}
  ${from}${linkedElsewhere ? `<small>来自组合外 · ${esc(title(s, linkedElsewhere[0]))}</small>` : ''}${rule}</div>`
+}
+
+function expandable(n, p) {
+  return (
+    p.direction === 'out' &&
+    p.kind === 'data' &&
+    n.kind !== 'composite' &&
+    !n.expand?.some((x) => x.id === p.id) &&
+    properties(p.type).length > 0
+  )
+}
+
+function expandFields(s, n, pin) {
+  const node = byID(s.g.nodes, n.id)
+  const ports = n.ports.filter((p) => expandable(n, p) && (!pin || keyOf(p) === pin))
+  const choices = []
+  const html = ports
+    .map((port) => {
+      const fields = properties(port.type).map((f) => {
+        const current = node.expand?.find(
+          (x) => x.port === port.id && JSON.stringify(x.path) === JSON.stringify(f.path)
+        )
+        const i = choices.push(current || { id: uid(), port: port.id, path: f.path }) - 1
+        return check('field', f.name + ' · ' + typeName(f.type), !!current, `value="${i}"`)
+      })
+      return `<section class="stack subfields"><b>${esc(port.name)} · ${esc(typeName(port.type))}</b><div class="field-checks">${fields.join('')}</div></section>`
+    })
+    .join('')
+  modalForm(
+    '展开字段 · ' + n.name,
+    '<small>勾选要单独连线的字段。完整输出会保留，取消勾选会移除对应引脚和连线。</small>' + html,
+    '应用到画布',
+    async (data) => {
+      const keep = (node.expand || []).filter((x) => !ports.some((p) => p.id === x.port))
+      const expand = keep.concat(data.getAll('field').map((i) => choices[i]))
+      await s.replaceNode({ ...node, inputs: { ...node.inputs }, expand })
+    },
+    'editor'
+  )
 }
 
 function ports(s, n) {
@@ -158,7 +200,7 @@ export function inspect(s) {
   const [id] = s.ids,
     n = s.view.nodes.get(id)
   const group = byID(s.g.groups, id)
-  let html = ''
+  let html
   if (s.edge != null && s.view.edges[s.edge]) html = edgePanel(s, s.view.edges[s.edge])
   else if (s.ids.length > 1) html = groupControls(s)
   else if (group)
@@ -170,6 +212,7 @@ export function inspect(s) {
  ${editable ? iconButton('copy-nodes', '复制节点', 'copy') + iconButton('delete-nodes', '删除节点', 'trash') : ''}</div>
  ${composite ? button('enter', '进入组合', 'right', 'btn compact') + (editable ? button('boundary', '管理外部引脚', 'network', 'btn compact') + button('unfold', '在原位置展开', 'layers', 'btn compact') : '') : ''}
  ${!composite && editable ? button('configure', '配置节点', 'settings', 'btn compact') : ''}
+ ${editable && n.ports.some((p) => expandable(n, p)) ? button('expand-fields', '展开字段', 'expand', 'btn compact') : ''}
  ${n.kind === 'constant' ? jsonPanel('常量值', n.config.value, true) : ''}
  ${n.kind === 'agent.call' && !s.readonly ? '<small>可在配置中编辑提示词模板、具名输入和输出。</small>' + editorCapabilities(s, n) : ''}
  ${s.issues
@@ -232,7 +275,17 @@ function joinCounts(counts) {
 function overview(s) {
   const { run: r, event: e, retryIds, childEventIds, branches, joinCounts: counts } = s.detail
   const positions = branches.filter((b) => ['ready', 'evaluating', 'calling', 'waiting'].includes(b.phase))
-  const labels = { input: '待输入', choice: '待选择', join: '待汇合', agent: '排队中' }
+  const labels = {
+    input: '待输入',
+    choice: '待选择',
+    join: '待汇合',
+    agent: '排队中',
+    buttons: '待选择',
+    confirm: '待确认',
+    breakpoint: '断点暂停',
+    delay: '延时中',
+    condition: '等待条件',
+  }
   const tasks = r.taskIds.filter((id) => S.cards.some((c) => c.task.id === id))
   return `<h3>本次执行</h3><div class="row spread">${badge(r.status)}
  <time ${r.finishedAt ? '' : `data-start="${r.createdAt}"`}>${duration(r.createdAt, r.finishedAt)}</time></div>
@@ -245,7 +298,12 @@ function overview(s) {
    .join('')}
  ${s.steps
    .filter((st) => st.requestId && st.phase === 'waiting')
-   .map((st) => requestButton(st.requestId, '回答 · ' + title(s, st.nodeId)))
+   .map((st) =>
+     requestButton(
+       st.requestId,
+       (s.layout[st.nodeId].kind === 'debug.break' ? '检查 · ' : '回答 · ') + title(s, st.nodeId)
+     )
+   )
    .join('')}
  ${s.steps
    .filter((st) => st.error)
@@ -260,11 +318,15 @@ function overview(s) {
 function callInfo(call) {
   if (!call) return ''
   const { requested: r, reported } = call
+  if (r?.command) return jsonPanel('命令 · ' + r.command.name, r)
+  if (r?.path) return jsonPanel('写入文件', r.path)
   if (!r?.agent) return jsonPanel('工具调用', call)
   const mode = { project: '跟随项目', profile: '指定配置', wire: '来自连线', literal: '自定义代理' }
   return `<dl class="report">
  <dt>本次代理</dt><dd>${esc(providerName(r.agent.provider))}</dd>
  <dt>来源</dt><dd>${esc([mode[r.source], r.profileName || r.sourceNode].filter(Boolean).join(' · '))}</dd>
+ ${r.directory ? `<dt>工作目录</dt><dd>${esc(r.directory)}</dd>` : ''}
+ ${r.timeout ? `<dt>超时</dt><dd>${esc(r.timeout)} 秒</dd>` : ''}
  <dt>请求模型</dt><dd>${esc(r.effectiveModel || '代理默认')}</dd>
  <dt>报告模型</dt><dd>${esc(reported?.model || '未提供')}</dd>
  <dt>用量</dt><dd>${
@@ -282,16 +344,20 @@ async function stepDetails(s, holder, offset, open) {
     const d = await request('runs/' + s.id + '/steps/' + holder.dataset.id)
     if (!holder.isConnected) return
     const { step, inputs, outputs, logs, call, functions } = d
+    const kind = s.layout[step.nodeId].kind
+    const waiting = step.phase === 'waiting'
     const raw = outputs?.raw
     const text = logs
       .filter((l) => l.kind === 'display')
       .map((l) => l.message)
       .join('\n')
     const progress = logs.filter((l) => l.kind !== 'display')
-    holder.innerHTML = `<div class="row spread">${badge(step.phase)}<time ${step.finishedAt ? '' : `data-start="${step.startedAt || step.createdAt}"`}>${duration(step.startedAt || step.createdAt, step.finishedAt)}</time></div>
+    holder.innerHTML = `<div class="row spread">${badge(step.phase, waiting ? waitingLabel(kind, step) : undefined)}<time ${step.finishedAt ? '' : `data-start="${step.startedAt || step.createdAt}"`}>${duration(step.startedAt || step.createdAt, step.finishedAt)}</time></div>
  ${step.error ? errMsg(step.error, s) : ''}
- ${step.requestId && step.phase === 'waiting' ? requestButton(step.requestId, '回答请求') : ''}
- ${text ? markdown(text) : ''}${raw ? `<details class="values" open><summary>原始回复</summary><pre class="path">${esc(raw)}</pre></details>` : ''}
+ ${step.requestId && waiting ? requestButton(step.requestId, kind === 'debug.break' ? '查看断点' : '回答请求') : ''}
+ ${step.wakeAt ? `<small>${stamp(step.wakeAt)}${kind === 'delay' ? ' 继续' : ' 再次检查'}</small>` : ''}
+ ${kind === 'ui.diff' && outputs?.comparison ? comparison(outputs.comparison) : text ? (outputs.format === 'plain' ? `<pre class="path">${esc(text)}</pre>` : markdown(text)) : ''}
+ ${call?.requested?.command ? commandOutput(outputs) : ''}${raw ? `<details class="values" open><summary>原始回复</summary><pre class="path">${esc(raw)}</pre></details>` : ''}
  ${callInfo(call)}${jsonPanel('本次输入', inputs)}${jsonPanel('本次输出', outputs)}
  ${functions?.length || Object.keys(functions || {}).length ? jsonPanel('同步函数取值', functions) : ''}
  ${progress.length ? `<div class="step-logs"><h4>运行日志</h4>${progress.map((l) => `<div><time>${stamp(l.createdAt)}</time><p>${esc(l.message)}</p></div>`).join('')}</div>` : ''}
@@ -313,7 +379,7 @@ export function timeline(s) {
      (
        st
      ) => `<button class="visit ${st.phase}" data-do="step" data-step="${st.id}" aria-pressed="${s.stepId === st.id}">
- <span class="dot"></span><span>${esc(title(s, st.nodeId))}<small>#${st.id} · ${st.branchId.slice(0, 5)} · ${st.phase === 'waiting' && !st.requestId ? '待汇合' : statusNames[st.phase]}</small></span></button>`
+ <span class="dot"></span><span>${esc(title(s, st.nodeId))}<small>#${st.id} · ${st.branchId.slice(0, 5)} · ${st.phase === 'waiting' ? waitingLabel(s.layout[st.nodeId].kind, st) : statusNames[st.phase]}</small></span></button>`
    )
    .join('')}`
   host.scrollTop = scroll
@@ -330,6 +396,7 @@ export function inspectActions(s) {
     )
   return {
     configure: () => s.configure(s.ids[0]),
+    'expand-fields': ({ pin }) => expandFields(s, node(), pin),
     rule: ({ pin, id = s.ids[0] }) => ruleForm(s, id, portAt(s.view.nodes.get(id), pin)),
     link: ({ pin }) => wire(s, node(), portAt(node(), pin)),
     unlink: ({ edge }) =>

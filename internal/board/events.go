@@ -115,6 +115,23 @@ func (b *Board) dispatchEvent(tx *sql.Tx, pid, kind, opID string, tid int64, pay
 	}
 	for _, l := range plans {
 		for _, entry := range l.plan.Entries[key] {
+			n := l.plan.Nodes[entry]
+			if n.Kind == "event.task" {
+				before, _ := payload["before"].(Task)
+				after, _ := payload["after"].(Task)
+				if kind == "task.deleted" {
+					after = before
+				}
+				if src := n.Str("source"); src != "" && src != source {
+					continue
+				}
+				if state := n.Str("status"); state != "" && state != after.Status {
+					continue
+				}
+				if prev := n.Str("beforeStatus"); prev != "" && prev != before.Status {
+					continue
+				}
+			}
 			r := Run{ID: uid(), EventID: d.EventID, BlueprintID: l.id, Version: l.version, EntryID: entry}
 			if tid != 0 {
 				r.TaskIDs = []int64{tid}

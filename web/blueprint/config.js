@@ -21,13 +21,20 @@ import {
 import { valueEditor, ruleEditor, fieldsEditor, typeChoices, typeName, extensionChoices } from '../fields.js'
 import { properties, source, pair, setRule, mergeInputs, realIDs, same, portAt } from './document.js'
 import { jsonPanel } from '../detail.js'
+import {
+  routeEditor,
+  predicateEditor,
+  arrayPropertyEditor,
+  mathNames,
+  options,
+  operators,
+} from './options.js'
 
 const place = (form, sel, node) => form.querySelector(sel).replaceChildren(node)
 const list = (items, current) => items.map((x) => option(x.id, x.name, current)).join('')
-const primitives = ['text', 'int', 'decimal', 'bool']
 const typed = (arr, current) => arr.map((t) => option(t, typeName(t), current)).join('')
 
-function promptEditor(c, args) {
+function promptEditor(c, args, text = false) {
   const el = document.createElement('div')
   el.className = 'stack'
   const choices = new Map()
@@ -57,10 +64,12 @@ function promptEditor(c, args) {
   el.innerHTML =
     area(
       'template',
-      '提示词模板',
+      text ? '文本模板' : '提示词模板',
       template,
-      'rows="6" placeholder="写下本次工作要求，在下方插入参数或字段"',
-      '只会发送显式插入的内容。提示词引脚传入完整文本时优先使用连线。'
+      'rows="6" placeholder="输入文本，在下方插入参数或字段"',
+      text
+        ? '从下方选择具名输入或字段，运行时会自动替换成实际内容。'
+        : '只会发送显式插入的内容。提示词引脚传入完整文本时优先使用连线。'
     ) + select('symbol', '插入输入或字段', '')
   const box = el.querySelector('textarea')
   const pick = el.querySelector('select')
@@ -92,8 +101,7 @@ function promptEditor(c, args) {
     for (const m of box.value.matchAll(/⟦([^⟧]+)⟧/g)) {
       if (m.index > start) parts.push({ text: box.value.slice(start, m.index) })
       const part = choices.get(m[1])
-      if (!part || !byID(fields, part.input))
-        throw Error('提示词引用的输入已移除，请重新插入「' + m[1] + '」')
+      if (!part || !byID(fields, part.input)) throw Error('模板引用的输入已移除，请重新插入「' + m[1] + '」')
       parts.push(part)
       start = m.index + m[0].length
     }
@@ -205,39 +213,94 @@ function nodeConfig(n) {
   el.className = 'stack'
   const dynamic = (html) => {
     el.innerHTML = html
-    el.read = () => Object.fromEntries([...el.querySelectorAll('select')].map((s) => [s.name, s.value]))
+    const fields = [...el.querySelectorAll('select')]
+    el.read = () => Object.fromEntries(fields.map((s) => [s.name, s.value]))
   }
   const shapeTypes = [
     'task',
     'agent',
-    ...S.catalog.types.filter((t) => t.kind === 'struct').map((t) => 'struct:' + t.id),
+    ...[...S.builtins, ...S.catalog.types]
+      .filter((t) => t.kind === 'struct' && !['agent', 'task'].includes(t.id))
+      .map((t) => 'struct:' + t.id),
   ]
   switch (n.kind) {
-    case 'event.task':
+    case 'event.task': {
+      const status = { '': '不限', todo: '未完成', doing: '进行中', done: '已完成' }
       dynamic(
-        select(
-          'event',
-          '事件',
-          Object.entries(taskEvents)
-            .map(([k, v]) => option(k, v, c.event))
-            .join('')
-        )
+        select('event', '事件', options(taskEvents, c.event)) +
+          select(
+            'source',
+            '来源',
+            options({ '': '不限', user: '用户操作', blueprint: '蓝图操作' }, c.source)
+          ) +
+          '<div class="two-col">' +
+          select('beforeStatus', '变更前状态', options(status, c.beforeStatus)) +
+          select('status', '变更后状态', options(status, c.status)) +
+          '</div>' +
+          '<small>只在符合所有条件时触发。删除任务时按删除前的状态判断。</small>'
       )
+      const event = el.querySelector('[name=event]')
+      const before = el.querySelector('[name=beforeStatus]')
+      const after = el.querySelector('[name=status]')
+      event.onchange = () => {
+        const added = event.value === 'task.added',
+          removed = event.value === 'task.deleted'
+        before.closest('.field').hidden = added
+        after.closest('.field').hidden = removed
+        if (added) before.value = ''
+        if (removed) {
+          before.value = before.value || after.value
+          after.value = ''
+        }
+      }
+      event.onchange()
       break
+    }
     case 'event.operation':
     case 'operation.emit':
       dynamic(
         select(
           'operationId',
           '操作',
-          list(
-            S.catalog.operations.filter((o) => n.kind === 'event.operation' || o.target === 'project'),
-            c.operationId
-          ),
+          S.catalog.operations
+            .map((o) => option(o.id, (o.target === 'task' ? '任务 · ' : '项目 · ') + o.name, c.operationId))
+            .join(''),
           'required'
         )
       )
       break
+    case 'project.command': {
+      const commands = S.project.commands || []
+      dynamic(
+        select(
+          'commandId',
+          '项目命令',
+          option('', '请选择命令') + list(commands, c.commandId),
+          'required',
+          '在项目设置中维护命令。返回非零退出码时走「未通过」，程序无法启动或超时走「执行失败」。'
+        ) +
+          '<pre class="path"></pre>' +
+          (commands.length ? '' : button('project-edit', '前往项目设置添加命令', 'settings', 'btn'))
+      )
+      const chosen = el.querySelector('select')
+      chosen.onchange = () => {
+        const cmd = byID(commands, chosen.value)
+        const view = el.querySelector('pre')
+        view.hidden = !cmd
+        if (cmd)
+          view.textContent =
+            [cmd.program, ...(cmd.args || [])].join(' ') + '\n工作目录 · ' + (cmd.directory || '项目根目录')
+      }
+      chosen.onchange()
+      break
+    }
+    case 'text.format': {
+      const args = fieldsEditor(c.args, '具名输入')
+      const template = promptEditor(c, args, true)
+      el.append(args, template)
+      el.read = () => ({ args: args.read(), template: template.read() })
+      break
+    }
     case 'agent.profile':
       dynamic(select('profileId', '代理配置', list(S.profiles, c.profileId), 'required'))
       break
@@ -304,29 +367,32 @@ function nodeConfig(n) {
       })
       break
     }
-    case 'field':
-    case 'array.filter': {
-      const field = n.kind === 'field'
-      const current = field ? c.of : c.itemType
-      el.innerHTML =
-        select(
-          'object',
-          field ? '对象类型' : '元素类型',
-          field ? typed(shapeTypes, current) : typeChoices(current, false)
-        ) + select('path', field ? '属性' : '比较字段', '')
+    case 'branch':
+    case 'array.find':
+    case 'array.filter':
+      predicateEditor(el, n.kind, c)
+      break
+    case 'array.sort':
+    case 'array.remove':
+    case 'array.contains':
+    case 'array.unique':
+    case 'array.diff':
+    case 'array.intersect':
+    case 'array.project':
+      arrayPropertyEditor(el, n.kind, c)
+      break
+    case 'field': {
+      el.innerHTML = select('object', '对象类型', typed(shapeTypes, c.of)) + select('path', '属性', '')
       const [type, pick] = el.querySelectorAll('select')
       type.onchange = () => {
-        const items = properties(type.value)
-        pick.innerHTML =
-          (field ? '' : option('[]', '整个元素', JSON.stringify(c.path))) +
-          items
-            .map((f) =>
-              option(JSON.stringify(f.path), f.name + ' · ' + typeName(f.type), JSON.stringify(c.path))
-            )
-            .join('')
+        pick.innerHTML = properties(type.value)
+          .map((f) =>
+            option(JSON.stringify(f.path), f.name + ' · ' + typeName(f.type), JSON.stringify(c.path))
+          )
+          .join('')
       }
       type.onchange()
-      el.read = () => ({ [field ? 'of' : 'itemType']: type.value, path: JSON.parse(pick.value) })
+      el.read = () => ({ of: type.value, path: JSON.parse(pick.value) })
       break
     }
     case 'struct.make':
@@ -341,44 +407,100 @@ function nodeConfig(n) {
         )
       )
       break
+    case 'compare': {
+      dynamic(select('type', '比较值类型', typeChoices(c.type)) + select('op', '比较方式', ''))
+      const [type, op] = el.querySelectorAll('select')
+      type.onchange = () => {
+        op.innerHTML = operators(type.value, op.value || c.op)
+      }
+      type.onchange()
+      break
+    }
+    case 'empty':
+      dynamic(select('type', '检查类型', typeChoices(c.type)))
+      for (const opt of [...el.querySelector('select').options])
+        if (opt.value !== 'text' && !opt.value.endsWith('[]')) opt.remove()
+      break
     case 'equals':
-      dynamic(select('type', '比较值类型', typeChoices(c.type)))
+    case 'provided':
+    case 'select':
+    case 'debug.log':
+    case 'debug.break':
+      dynamic(select('type', n.kind === 'select' ? '输出类型' : '数据类型', typeChoices(c.type)))
       break
     case 'convert':
       dynamic(
-        select('of', '输入类型', typeChoices(c.of)) + select('type', '目标类型', typed(primitives, c.type))
+        select('of', '输入类型', typeChoices(c.of)) +
+          select('type', '目标类型', typeChoices(c.type)) +
+          '<small>结构体和数组转为文本时生成 JSON。将 JSON 文本转入结构体时使用字段标识。</small>'
       )
       break
     case 'math':
+    case 'between':
+    case 'random':
       dynamic(
         select('type', '数值类型', typed(['int', 'decimal'], c.type)) +
-          select(
-            'op',
-            '运算',
-            ['加', '减', '乘', '除'].map((v, i) => option(['add', 'sub', 'mul', 'div'][i], v, c.op)).join('')
-          )
+          (n.kind === 'math' ? select('op', '运算', options(mathNames, c.op)) : '')
       )
       break
     case 'foreach':
     case 'array.at':
+    case 'array.append':
+    case 'array.slice':
     case 'array.count':
       dynamic(select('itemType', '元素类型', typeChoices(c.itemType, false)))
       break
     case 'fork':
+    case 'switch':
+    case 'pick':
+    case 'ui.buttons':
+      routeEditor(el, n.kind, c)
+      break
+    case 'array.make':
+    case 'array.merge':
+    case 'coalesce':
+    case 'text.concat':
     case 'join': {
-      const fork = n.kind === 'fork'
-      el.innerHTML = input(
-        'count',
-        fork ? '并发分支数' : '汇合输入数',
-        fork ? c.outputs.length : c.count,
-        `type="number" min="${fork ? 2 : 1}" required`
-      )
-      el.read = () => {
-        const count = el.querySelector('input').valueAsNumber
-        return fork ? { outputs: Array.from({ length: count }, (_, i) => c.outputs[i] || uid()) } : { count }
-      }
+      el.innerHTML =
+        (n.kind.startsWith('array.')
+          ? select('itemType', '元素类型', typeChoices(c.itemType, false))
+          : n.kind === 'coalesce'
+            ? select('type', '数据类型', typeChoices(c.type))
+            : '') +
+        input(
+          'count',
+          n.kind === 'join' ? '汇合输入数' : '输入数量',
+          c.count,
+          'type="number" min="1" required'
+        )
+      const type = el.querySelector('select')
+      el.read = () => ({
+        count: el.querySelector('input').valueAsNumber,
+        ...(type ? { [type.name]: type.value } : {}),
+      })
       break
     }
+    case 'file.search':
+      dynamic(select('by', '搜索范围', options({ name: '文件名', content: '文件内容' }, c.by)))
+      break
+    case 'ui.diff':
+      dynamic(select('mode', '对比方式', options({ pair: '修改前和修改后', patch: 'Git 差异文本' }, c.mode)))
+      break
+    case 'ui.show':
+      dynamic(select('format', '展示格式', options({ markdown: 'Markdown', plain: '纯文本' }, c.format)))
+      break
+    case 'gate':
+      el.innerHTML = check('open', '初始状态为打开', c.open)
+      el.read = () => ({ open: el.querySelector('input').checked })
+      break
+    case 'end':
+      el.innerHTML = select(
+        'endState',
+        '分支结果',
+        options({ success: '成功', failed: '失败' }, c.failed ? 'failed' : 'success')
+      )
+      el.read = () => ({ failed: el.querySelector('select').value === 'failed' })
+      break
     default:
       el.read = () => c
   }
@@ -402,16 +524,14 @@ export function configureNode(s, id) {
         label: data.get('label') || '',
         config: config.read(),
       }
-      if (['ui.input', 'ui.choose'].includes(node.kind)) {
-        updated.inputs.prompt = prompt.read()
-      }
+      if (prompt) updated.inputs.prompt = prompt.read()
       await s.replaceNode(updated)
     },
     'editor'
   )
   const config = nodeConfig(node)
   let prompt
-  if (['ui.input', 'ui.choose'].includes(node.kind)) {
+  if (['ui.input', 'ui.choose', 'ui.confirm', 'ui.buttons', 'debug.break'].includes(node.kind)) {
     prompt = ruleEditor('text', portAt(s.layout[id], 'in:prompt').rule, '提示语', { multiline: true })
     config.prepend(prompt)
   }
@@ -462,13 +582,22 @@ export function variableForm(s, id) {
     v ? '编辑变量' : '新建变量',
     input('name', '变量名称', v?.name, 'required autofocus') +
       select('varType', '变量类型', typeChoices(v?.type || 'text'), v ? 'disabled' : '') +
-      '<div class="slot"></div><small>初始值在蓝图生效时用于新变量。修改当前值请使用实时变量面板。</small>',
+      select(
+        'scope',
+        '作用范围',
+        options(
+          { blueprint: '整张蓝图共享', run: '本次执行共享', branch: '当前分支独立' },
+          v?.scope || 'blueprint'
+        )
+      ) +
+      '<div class="slot"></div><small>蓝图共享值可以实时修改。每次执行都会重新初始化局部变量，分支在并发时复制当前值，汇合后新分支使用初始值。</small>',
     '应用到画布',
     (data) => {
       const entry = {
         id: id || uid(),
         name: data.get('name').trim(),
         type: sel.value,
+        scope: data.get('scope'),
         initial: editor.read(),
       }
       return s.change((g) => {

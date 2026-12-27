@@ -28,6 +28,9 @@ type Run struct {
 }
 
 type checkpoint struct {
+	Locals    object                        `json:"locals,omitempty"`
+	Branches  map[string]object             `json:"branches,omitempty"`
+	Flags     map[string]bool               `json:"flags,omitempty"`
 	Joins     map[string]map[string][]int64 `json:"joins,omitempty"`
 	Loops     map[string]*iteration         `json:"loops,omitempty"`
 	Unhandled []int64                       `json:"unhandled,omitempty"`
@@ -40,6 +43,8 @@ type iteration struct {
 	Index, Pending   int
 	Base             arrival
 	Failed           bool
+	Break            bool
+	Start, End, Step int64
 }
 
 type arrival struct {
@@ -48,6 +53,7 @@ type arrival struct {
 }
 
 type Step struct {
+	WakeAt     int64          `json:"wakeAt,omitzero"`
 	ID         int64          `json:"id"`
 	RunID      string         `json:"-"`
 	BranchID   string         `json:"branchId"`
@@ -90,7 +96,7 @@ func runByID(q queryer, id string) (Run, error) {
 	return scanRun(q.QueryRow(runSQL+" WHERE r.id=?", id))
 }
 
-const stepSQL = `SELECT s.id,s.run_id,s.branch_id,s.node_id,s.input_port,s.phase,coalesce(s.exit_port,''),s.created_at,s.started_at,s.finished_at,s.error_json,s.context_json,coalesce(i.id,'')
+const stepSQL = `SELECT s.id,s.run_id,s.branch_id,s.node_id,s.input_port,s.phase,coalesce(s.exit_port,''),s.created_at,s.started_at,s.finished_at,s.error_json,s.context_json,coalesce(i.id,''),coalesce(s.wake_at,0)
  FROM steps s LEFT JOIN interactions i ON i.step_id=s.id`
 
 func scanStep(s scanner) (Step, error) {
@@ -98,10 +104,13 @@ func scanStep(s scanner) (Step, error) {
 	var ts int64
 	var start, end sql.NullInt64
 	var raw, ctx []byte
-	if err := s.Scan(&st.ID, &st.RunID, &st.BranchID, &st.NodeID, &st.InputPort, &st.Phase, &st.ExitPort, &ts, &start, &end, &raw, &ctx, &st.RequestID); err != nil {
+	if err := s.Scan(&st.ID, &st.RunID, &st.BranchID, &st.NodeID, &st.InputPort, &st.Phase, &st.ExitPort, &ts, &start, &end, &raw, &ctx, &st.RequestID, &st.WakeAt); err != nil {
 		return st, err
 	}
 	st.CreatedAt = stamp(ts)
+	if st.Phase != "waiting" && st.Phase != "ready" {
+		st.WakeAt = 0
+	}
 	if start.Valid {
 		st.StartedAt = stamp(start.Int64)
 	}
@@ -122,15 +131,17 @@ func step(q queryer, id int64) (Step, error) {
 }
 
 func (r *Run) refresh(tx *sql.Tx) error {
-	var working, ready, questions, waiting int
+	var working, ready, questions, waiting, paused int
 	err := tx.QueryRow(`SELECT count(*) FILTER (WHERE phase IN ('evaluating','calling')),
   count(*) FILTER (WHERE phase='ready'),count(*) FILTER (WHERE i.state='pending'),
-  count(*) FILTER (WHERE phase='waiting') FROM steps s LEFT JOIN interactions i ON i.step_id=s.id WHERE s.run_id=?`, r.ID).Scan(&working, &ready, &questions, &waiting)
+  count(*) FILTER (WHERE phase='waiting'),count(*) FILTER(WHERE i.state='pending' AND json_extract(i.prompt_json,'$.kind')='breakpoint') FROM steps s LEFT JOIN interactions i ON i.step_id=s.id WHERE s.run_id=?`, r.ID).Scan(&working, &ready, &questions, &waiting, &paused)
 	if err != nil {
 		return err
 	}
 	var end any
 	switch {
+	case paused > 0:
+		r.Status = "waiting"
 	case working > 0:
 		r.Status = "running"
 	case ready > 0:
@@ -235,42 +246,72 @@ func (r *Run) endPath(tx *sql.Tx, a arrival, failed bool) error {
 	return nil
 }
 
-func (r *Run) iterate(tx *sql.Tx, p *bp.Plan, s Step, items []any) error {
-	a := s.Context
+// 遍历固定首次取到的数组和范围。条件循环在每一轮开始时重新取值。
+func (r *Run) iterate(tx *sql.Tx, p *bp.Plan, s Step, in object) error {
+	kind := p.Nodes[s.NodeID].Kind
 	var key string
+	items, _ := in["items"].([]any)
 	if s.InputPort == "item" {
-		key = a.Frames[len(a.Frames)-1]
+		key = s.Context.Frames[0]
 		loop := r.State.Loops[key]
-		a = loop.Base
-		s.Context = a
-		var raw []byte
-		if err := tx.QueryRow("SELECT inputs_json FROM steps WHERE id=?", loop.StepID).Scan(&raw); err != nil {
-			return err
+		s.Context = loop.Base
+		if kind == "foreach" && !loop.Break {
+			var raw []byte
+			if err := tx.QueryRow("SELECT inputs_json FROM steps WHERE id=?", loop.StepID).Scan(&raw); err != nil {
+				return err
+			}
+			var first bp.Evaluation
+			if err := json.Unmarshal(raw, &first); err != nil {
+				return err
+			}
+			items, _ = first.Values["items"].([]any)
 		}
-		var first struct {
-			Values struct {
-				Items []any `json:"items"`
-			} `json:"values"`
-		}
-		if err := json.Unmarshal(raw, &first); err != nil {
-			return err
-		}
-		items = first.Values.Items
 	} else {
 		key = strconv.FormatInt(s.ID, 10)
 		if r.State.Loops == nil {
 			r.State.Loops = map[string]*iteration{}
 		}
-		r.State.Loops[key] = &iteration{StepID: s.ID, NodeID: s.NodeID, BranchID: s.BranchID, Base: a}
+		loop := &iteration{StepID: s.ID, NodeID: s.NodeID, BranchID: s.BranchID, Base: s.Context}
+		if kind == "for" {
+			loop.Start, loop.End, loop.Step = numberID(in["start"]), numberID(in["end"]), numberID(in["step"])
+			if in["start"] == nil || in["end"] == nil || loop.Step == 0 {
+				return fmt.Errorf("请指定起始值、结束值和非零步长")
+			}
+		}
+		r.State.Loops[key] = loop
 	}
 	loop := r.State.Loops[key]
-	if loop.Index >= len(items) {
+	out := object{"index": loop.Index}
+	more := !loop.Break
+	if more {
+		switch kind {
+		case "foreach":
+			if items == nil {
+				return fmt.Errorf("未提供遍历数组")
+			}
+			more = loop.Index < len(items)
+			if more {
+				out["item"] = items[loop.Index]
+			}
+		case "for":
+			index := loop.Start + int64(loop.Index)*loop.Step
+			more = loop.Step > 0 && index <= loop.End || loop.Step < 0 && index >= loop.End
+			out["index"] = index
+		case "while":
+			var ok bool
+			more, ok = in["condition"].(bool)
+			if !ok {
+				return fmt.Errorf("未提供循环条件")
+			}
+		}
+	}
+	if !more {
 		delete(r.State.Loops, key)
 		return r.advance(tx, p, s, object{}, "done", nil)
 	}
 	loop.Pending = 1
-	s.Context = arrival{Refs: maps.Clone(a.Refs), Frames: []string{key}}
-	return r.advance(tx, p, s, object{"item": items[loop.Index], "index": loop.Index}, "body", nil)
+	s.Context = arrival{Refs: maps.Clone(loop.Base.Refs), Frames: []string{key}}
+	return r.advance(tx, p, s, out, "body", nil)
 }
 
 func (r *Run) fork(tx *sql.Tx, p *bp.Plan, s Step) error {
@@ -291,7 +332,11 @@ func (r *Run) fork(tx *sql.Tx, p *bp.Plan, s Step) error {
 		r.State.Loops[key].Pending += len(targets) - 1
 	}
 	for _, target := range targets {
-		if err := enqueue(tx, r.ID, uid(), target, a); err != nil {
+		branch := uid()
+		if values := r.State.Branches[s.BranchID]; len(values) > 0 {
+			r.State.Branches[branch] = maps.Clone(values)
+		}
+		if err := enqueue(tx, r.ID, branch, target, a); err != nil {
 			return err
 		}
 	}

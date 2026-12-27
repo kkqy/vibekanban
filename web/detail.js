@@ -30,6 +30,50 @@ export function jsonPanel(title, value, open = false) {
   return `<details class="values" ${open ? 'open' : ''}><summary>${esc(title)}</summary><pre class="path">${jsonText(value)}</pre></details>`
 }
 
+function renderDiff(diff) {
+  if (!diff) return '<p class="hint">没有差异</p>'
+  const lines = diff.split('\n').map((line) => {
+    const type = line.startsWith('+')
+      ? 'plus'
+      : line.startsWith('-')
+        ? 'minus'
+        : line.startsWith('@@')
+          ? 'range'
+          : ''
+    return `<span class="${type}">${esc(line)}</span>`
+  })
+  return `<pre class="diff">${lines.join('\n')}</pre>`
+}
+
+// 以相同行为锚点，从两个文本的当前位置向后对齐，避免整段插入后行号错位。
+export function comparison({ title, before = '', after = '', diff }) {
+  if (diff === undefined && before !== after) {
+    const a = before ? before.split('\n') : []
+    const b = after ? after.split('\n') : []
+    const index = new Map()
+    for (let j = b.length - 1; j >= 0; j--) {
+      if (!index.has(b[j])) index.set(b[j], [])
+      index.get(b[j]).push(j)
+    }
+    const lines = []
+    let j = 0
+    for (const line of a) {
+      const possible = index.get(line)
+      while (possible?.length && possible.at(-1) < j) possible.pop()
+      if (!possible?.length) {
+        lines.push('- ' + line)
+        continue
+      }
+      const match = possible.pop()
+      while (j < match) lines.push('+ ' + b[j++])
+      lines.push('  ' + b[j++])
+    }
+    while (j < b.length) lines.push('+ ' + b[j++])
+    diff = lines.join('\n')
+  }
+  return `<div class="change-preview"><b>${esc(title || '变更对比')}</b>${renderDiff(diff)}</div>`
+}
+
 function eventsList(events) {
   return `<div class="timeline">${events
     .map(
@@ -58,23 +102,7 @@ async function filesList(t) {
     host.innerHTML = `<div class="row spread"><h3>${t.project ? '变更文件' : '任务文件'}</h3>
       ${diff ? `<a class="btn compact" href="/api/tasks/${t.id}/patch" download>${icon('download', 16)}下载补丁</a>` : ''}</div>
       <div class="file-list">${links || (diff ? '' : '<p class="hint">尚未产生文件变更。</p>')}</div>
-      ${
-        diff
-          ? `<h3>与 ${esc(t.baseCommit.slice(0, 8))} 的差异</h3><pre class="diff">${diff
-              .split('\n')
-              .map((line) => {
-                const type = line.startsWith('+')
-                  ? 'plus'
-                  : line.startsWith('-')
-                    ? 'minus'
-                    : line.startsWith('@@')
-                      ? 'range'
-                      : ''
-                return `<span class="${type}">${esc(line)}</span>`
-              })
-              .join('\n')}</pre>`
-          : ''
-      }`
+      ${diff ? `<h3>与 ${esc(t.baseCommit.slice(0, 8))} 的差异</h3>${renderDiff(diff)}` : ''}`
   } catch (err) {
     host.innerHTML = `<p class="warning">${esc(err.message)}</p>`
   }
@@ -99,14 +127,22 @@ function overview({ card: { task: t, requestIds, activeRuns }, runs }) {
  </div>`
 }
 
+export function commandOutput({ code, stdout, stderr }) {
+  return `<b>退出码 · ${code ?? '未启动'}</b>${stdout ? `<pre class="path">${esc(stdout)}</pre>` : ''}${stderr ? `<pre class="path warning">${esc(stderr)}</pre>` : ''}`
+}
+
 function results(data) {
   const entries = data.results.map((item) => {
     const r = byID(data.runs, item.runId)
-    const { raw, sessionId, ...fields } = item.outputs || {}
-    const display = fields.text ?? fields.report ?? raw
+    const { raw, sessionId, ...out } = item.outputs || {}
+    const { comparison: pair, noteTaskId, files, format, ...fields } = raw === undefined ? out : {}
+    const named = raw === undefined ? fields : out
+    const display = named.text ?? named.report ?? raw
     return `<section class="panel output">
   <div class="row spread">${actionLink('run/' + item.runId + '/' + item.stepId, graphName(r.blueprintId) + ' · 步骤 ' + item.stepId, 'network', 'text-btn')}<time>${date(item.finishedAt)}</time></div>
-  ${display ? markdown(display) : ''}${Object.keys(fields).some((k) => k !== 'text') ? jsonPanel('具名输出', fields) : ''}
+  ${noteTaskId ? '<b>任务记录</b>' : ''}${pair ? comparison(pair) : display ? (format === 'plain' ? `<pre class="path">${esc(display)}</pre>` : markdown(display)) : ''}
+  ${fields.code != null && fields.stdout != null ? commandOutput(fields) : ''}
+  ${Array.isArray(files) ? files.map((path) => `<div class="row">${icon('file', 15)}<span>${esc(path)}</span></div>`).join('') : ''}${Object.keys(named).some((k) => k !== 'text') ? jsonPanel('具名输出', named) : ''}
   ${raw && raw !== display ? jsonPanel('原始回复', raw) : ''}${sessionId ? jsonPanel('会话标识', sessionId) : ''}</section>`
   })
   return entries.length

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
@@ -54,6 +55,12 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 	if id == "" {
 		return req, errors.New("请为调用选择代理")
 	}
+	dir, err := workingDir(w.project.Path, bp.Text(in["directory"]))
+	if err != nil {
+		return req, err
+	}
+	req.Dir = dir
+	requested["directory"] = dir
 	requested["agent"] = value
 	source := "literal"
 	if w.inputs.Wired["agent"] {
@@ -175,7 +182,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	requested := object{}
 	record := object{"requested": requested}
 	fail := func(err error) (object, object, *bp.Diagnostic) {
-		if n.Kind == "agent.call" && requested["extensions"] == nil {
+		if len(requested) == 0 || n.Kind == "agent.call" && requested["extensions"] == nil {
 			record = nil
 		}
 		return object{}, record, &bp.Diagnostic{Code: "call_failed", NodeID: n.ID, Message: err.Error()}
@@ -183,13 +190,44 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	var req agent.Request
 	var server agent.Server
 	var args object
-	if n.Kind == "agent.call" {
+	var command ProjectCommand
+	var dir string
+	timeout := b.config.Timeout
+	switch n.Kind {
+	case "agent.call":
+		seconds := numberID(w.inputs.Values["timeout"])
+		if seconds < 0 {
+			return fail(errors.New("超时秒数不能小于零"))
+		}
+		if seconds > 0 {
+			timeout = time.Duration(seconds) * time.Second
+		}
+		requested["timeout"] = timeout.Seconds()
 		prepared, err := b.prepareAgent(w, requested)
 		if err != nil {
 			return fail(err)
 		}
 		req = prepared
-	} else {
+	case "file.write", "file.append":
+		requested["path"] = w.inputs.Values["path"]
+	case "project.command":
+		idx := slices.IndexFunc(w.project.Commands, func(c ProjectCommand) bool { return c.ID == n.Str("commandId") })
+		if idx < 0 {
+			return fail(errors.New("未找到命令，请检查项目设置"))
+		}
+		command = w.project.Commands[idx]
+		var err error
+		dir, err = workingDir(w.project.Path, command.Directory)
+		if err != nil {
+			return fail(err)
+		}
+		if command.Timeout > 0 {
+			timeout = time.Duration(command.Timeout) * time.Second
+		}
+		requested["command"] = command
+		requested["directory"] = dir
+		requested["timeout"] = timeout.Seconds()
+	case "mcp.call":
 		requested["serverId"], requested["tool"] = n.Str("serverId"), n.Str("tool")
 		ext, err := extension(b.db, n.Str("serverId"))
 		if err != nil || ext.Kind != "mcp" {
@@ -216,9 +254,26 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 		b.active[w.step.ID] = call
 		b.mu.Unlock()
 	}
-	ctx, cancel := context.WithTimeout(w.ctx, b.config.Timeout)
+	ctx, cancel := context.WithTimeout(w.ctx, timeout)
 	defer cancel()
-	if n.Kind == "mcp.call" {
+	switch n.Kind {
+	case "file.write", "file.append":
+		out, err := writeFile(w.project.Path, n.Kind == "file.append", w.inputs.Values)
+		if err != nil {
+			return fail(err)
+		}
+		return out, record, nil
+	case "project.command":
+		out, err := executeCommand(ctx, dir, command)
+		if err != nil {
+			reason := err.Error()
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				reason = "执行超过时限 " + timeout.String()
+			}
+			return out, record, &bp.Diagnostic{Code: "command_failed", NodeID: n.ID, Message: reason}
+		}
+		return out, record, nil
+	case "mcp.call":
 		raw, structured, err := server.Call(ctx, w.project.Path, n.Str("tool"), args)
 		out := object{"raw": bp.Render(raw)}
 		if err != nil {
@@ -244,7 +299,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	if err != nil {
 		reason := err.Error()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			reason = "调用超过时限 " + b.config.Timeout.String()
+			reason = "调用超过时限 " + timeout.String()
 		}
 		return object{"raw": raw}, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
 	}

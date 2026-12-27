@@ -24,6 +24,7 @@ import {
   removeNodes,
   portAt,
   operationChanges,
+  properties,
   disconnectMissing,
 } from './document.js'
 import { renderPalette, variableList, showPicker, closePicker } from './palette.js'
@@ -149,7 +150,9 @@ function header(s) {
     if (
       !r.finishedAt &&
       s.detail.unhandledStepIds?.length &&
-      s.steps.filter((st) => !st.finishedAt).every((st) => st.phase === 'waiting' && !st.requestId)
+      s.steps
+        .filter((st) => !st.finishedAt)
+        .every((st) => st.phase === 'waiting' && !st.requestId && !st.wakeAt)
     )
       actions += button('retry', '重试失败分支', 'refresh', 'btn compact', 'data-mode="branch"')
     $('#studio-actions').innerHTML =
@@ -356,6 +359,7 @@ export async function openStudio(root, page, id, tab, data) {
       const node = s.view.nodes.get(ids[0])
       const latest = s.steps.findLast((st) => (node?.members || ids).includes(st.nodeId))
       s.stepId = latest?.id
+      variableList(s)
       timeline(s)
     }
     $('#inspection').scrollTop = 0
@@ -392,6 +396,7 @@ export async function openStudio(root, page, id, tab, data) {
     if (!st) return
     s.focus(st.nodeId)
     s.stepId = step
+    variableList(s)
     timeline(s)
     inspect(s)
   }
@@ -424,7 +429,19 @@ export async function openStudio(root, page, id, tab, data) {
     const id = updated.id,
       old = s.layout[id]
     const next = { ...s.g, nodes: s.g.nodes.map((n) => (n.id === id ? updated : n)) }
-    const layout = await describe(s, next)
+    let layout = await describe(s, next)
+    if (updated.expand?.length) {
+      const valid = updated.expand.filter((x) => {
+        const origin = portAt(layout[id], 'out:' + x.port)
+        return (
+          origin && properties(origin.type).some((f) => JSON.stringify(f.path) === JSON.stringify(x.path))
+        )
+      })
+      if (valid.length !== updated.expand.length) {
+        updated.expand = valid
+        layout = await describe(s, next)
+      }
+    }
     const intact = (dir, key) => {
       const prev = portAt(old, dir + ':' + key),
         pin = portAt(layout[id], dir + ':' + key)

@@ -132,10 +132,17 @@
 
 | 样例 | 节点数 | 连线数 | 运行观察 |
 | --- | ---: | ---: | --- |
-| [默认开发](examples/default-development.json) | 14 | 24 | 手工新增需求进入已完成，盘点创建的未完成卡留在原列 |
-| [项目盘点](examples/inventory.json) | 12 | 19 | 读取项目里的 `docs/prd.md`，生成两张已完成、一张未完成，产生三次添加事件 |
+| [默认开发](examples/default-development.json) | 9 | 17 | 手工新增需求进入已完成，盘点创建的未完成卡留在原列 |
+| [项目盘点](examples/inventory.json) | 8 | 15 | 读取项目里的 `docs/prd.md`，生成两张已完成、一张未完成，产生三次添加事件 |
+| [交付验收](examples/delivery.json) | 6 | 9 | 手动移到已完成后选择稍后提醒，延时结束再次请求验收。退回后保留原文且不触发新的验收 |
 | [切换审查模型](examples/review-agent.json) | 6 | 8 | 命令行模拟程序收到新模型名和原本的审查指令 |
 | [并行审查](examples/parallel-review.json) | 16 | 37 | 两路调用时间重叠，汇总含两路结果。取消和空选各建零张卡，记录的动作不同。选第一、三项只生成指定的两张卡。关闭测试分支后仍可汇合 |
+
+### 节点编排检查
+
+- [数据运算](../../internal/blueprint/transforms_test.go)覆盖选择分支按需读取、错误字段定位、结构体输出展开、文本字符位置、数组顺序和时间跨日。
+- [项目操作](../../internal/board/project_nodes_test.go)覆盖任务事件过滤、子事件、成果归属、项目文件、Git 暂存差异、命令三个出口和 v1 库升级。
+- [流程控制](../../internal/board/control_test.go)覆盖嵌套循环、重试条件、分支变量、断点、按按钮继续、重启恢复等待与版本切换。
 
 ### 其他检查
 

@@ -19,6 +19,9 @@ func historicalCopy(tx *sql.Tx, failed Run, rev Revision) (string, error) {
 		return "", err
 	}
 	for _, v := range rev.Graph.Variables {
+		if v.Local() {
+			continue
+		}
 		val, ok := failed.State.Variables[v.ID]
 		if !ok {
 			val = v.Initial

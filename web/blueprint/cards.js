@@ -1,5 +1,6 @@
 import { state as S, esc, byID, statusNames } from '../ui.js'
 import { icon } from '../icons.js'
+import { mathNames, comparisons } from './options.js'
 import { summary, typeName } from '../fields.js'
 import { keyOf, portAt, source, pair, properties } from './document.js'
 
@@ -17,7 +18,65 @@ export function pinColor(pin) {
   return '#6deaa1'
 }
 
+const controls = [
+  'branch',
+  'switch',
+  'fork',
+  'join',
+  'foreach',
+  'for',
+  'while',
+  'break',
+  'continue',
+  'once',
+  'gate',
+  'wait',
+  'delay',
+  'end',
+]
 const icons = {
+  'task.history': 'history',
+  'task.results': 'review',
+  'task.note': 'edit',
+  'board.stats': 'board',
+  'run.info': 'activity',
+  'project.command': 'terminal',
+  'file.search': 'search',
+  'file.exists': 'check',
+  'file.write': 'save',
+  'file.append': 'edit',
+  'git.status': 'git',
+  'git.log': 'history',
+  'git.diff': 'branch',
+  'ui.diff': 'branch',
+  'ui.buttons': 'keyboard',
+  'ui.confirm': 'check',
+  'debug.log': 'terminal',
+  'debug.break': 'pause',
+  'debug.error': 'error',
+  switch: 'branch',
+  while: 'refresh',
+  for: 'refresh',
+  break: 'stop',
+  continue: 'right',
+  delay: 'clock',
+  wait: 'clock',
+  once: 'bolt',
+  gate: 'play',
+  end: 'stop',
+  'text.format': 'braces',
+  'text.match': 'search',
+  'text.contains': 'search',
+  'array.find': 'search',
+  'array.sort': 'filter',
+  pick: 'list',
+  select: 'branch',
+  coalesce: 'layers',
+  provided: 'check',
+  empty: 'inbox',
+  between: 'target',
+  compare: 'review',
+  random: 'grid',
   'event.task': 'bolt',
   'event.operation': 'bolt',
   'operation.emit': 'play',
@@ -54,9 +113,15 @@ const icons = {
 const symbols = { equals: '=', and: '∧', or: '∨', not: '¬', math: '±' }
 export function nodeIcon(kind) {
   if (symbols[kind]) return `<b>${symbols[kind]}</b>`
-  return icon(icons[kind] || 'folder', 17)
+  const group = kind.split('.')[0]
+  return icon(icons[kind] || { array: 'list', time: 'clock', text: 'file' }[group] || 'folder', 17)
 }
 
+export function waitingLabel(kind, step) {
+  if (step.wakeAt) return kind === 'delay' ? '延时中' : '等待条件'
+  if (kind === 'debug.break') return '断点暂停'
+  return step.requestId ? '待回答' : '待汇合'
+}
 function nodeState(s, n, singleExit) {
   const ids = n.members || [n.id]
   const steps = s.steps.filter((st) => ids.includes(st.nodeId) || ids.includes(st.error?.nodeId))
@@ -64,7 +129,11 @@ function nodeState(s, n, singleExit) {
   if (active.length) {
     const st = active.at(-1)
     const waiting = st.phase === 'waiting'
-    const label = waiting ? (st.requestId ? '待回答' : '待汇合') : st.phase === 'ready' ? '排队中' : '工作中'
+    const label = waiting
+      ? waitingLabel(n.members ? s.layout[st.nodeId].kind : n.kind, st)
+      : st.phase === 'ready'
+        ? '排队中'
+        : '工作中'
     return [waiting ? 'waiting' : 'live', label + (active.length > 1 ? ' × ' + active.length : '')]
   }
   if (steps.some((st) => st.error)) return ['error', steps.at(-1).phase === 'interrupted' ? '已中断' : '失败']
@@ -81,7 +150,15 @@ function caption(s, n) {
   const conf = n.config || {}
   switch (n.kind) {
     case 'event.task':
-      return '任务事件'
+      return (
+        [
+          conf.source && summary('enum:source', conf.source, s.catalog),
+          conf.beforeStatus && '从' + summary('enum:status', conf.beforeStatus, s.catalog),
+          conf.status && '至' + summary('enum:status', conf.status, s.catalog),
+        ]
+          .filter(Boolean)
+          .join(' · ') || '任务事件'
+      )
     case 'event.operation':
       return byID(s.catalog.operations, conf.operationId)?.target === 'task' ? '任务操作' : '项目操作'
     case 'constant':
@@ -94,6 +171,8 @@ function caption(s, n) {
       return '项目属性'
     case 'variable.get': {
       const v = byID(s.g.variables, conf.variableId)
+      if (v?.scope === 'branch') return '当前分支 · ' + typeName(v.type, s.catalog)
+      if (v?.scope === 'run') return '本次执行 · ' + typeName(v.type, s.catalog)
       const live = s.live.find((l) => l.variableId === conf.variableId)
       return v
         ? (live ? '当前值' : '初始值') + ' · ' + summary(v.type, live ? live.value : v.initial, s.catalog)
@@ -125,17 +204,42 @@ function caption(s, n) {
     case 'mcp.call':
       return conf.tool || '工具调用'
     case 'math':
-      return { add: '加法', sub: '减法', mul: '乘法', div: '除法' }[conf.op]
+      return mathNames[conf.op]
+    case 'project.command':
+      return byID(S.project?.commands || [], conf.commandId)?.name || '请选择命令'
+    case 'compare':
+      return typeName(conf.type, s.catalog) + ' · ' + comparisons[conf.op]
+    case 'pick':
+    case 'switch':
+      return '匹配 · ' + typeName(conf.keyType, s.catalog)
+    case 'gate':
+      return conf.open ? '初始打开' : '初始关闭'
+    case 'end':
+      return conf.failed ? '以失败结束' : '以成功结束'
+    case 'ui.diff':
+      return conf.mode === 'patch' ? 'Git 差异' : '文本对比'
+    case 'ui.show':
+      return conf.format === 'plain' ? '纯文本' : 'Markdown'
+    case 'file.search':
+      return conf.by === 'content' ? '按内容' : '按文件名'
+    case 'array.find':
+    case 'array.filter':
+    case 'branch':
+      return conf.conditions?.length
+        ? (conf.logic === 'any' ? '任意满足' : '全部满足') + ' · ' + conf.conditions.length + ' 项'
+        : n.kind === 'branch'
+          ? '逻辑判断'
+          : '字段匹配'
+    case 'array.sort':
+      return conf.descending ? '降序' : '升序'
     case 'agent.call': {
       const src = source(s.g, [n.id, 'agent'])
       return src ? s.layout[src[0]]?.name : summary('agent', portAt(n, 'in:agent')?.rule?.default)
     }
-    case 'branch':
     case 'fork':
     case 'join':
     case 'foreach':
       return '流程控制'
-    case 'ui.show':
     case 'ui.input':
     case 'ui.choose':
       return '用户交互'
@@ -144,7 +248,18 @@ function caption(s, n) {
     case 'variable.set':
       return '变量赋值'
     default:
-      return n.category === 'function' ? '函数' : '动作'
+      if (controls.includes(n.kind)) return '流程控制'
+      return (
+        {
+          array: '数组',
+          text: '文本',
+          time: '时间',
+          git: 'Git 查询',
+          file: '项目文件',
+          debug: '调试',
+          ui: '用户交互',
+        }[n.kind.split('.')[0]] || (n.category === 'function' ? '函数' : '动作')
+      )
   }
 }
 
@@ -269,9 +384,9 @@ export function nodeShape(s, n) {
     html = `<div class="row">${title}<span style="color:${pinColor(output)}">${type}</span></div>
      <div class="row"><small title="${sub}">${sub}</small>${status}</div>`
   } else {
-    if (['branch', 'fork', 'join', 'foreach'].includes(n.kind)) kind = 'control'
+    if (controls.includes(n.kind)) kind = 'control'
     if (n.kind === 'variable.set') kind = 'assignment'
-    if (n.kind.startsWith('ui.')) kind = 'interaction'
+    if (n.kind.startsWith('ui.') || n.kind.startsWith('debug.')) kind = 'interaction'
     const outputs = branchLabels(exec.out)
     const grip = s.readonly || outputs ? '' : '<i class="bp-grip"></i>'
     html = `<div class="bp-heading" style="height:${headHeight}px;--branch-step:${branchStep}px">

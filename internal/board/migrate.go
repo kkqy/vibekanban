@@ -62,8 +62,17 @@ func (b *Board) migrate() error {
 	if err := b.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version == 1 {
+	if version == 2 {
 		return nil
+	}
+	if version == 1 {
+		return b.update(func(tx *sql.Tx) error {
+			_, err := tx.Exec(`ALTER TABLE projects ADD COLUMN commands_json TEXT NOT NULL DEFAULT '[]';
+			ALTER TABLE steps ADD COLUMN wake_at INTEGER;
+			CREATE INDEX steps_wake ON steps(wake_at) WHERE phase='waiting' AND wake_at IS NOT NULL;
+			PRAGMA user_version=2`)
+			return err
+		})
 	}
 	if version != 0 {
 		return fmt.Errorf("不支持数据库版本 %d", version)
@@ -77,7 +86,7 @@ func (b *Board) migrate() error {
 				return fmt.Errorf("迁移旧看板失败 %w", err)
 			}
 		}
-		_, err := tx.Exec("PRAGMA user_version=1")
+		_, err := tx.Exec("PRAGMA user_version=2")
 		return err
 	})
 }

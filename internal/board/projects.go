@@ -12,12 +12,22 @@ import (
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
+type ProjectCommand struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Program   string   `json:"program"`
+	Args      []string `json:"args"`
+	Directory string   `json:"directory,omitempty"`
+	Timeout   int      `json:"timeout,omitempty"`
+}
+
 type Project struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Path             string `json:"path"`
-	Description      string `json:"description"`
-	DefaultProfileID string `json:"defaultProfileId,omitempty"`
+	Commands         []ProjectCommand `json:"commands"`
+	ID               string           `json:"id"`
+	Name             string           `json:"name"`
+	Path             string           `json:"path"`
+	Description      string           `json:"description"`
+	DefaultProfileID string           `json:"defaultProfileId,omitempty"`
 }
 
 type Profile struct {
@@ -71,11 +81,15 @@ func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 	return p, err
 }
 
-const projectSQL = "SELECT id,name,path,description,coalesce(default_profile_id,'') FROM projects"
+const projectSQL = "SELECT id,name,path,description,coalesce(default_profile_id,''),commands_json FROM projects"
 
 func scanProject(s scanner) (Project, error) {
 	var p Project
-	err := s.Scan(&p.ID, &p.Name, &p.Path, &p.Description, &p.DefaultProfileID)
+	var commands []byte
+	if err := s.Scan(&p.ID, &p.Name, &p.Path, &p.Description, &p.DefaultProfileID, &commands); err != nil {
+		return p, err
+	}
+	err := json.Unmarshal(commands, &p.Commands)
 	return p, err
 }
 
@@ -144,6 +158,26 @@ func (b *Board) SaveProject(id string, patch object) (Project, error) {
 		if v, ok := patch["description"]; ok {
 			p.Description = bp.Text(v)
 		}
+		if v, ok := patch["commands"]; ok {
+			var commands []ProjectCommand
+			if err := json.Unmarshal([]byte(encode(v)), &commands); err != nil || commands == nil {
+				return errors.New("请检查项目命令的参数和超时时间")
+			}
+			p.Commands = commands
+			ids := map[string]bool{}
+			for i := range p.Commands {
+				cmd := &p.Commands[i]
+				cmd.Name = strings.TrimSpace(cmd.Name)
+				cmd.Program = strings.TrimSpace(cmd.Program)
+				if cmd.ID == "" {
+					cmd.ID = uid()
+				}
+				if cmd.Name == "" || cmd.Program == "" || cmd.Timeout < 0 || ids[cmd.ID] {
+					return fmt.Errorf("请检查第 %d 条项目命令的名称、程序、标识和超时", i+1)
+				}
+				ids[cmd.ID] = true
+			}
+		}
 		if v, ok := patch["defaultProfileId"]; ok {
 			p.DefaultProfileID = bp.Text(v)
 			if p.DefaultProfileID != "" {
@@ -157,7 +191,7 @@ func (b *Board) SaveProject(id string, patch object) (Project, error) {
 			p, err = b.insertProject(tx, p)
 			return err
 		}
-		_, err := tx.Exec("UPDATE projects SET name=?,path=?,description=?,default_profile_id=?,updated_at=? WHERE id=?", p.Name, p.Path, p.Description, optional(p.DefaultProfileID), now(), id)
+		_, err := tx.Exec("UPDATE projects SET name=?,path=?,description=?,default_profile_id=?,commands_json=?,updated_at=? WHERE id=?", p.Name, p.Path, p.Description, optional(p.DefaultProfileID), encode(p.Commands), now(), id)
 		return err
 	})
 	return p, err
@@ -179,7 +213,10 @@ func (b *Board) insertProject(tx *sql.Tx, p Project) (Project, error) {
 			}
 		}
 	}
-	if _, err := tx.Exec("INSERT INTO projects VALUES(?,?,?,?,?,?,?)", p.ID, p.Name, p.Path, p.Description, optional(p.DefaultProfileID), ts, ts); err != nil {
+	if p.Commands == nil {
+		p.Commands = []ProjectCommand{}
+	}
+	if _, err := tx.Exec("INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)", p.ID, p.Name, p.Path, p.Description, optional(p.DefaultProfileID), ts, ts, encode(p.Commands)); err != nil {
 		return p, err
 	}
 	return p, b.installTemplates(tx, p.ID)
