@@ -221,6 +221,11 @@
   align-items: baseline;
   gap: 6px;
 }
+button.bp-pin-label {
+  width: 100%;
+  line-height: inherit;
+  text-align: left;
+}
 .bp-ports > div:last-child .bp-pin-label:not(.stacked) {
   flex-direction: row-reverse;
 }
@@ -259,31 +264,15 @@
   border: 1px solid #4a5974;
   border-radius: 6px;
 }
-.bp-chip.linked {
-  font-size: 11.5px;
-  color: var(--wire);
-  border-color: transparent;
-  background: #ffffff09;
-}
-.bp-chip:has(span) {
-  display: flex;
-  padding-inline: 4px;
-  justify-content: center;
-  max-width: 62%;
-  flex-shrink: 1;
-}
-.bp-pin-row:has(.linked) .bp-pin-label {
-  flex: none;
-  max-width: 48%;
-}
-.bp-chip span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bp-chip span:last-child {
-  flex: none;
-  max-width: 78%;
+.bp-chip.optional {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0;
+  color: #acbddb;
+  background: transparent;
+  border: 1px dashed #647494;
 }
 .bp-chip:disabled {
   opacity: 1;

@@ -278,29 +278,20 @@ function caption(s, n) {
   }
 }
 
-function chip(s, n, pin, from) {
-  const [id, key] = from || []
+function chip(s, n, pin) {
   const wiredOnly = hasSession(pin.type, s.catalog)
-  let value, preview
-  if (from) {
-    const node = s.view.nodes.get(id) || s.layout[id]
-    const output = portAt(node, key)
-    value = node?.name || '组合外'
-    if (output && output.id !== 'value') {
-      // 同一节点的多个输出可能同时接入。优先截短来源名，保留输出名。
-      preview = `<span>${esc(value)}</span><span>·${esc(output.name)}</span>`
-      value += ' · ' + output.name
-    }
-  } else if (wiredOnly) {
-    value = s.readonly ? '未连接' : '连接'
-  } else if (pin.rule?.optional) {
-    value = n.kind === 'agent.call' && ['mcpIds', 'skillIds'].includes(pin.id) ? '继承代理' : '可省略'
-  } else value = summary(pin.type, pin.rule?.default, s.catalog)
-  const title = pin.name + ' · ' + typeName(pin.type, s.catalog) + (from ? ' · 来自 ' : ' · ') + value
-  const action = from
-    ? `data-do="locate" data-id="${esc(id)}"`
+  const inherit = n.kind === 'agent.call' && ['model', 'mcpIds', 'skillIds'].includes(pin.id)
+  const showPlus = !wiredOnly && pin.rule?.optional && !inherit
+  let value
+  if (wiredOnly) value = s.readonly ? '未连接' : '连接'
+  else if (showPlus) value = s.readonly ? '可选，未设置默认值' : '可选，点击设置默认值'
+  else if (pin.rule?.optional && inherit) value = '继承代理'
+  else value = summary(pin.type, pin.rule?.default, s.catalog)
+  const title = esc(pin.name + ' · ' + typeName(pin.type, s.catalog) + ' · ' + value)
+  const action = s.readonly
+    ? 'disabled'
     : `data-do="${wiredOnly ? 'link' : 'rule'}" data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
-  return `<button type="button" class="bp-chip${from ? ' linked' : ''}" title="${esc(title)}" aria-label="${esc(title)}" ${s.readonly && !from ? 'disabled' : action}>${preview || esc(value)}</button>`
+  return `<button type="button" class="bp-chip${showPlus ? ' optional' : ''}" title="${title}" aria-label="${title}" ${action}>${showPlus ? icon('plus', 15) : esc(value)}</button>`
 }
 
 function socket(s, pin, x, y, connected) {
@@ -430,8 +421,21 @@ export function nodeShape(s, n) {
       n.category !== 'event' &&
       (pin.name.length + type.length > 6 || type.length > 4)
     const hint = type && pin.name !== type ? `<span class="bp-pin-type">${esc(type)}</span>` : ''
-    const name = `<span class="bp-pin-label${stacked ? ' stacked' : ''}"><span>${esc(pin.name)}</span>${hint}</span>`
-    const content = name + (right ? '' : chip(s, n, pin, from))
+    const label = `<span>${esc(pin.name)}</span>${hint}`
+    const className = 'bp-pin-label' + (stacked ? ' stacked' : '')
+    let content
+    if (!right && from) {
+      const [id, key] = from
+      const node = s.view.nodes.get(id) || s.layout[id]
+      const output = portAt(node, key)
+      let origin = node?.name || '组合外'
+      if (output && output.id !== 'value') origin += ' · ' + output.name
+      const title = esc(`${pin.name} · ${type} · 来自 ${origin}`)
+      content = `<button type="button" class="${className}" title="${title}" aria-label="${title}" data-do="locate" data-id="${esc(id)}">${label}</button>`
+    } else {
+      content = `<span class="${className}">${label}</span>`
+      if (!right) content += chip(s, n, pin)
+    }
     rows[dir].push(
       `<div class="bp-pin-row" style="--wire:${pinColor(pin)}" title="${esc([pin.name, type].filter(Boolean).join(' · '))}">${content}</div>`
     )

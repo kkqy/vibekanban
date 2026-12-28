@@ -104,10 +104,29 @@ test('数组连线使用方形端口，输入断线后还原空列表默认值',
   const state = { view, steps: [], issues: [] }
   const linked = nodeShape(state, n)
   assert.equal(linked.ports.items[0].markup.find((m) => m.selector === 'mark').tagName, 'rect')
-  assert.match(linked.attrs.content.html, /来自 导出字段/)
+  const html = linked.attrs.content.html
+  assert.match(html, /title="[^"]*来自 导出字段"/)
+  assert.match(html, /data-do="locate" data-id="choices"><span>候选项<\/span>/)
+  assert.doesNotMatch(html, /bp-chip|>导出字段<|0 项/)
+
+  const group = {
+    ...state,
+    inside: true,
+    readonly: true,
+    view: { nodes: new Map(), links: new Map() },
+    layout: { choices: { ...origin, ports: [{ ...origin.ports[0], id: 'after', name: '变更后' }] } },
+    g: { edges: [{ kind: 'data', from: ['choices', 'after'], to: ['choose', 'items'] }] },
+  }
+  const inside = nodeShape(group, n).attrs.content.html
+  assert.match(inside, /aria-label="[^"]*来自 导出字段 · 变更后"/)
+  assert.match(inside, /data-do="locate" data-id="choices"/)
+  assert.doesNotMatch(inside.replace(/<[^>]+>/g, ''), /导出字段|变更后/)
+  assert.doesNotMatch(inside, /bp-chip|disabled/)
+
   links.clear()
   const detached = nodeShape(state, n)
-  assert.doesNotMatch(detached.attrs.content.html, /来自 导出字段/)
+  assert.doesNotMatch(detached.attrs.content.html, /来自 导出字段|data-do="locate"/)
+  assert.match(detached.attrs.content.html, /data-do="rule"/)
   assert.match(detached.attrs.content.html, /0 项/)
   assert.deepEqual(items.rule.default, [])
 })
@@ -130,4 +149,24 @@ test('未连接的会话提供选择连线入口，输入和输出同名但锚�
   const ports = shape.ports.items.filter((p) => p.id.endsWith(':session'))
   assert.equal(ports.length, 2)
   assert.deepEqual(ports.map((p) => p.args.x), [0, shape.width])
+})
+
+test('可选输入用加号设置默认值，实际文本“可省略”仍按原值显示', () => {
+  const pin = { id: 'prompt', name: '提示语', direction: 'in', kind: 'data', type: 'text', rule: { optional: true } }
+  const node = {
+    id: 'ask', name: '请求输入', kind: 'ui.input', category: 'action', at: [0, 0], ports: [pin],
+  }
+  const editable = nodeShape(state, node).attrs.content.html
+  assert.match(editable, /title="提示语 · 文本 · 可选，点击设置默认值"/)
+  assert.match(editable, /aria-label="提示语 · 文本 · 可选，点击设置默认值"/)
+  assert.match(editable, /data-do="rule"[^>]+data-pin="in:prompt"><svg/)
+  assert.doesNotMatch(editable, /可省略/)
+  const readonly = nodeShape({ ...state, readonly: true }, node).attrs.content.html
+  assert.match(readonly, /可选，未设置默认值" disabled><svg/)
+  assert.doesNotMatch(readonly, /点击设置默认值|data-do="rule"/)
+
+  pin.rule = { default: '可省略' }
+  const literal = nodeShape(state, node).attrs.content.html
+  assert.match(literal, /data-pin="in:prompt">可省略<\/button>/)
+  assert.doesNotMatch(literal, /bp-chip optional/)
 })
