@@ -647,12 +647,16 @@ export function liveForm(s, id) {
   const current = s.live.find((l) => l.variableId === id)
   if (!v || !current) return
   const base = 'blueprints/' + s.bid + '/variables/' + encodeURIComponent(id)
+  async function reset() {
+    await post(base + '/reset', {})
+    changed(S.project.id)
+  }
   if (hasSession(v.type, s.catalog)) {
     return modalForm(
       '当前值 · ' + v.name,
       `<p>${esc(summary(v.type, current.value, s.catalog))}</p><small>清空共享变量后，其他引用仍可继续使用原会话。</small>`,
       '恢复初始值',
-      () => post(base + '/reset', {})
+      reset
     )
   }
   const props = [{ path: [], name: '整个变量', type: v.type }, ...properties(v.type, true, s.catalog)]
@@ -673,6 +677,7 @@ export function liveForm(s, id) {
     async () => {
       const { path } = props[Number(sel?.value || 0)]
       await patch(base, { path, value: editor.read() })
+      changed(S.project.id)
       toast('已更新实时变量')
     }
   )
@@ -698,10 +703,9 @@ export function liveForm(s, id) {
     )
   form.querySelector('[data-do=reset-var]').onclick = async () => {
     try {
-      await post(base + '/reset', {})
+      await reset()
       $('#modal').close()
       toast('已恢复生效版初始值')
-      changed()
     } catch (err) {
       form.querySelector('.form-error').textContent = err.message
     }

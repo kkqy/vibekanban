@@ -4,7 +4,10 @@
 
 ## 数据落点
 
-沿用 `VK_DATA_DIR/board.db`、现有 SQLite 驱动、WAL 和单进程写入。SQLite [一次只有一个写事务](https://www.sqlite.org/lang_transaction.html)，[外键检查按连接启用](https://www.sqlite.org/foreignkeys.html)。继续用一个数据库连接，在连接初始化时启用外键。一个写命令持有 `Board.mu` 完成一个短事务，事务内部所有查询使用同一个 `sql.Tx`。启动和正常运行都先读完并关闭结果集，再发起下一次查询。
+沿用 `VK_DATA_DIR/board.db`、现有 SQLite 驱动、WAL 和单进程写入。[数据库连接](../../internal/board/store.go)共用按绝对路径生成的 [SQLite 文件 URI](https://www.sqlite.org/uri.html)，每条连接初始化时[启用外键检查](https://www.sqlite.org/foreignkeys.html)。
+
+- SQLite [一次只有一个写事务](https://www.sqlite.org/lang_transaction.html)。迁移、恢复、业务写入、调度认领和调用日志共用一条写连接。运行时由 `Board.mu` 串行提交写入，同一命令的事务内查询继续使用该 `sql.Tx`。
+- 迁移和恢复成功后，普通查询通过 `mode=ro` 连接池读取，最多复用四条连接。写事务期间仍可读取已提交的内容。已有读事务持有开始读取时的快照，提交后的新查询可见新值。多条独立查询各自读取，单次 HTTP 响应不保证跨查询使用同一快照。
 
 ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、供应商、代理配置及启动方案用不透明字符串，任务、步骤和日志沿用整数。图内节点、字段、引脚、变量 ID 在各自定义范围稳定。时间写入 UTC 毫秒，HTTP 使用 RFC 3339，未发生的时间字段省略。JSON 列用类型化结构编码，数组保存顺序。
 
@@ -67,7 +70,7 @@ ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、�
 
 ## 迁移现有数据库
 
-[启动流程](../../internal/board/store.go)先进行[数据库迁移](../../internal/board/migrate.go)，再恢复新版执行并启动调度。[建表脚本](schema.sql)、[会话表](sessions.sql)和示例由 [assets.go](assets.go) 直接编入可执行文件，[镜像上下文](../../.dockerignore)包含相同资源。
+[启动流程](../../internal/board/store.go)先进行[数据库迁移](../../internal/board/migrate.go)，再恢复新版执行、建立只读连接池并启动调度。关闭时等待调度和执行退出后再释放读写连接。[建表脚本](schema.sql)、[会话表](sessions.sql)和示例由 [assets.go](assets.go) 直接编入可执行文件，[镜像上下文](../../.dockerignore)包含相同资源。
 
 1. 停止旧实例，完整备份数据目录和关联项目，记录旧任务数、最高 ID、扩展数和日志数。保持旧工作树路径。用副本先演练。
 2. 读 `PRAGMA user_version`。空库和未升级库都从 0 开始。开启事务，建新表并复用 `extensions`。有旧 `tasks` 时按行读 `id, body`，主键以行 ID 为准，不能信任旧 JSON 内的 ID。旧 `tasks` 和 `events` 保留只读，旧日志没有入口或执行语义。

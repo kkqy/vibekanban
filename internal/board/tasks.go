@@ -30,8 +30,9 @@ type Dispatch struct {
 	RunIDs  []string `json:"runIds"`
 }
 type Mutation struct {
-	Task   *Task      `json:"task,omitempty"`
-	Events []Dispatch `json:"events"`
+	Task      *Task      `json:"task,omitempty"`
+	Events    []Dispatch `json:"events"`
+	projectID string
 }
 
 const taskSQL = "SELECT id,project_id,title,content,status,position,created_at,updated_at,completed_at,archived_at FROM cards"
@@ -63,7 +64,7 @@ func cards(q queryer, pid string, includeArchived bool) ([]Task, error) {
 
 func (b *Board) ChangeTask(pid string, id int64, patch object, remove bool) (Mutation, error) {
 	var out Mutation
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.updateProject(&out.projectID, func(tx *sql.Tx) error {
 		var err error
 		out, err = b.changeTask(tx, pid, id, patch, remove, Origin{})
 		return err
@@ -89,6 +90,7 @@ func (b *Board) changeTask(tx *sql.Tx, pid string, id int64, patch object, remov
 	} else if _, err := project(tx, pid); err != nil {
 		return out, err
 	}
+	out.projectID = pid
 	if remove {
 		if _, err := tx.Exec("DELETE FROM cards WHERE id=?", id); err != nil {
 			return out, err

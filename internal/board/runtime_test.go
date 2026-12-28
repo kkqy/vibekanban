@@ -21,6 +21,45 @@ func operationGraph(t *testing.T, b *Board, pid, name, body string) (bp.Operatio
 	return op, must(b.CreateBlueprint(pid, name, true, g))
 }
 
+func TestEventHistoryGroupsRunsAcrossPages(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	p := sampleProject(t, b)
+	op := must(b.SaveOperation(p.ID, "", bp.Operation{Name: "分发", Target: "project"}, false))
+	empty := must(b.Trigger(op.ID, 0, nil))
+	must(b.CreateBlueprint(p.ID, "两个入口", true, bp.Graph{Format: 1, Nodes: []bp.Node{
+		{ID: "a", Kind: "event.operation", Config: object{"operationId": op.ID}},
+		{ID: "b", Kind: "event.operation", Config: object{"operationId": op.ID}},
+	}}))
+	want := map[string][]string{empty.EventID: {}}
+	for range 2 {
+		d := must(b.Trigger(op.ID, 0, nil))
+		want[d.EventID] = d.RunIDs
+	}
+	filter := Filter{Operation: op.ID, Limit: 2}
+	page := must(b.History(filter, true))
+	filter.Cursor = bp.Text(page["nextCursor"])
+	last := must(b.History(filter, true))
+	items := page["items"].([]object)
+	tail := last["items"].([]object)
+	if len(items) != 2 || len(tail) != 1 || last["nextCursor"] != nil {
+		t.Fatal(page, last)
+	}
+	for _, group := range append(items, tail...) {
+		id := group["event"].(object)["id"].(string)
+		runs := group["runs"].([]Run)
+		ids, ok := want[id]
+		if !ok || runs == nil || len(runs) != len(ids) {
+			t.Fatal(group)
+		}
+		for i, r := range runs {
+			if r.ID != ids[i] {
+				t.Fatal("运行顺序与分发顺序不同", runs, ids)
+			}
+		}
+		delete(want, id)
+	}
+}
+
 func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 	b, runner := openBoard(t, 2)
 	pr := sampleProject(t, b)
@@ -73,7 +112,11 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 	if b.ActiveAgents() != 0 {
 		t.Fatal("等待用户不应占用代理")
 	}
-	q := must(b.Requests(pr.ID, m.Task.ID, id))[0]
+	q := must(b.Requests(pr.ID, m.Task.ID, id, true))[0]
+	card := must(b.TaskDetail(m.Task.ID))["card"].(Card)
+	if len(card.Requests) != 1 || card.Requests[0] != q["id"] {
+		t.Fatal("任务详情应关联当前待处理请求", card.Requests)
+	}
 	if _, err := b.Answer(q["id"].(string), Answer{Action: "submit", Indices: []int{2, 2}}); err == nil {
 		t.Fatal("重复下标被接受")
 	}
@@ -102,9 +145,9 @@ const joinGraph = `{"format":1,"variables":[],"nodes":[
  {"kind":"exec","from":["join","next"],"to":["after","in"]}],"groups":[],"composites":[]}`
 
 func TestRestartRetainsJoinRequestAndPendingVersion(t *testing.T) {
-	cfg := Config{DataDir: t.TempDir(), Concurrency: 2, Timeout: time.Minute}
+	dir := testDataDir(t, 2)
 	runner := make(controlledRunner, 2)
-	b := must(Open(t.Context(), cfg, runner))
+	b := must(Open(t.Context(), dir, runner))
 	p := sampleProject(t, b)
 	op, h := operationGraph(t, b, p.ID, "检查", joinGraph)
 	start := func() Run {
@@ -117,9 +160,12 @@ func TestRestartRetainsJoinRequestAndPendingVersion(t *testing.T) {
 	r2 := start()
 	must(b.UpdateBlueprint(h.ID, nil, nil, &blank))
 	must(b.Stop(r1.ID))
-	q := must(b.Requests(p.ID, 0, r2.ID))[0]
+	q := must(b.Requests(p.ID, 0, r2.ID, true))[0]
+	if q["fields"] != nil {
+		t.Fatal("摘要不应携带表单字段", q)
+	}
 	rev := must(b.Revision(h.ID, 0))
-	if !rev.Blueprint.Busy || r2.Version != 1 || rev.Blueprint.ActiveVersion != 1 || rev.Version != 3 {
+	if !rev.Blueprint.Busy || rev.Blueprint.ActiveRuns != 1 || r2.Version != 1 || rev.Blueprint.ActiveVersion != 1 || rev.Version != 3 {
 		t.Fatal(rev)
 	}
 	if len(r2.State.Joins["join"]["in0"]) != 1 {
@@ -128,10 +174,10 @@ func TestRestartRetainsJoinRequestAndPendingVersion(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	b = must(Open(t.Context(), cfg, runner))
+	b = must(Open(t.Context(), dir, runner))
 	defer b.Close()
-	restored := must(b.Requests(p.ID, 0, ""))
-	if len(restored) != 1 || restored[0]["id"] != q["id"] {
+	restored := must(b.Requests(p.ID, 0, "", false))
+	if len(restored) != 1 || restored[0]["id"] != q["id"] || restored[0]["fields"] == nil {
 		t.Fatal("错误地恢复了已停止的请求或丢失了原请求")
 	}
 	id := q["id"].(string)
@@ -155,9 +201,9 @@ const retryGraph = `{"format":1,"nodes":[
 "edges":[{"kind":"exec","from":["start","next"],"to":["create","in"]},{"kind":"exec","from":["create","next"],"to":["work","in"]},{"kind":"data","from":["create","task"],"to":["work","card"]}]}`
 
 func TestRestartRecoversQueueWithoutRepeatingInterruptedWork(t *testing.T) {
-	cfg := Config{DataDir: t.TempDir(), Concurrency: 1, Timeout: time.Minute}
+	dir := testDataDir(t, 1)
 	runner := make(controlledRunner, 8)
-	b := must(Open(t.Context(), cfg, runner))
+	b := must(Open(t.Context(), dir, runner))
 	p := sampleProject(t, b)
 	op, h := operationGraph(t, b, p.ID, "启动", retryGraph)
 	r1 := must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
@@ -170,7 +216,7 @@ func TestRestartRecoversQueueWithoutRepeatingInterruptedWork(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	b = must(Open(t.Context(), cfg, runner))
+	b = must(Open(t.Context(), dir, runner))
 	defer b.Close()
 	waitRun(t, b, r1, "failed")
 	awaitStep(t, b, r1, "work", "interrupted")
@@ -179,8 +225,20 @@ func TestRestartRecoversQueueWithoutRepeatingInterruptedWork(t *testing.T) {
 	if len(runner) > 0 || len(must(cards(b.db, p.ID, false))) != 2 {
 		t.Fatal("重复执行了已完成的步骤")
 	}
+	// 后续版本占满缓存后，回放和跨版本重试仍应读取原图。
+	original := must(b.plan(b.db, h.ID, 1))
 	blank := bp.Graph{Format: 1}
-	must(b.UpdateBlueprint(h.ID, nil, nil, &blank))
+	for range planLimit {
+		h = must(b.UpdateBlueprint(h.ID, nil, nil, &blank))
+		must(b.plan(b.db, h.ID, h.SavedVersion))
+	}
+	if b.plans.get(planKey{h.ID, 1}) != nil {
+		t.Fatal("最早的版本未被淘汰")
+	}
+	must(b.RunDetail(r1))
+	if plan := b.plans.get(planKey{h.ID, 1}); plan == nil || plan == original || plan.Nodes["work"].Kind != "agent.call" {
+		t.Fatal("回放没有重新编译原始版本")
+	}
 	resumed := must(b.Retry(r1, "resume"))
 	if resumed.BlueprintID == h.ID || resumed.Version != 1 {
 		t.Fatal("重试应使用历史图副本")
@@ -508,7 +566,7 @@ func TestTaskChoiceAndVariablePreserveSnapshotsUntilExplicitEdit(t *testing.T) {
  {"kind":"data","from":["one","selected"],"to":["edit","task"]}]}
  `)
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
-	request := func() object { waitRun(t, b, id, "waiting"); return must(b.Requests(p.ID, 0, id))[0] }
+	request := func() object { waitRun(t, b, id, "waiting"); return must(b.Requests(p.ID, 0, id, false))[0] }
 	multi := request()
 	must(b.ChangeTask("", bTask.ID, object{"content": "手工改过"}, false))
 	must(b.Answer(multi["id"].(string), Answer{Action: "submit", Indices: []int{1, 0}}))
@@ -575,6 +633,7 @@ func TestAgentInputsKeepVersionAndAssignmentSnapshots(t *testing.T) {
 			next := must(b.Revision(h.ID, 1)).Graph
 			next.Nodes[1].Config["value"].(object)["model"] = "新版"
 			must(b.UpdateBlueprint(h.ID, nil, nil, &next))
+			next.Nodes[1].Config["value"].(object)["model"] = "保存后继续编辑"
 		}
 		must(b.SetVariable(h.ID, "v", []string{"model"}, "乙", false))
 		first.reply <- "继续"

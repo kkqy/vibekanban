@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -169,7 +168,7 @@ func TestRelayCancel(t *testing.T) {
 }
 
 func TestRelayCLI(t *testing.T) {
-	if _, err := exec.LookPath("curl"); runtime.GOOS == "windows" || err != nil {
+	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("本用例通过 shell 和 curl 模拟 Claude Code")
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -204,10 +203,7 @@ case "$reply" in
 esac
 `
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "client")
-	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	exe := shellClient(t, dir, "client", script)
 	t.Setenv("RELAY_UPSTREAM_KEY", "upstream-only")
 	s := Connection{ID: "team", KeyEnv: "RELAY_UPSTREAM_KEY", BaseURL: upstream.URL + "/custom", Protocol: "openai", ClientProtocol: "anthropic", Models: []string{"fallback"}}
 	var logs strings.Builder

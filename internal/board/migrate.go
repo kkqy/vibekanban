@@ -12,36 +12,30 @@ import (
 	"github.com/kkqy/vibekanban/docs/design"
 )
 
-type Input struct {
-	Title        string   `json:"title"`
-	Description  string   `json:"description"`
-	Priority     string   `json:"priority"`
-	Agent        string   `json:"agent"`
-	Model        string   `json:"model"`
-	Project      string   `json:"project"`
-	Workers      []string `json:"workers"`
-	Extensions   []string `json:"extensions"`
-	AutoComplete bool     `json:"autoComplete"`
-}
-
 type LegacyTask struct {
-	ID int64 `json:"id"`
-	Input
-	Status     string    `json:"status"`
-	Phase      string    `json:"phase,omitempty"`
-	Attempt    int       `json:"attempt"`
-	Created    time.Time `json:"created"`
-	Updated    time.Time `json:"updated"`
-	Started    time.Time `json:"started,omitzero"`
-	Finished   time.Time `json:"finished,omitzero"`
-	Feedback   string    `json:"feedback,omitempty"`
-	Result     string    `json:"result,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	Workspace  string    `json:"workspace,omitempty"`
-	BaseCommit string    `json:"baseCommit,omitempty"`
+	ID           int64     `json:"id"`
+	Title        string    `json:"title"`
+	Description  string    `json:"description"`
+	Priority     string    `json:"priority"`
+	Agent        string    `json:"agent"`
+	Model        string    `json:"model"`
+	Project      string    `json:"project"`
+	Workers      []string  `json:"workers"`
+	Extensions   []string  `json:"extensions"`
+	AutoComplete bool      `json:"autoComplete"`
+	Status       string    `json:"status"`
+	Attempt      int       `json:"attempt"`
+	Created      time.Time `json:"created"`
+	Updated      time.Time `json:"updated"`
+	Finished     time.Time `json:"finished,omitzero"`
+	Feedback     string    `json:"feedback,omitempty"`
+	Result       string    `json:"result,omitempty"`
+	Error        string    `json:"error,omitempty"`
+	Workspace    string    `json:"workspace,omitempty"`
+	BaseCommit   string    `json:"baseCommit,omitempty"`
 }
 
-type Event struct {
+type legacyEvent struct {
 	ID      int64     `json:"id"`
 	TaskID  int64     `json:"taskId"`
 	Attempt int       `json:"attempt"`
@@ -52,14 +46,14 @@ type Event struct {
 }
 
 func (b *Board) migrate() error {
-	if _, err := b.db.Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;"); err != nil {
+	if _, err := b.writer.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return err
 	}
-	if err := b.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')").Scan(&b.legacy); err != nil {
+	if err := b.writer.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')").Scan(&b.legacy); err != nil {
 		return err
 	}
 	var version int
-	if err := b.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+	if err := b.writer.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
 	if version == 5 {
@@ -135,7 +129,7 @@ func (b *Board) migrateLegacy(tx *sql.Tx) error {
 				dir = filepath.Join(dir, name)
 			}
 		} else if dir == "" {
-			dir = filepath.Join(b.config.DataDir, "unassigned")
+			dir = filepath.Join(b.dataDir, "unassigned")
 			name = "未分配"
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				return err
@@ -207,8 +201,8 @@ func (b *Board) legacyDetail(id int64) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	events, err := collect(b.db, "SELECT id,task_id,attempt,at,actor,kind,text FROM events WHERE task_id=? ORDER BY id DESC", func(s scanner) (Event, error) {
-		var e Event
+	events, err := collect(b.db, "SELECT id,task_id,attempt,at,actor,kind,text FROM events WHERE task_id=? ORDER BY id DESC", func(s scanner) (legacyEvent, error) {
+		var e legacyEvent
 		var ms int64
 		err := s.Scan(&e.ID, &e.TaskID, &e.Attempt, &ms, &e.Actor, &e.Kind, &e.Text)
 		e.At = time.UnixMilli(ms)

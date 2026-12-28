@@ -103,8 +103,10 @@ function blueprintForm(h) {
     h ? '保存' : '创建并编辑',
     async (data) => {
       const name = data.get('name')
-      if (h) await patch('blueprints/' + h.id, { name })
-      else {
+      if (h) {
+        await patch('blueprints/' + h.id, { name })
+        changed(S.project.id)
+      } else {
         const created = await post(projectPath('blueprints'), { name, graph: blankGraph(), enabled: false })
         location.hash = 'blueprint/' + created.id
       }
@@ -135,6 +137,7 @@ function operationForm(op) {
       }
       if (op) await request('operations/' + op.id, 'PUT', body)
       else await post(projectPath('operations'), body)
+      changed(S.project.id)
       toast('操作已保存，可在蓝图中添加同名事件')
     },
     'editor'
@@ -158,6 +161,7 @@ async function copyOperation(op) {
         taskDefaults: Object.fromEntries(tasks.map((p) => [p.id, Number(data.get(p.id))])),
       })
       localStorage.setItem('vk-project', projectId)
+      changed(projectId === S.project.id ? projectId : undefined)
       toast('已复制到 ' + byID(S.projects, projectId).name)
     }
   )
@@ -244,6 +248,7 @@ function typeForm(t) {
       const result = t
         ? await request('types/' + t.id, 'PUT', value)
         : await post(projectPath('types'), value)
+      changed(S.project.id)
       toast(t && result.id !== t.id ? '已建立新类型，原类型已保留' : '类型已保存')
     },
     'editor'
@@ -264,7 +269,7 @@ export const catalogActions = {
     const enabled = !byID(S.blueprints, id).enabled
     await patch('blueprints/' + id, { enabled })
     toast(enabled ? '蓝图已启用' : '已停止接收新事件，已有执行继续运行')
-    changed()
+    changed(S.project.id)
   },
   'op-new': () => operationForm(),
   'op-edit': ({ id }) => operationForm(byID(S.catalog.operations, id)),
@@ -275,7 +280,7 @@ export const catalogActions = {
     )
       return
     await post('operations/' + id + '/reset', {})
-    changed()
+    changed(S.project.id)
     toast('已恢复内置操作')
   },
   'type-new': () => typeForm(),

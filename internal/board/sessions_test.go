@@ -47,7 +47,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	b = must(Open(t.Context(), b.config, runner))
+	b = must(Open(t.Context(), b.dataDir, runner))
 	defer b.Close()
 	resume := ask(first, "补充说明")
 	one := runner.next(t)
@@ -180,11 +180,11 @@ func TestUpgradeV4KeepsLegacyTextPinsInactive(t *testing.T) {
 	 {"kind":"exec","from":["a","next"],"to":["b","in"]},
 	 {"kind":"exec","from":["b","next"],"to":["c","in"]},
 	 {"kind":"data","from":["a","sessionId"],"to":["b","sessionId"]}]}`)
-	must(b.db.Exec("DROP TABLE task_sessions; DROP TABLE sessions; PRAGMA user_version=4;"))
+	must(b.writer.Exec("DROP TABLE task_sessions; DROP TABLE sessions; PRAGMA user_version=4;"))
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	current := must(Open(t.Context(), b.config, runner))
+	current := must(Open(t.Context(), b.dataDir, runner))
 	defer current.Close()
 	id := must(current.Trigger(op.ID, 0, nil)).RunIDs[0]
 	for range 2 {

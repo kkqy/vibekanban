@@ -1,7 +1,7 @@
 import { icon } from './icons.js'
 import {
   state as S, $, esc, byID, badge, empty, button, iconButton, agentMark,
-  request, post, toast, confirmAction, changed, option,
+  request, post, toast, confirmAction, changed, navigateOrRefresh, option,
 } from './ui.js'
 import { supplierEditor, modelEditor, applySupplier, saveModels, protocols, routeLabel, refreshErrors } from './supplier-forms.js'
 
@@ -51,10 +51,11 @@ function modelRows(s, query) {
   if (!models.length)
     return query ? empty('search','没有匹配的模型','请调整搜索内容。') :
       empty('layers','还没有模型',s.missingKey ? '配置密钥后刷新模型，也可以手动添加。' : '刷新供应商的模型列表，或手动添加模型。')
+  const manualIds = new Set(s.models?.map((m) => m.id))
   return `<table class="supplier-models">
     <thead><tr><th>模型</th><th>上下文</th><th>最大输出</th><th>推理</th><th>操作</th></tr></thead>
     <tbody>${models.map((m) => {
-      const manual = byID(s.models, m.id)
+      const manual = manualIds.has(m.id)
       const attrs = `data-model="${esc(m.id)}"`
       const isDefault = s.defaultModel === m.id
       const reasoning = m.reasoning === false ? '不支持' : m.reasoningEffort || (m.reasoning ? '支持' : '—')
@@ -147,9 +148,8 @@ export const supplierActions = {
     if (!await confirmAction('删除供应商？', '将移除「' + s.name + '」及其模型设置。已有调用记录和独立保存的密钥会保留。','删除')) return
     await request('suppliers/' + s.id, 'DELETE')
     refreshErrors.delete(s.id)
-    location.hash = 'suppliers'
+    navigateOrRefresh('suppliers')
     toast('已删除供应商')
-    changed()
   },
   'model-refresh': async (_, button) => {
     const feedback = $('#model-feedback')
@@ -175,13 +175,11 @@ export const supplierActions = {
   'model-default': async ({model}) => {
     const s = selected()
     await saveModels(s,s.models || [],s.defaultModel === model ? '' : model)
-    changed()
   },
   'model-remove': async ({model}) => {
     const s = selected()
     const note = s.defaultModel === model ? '它仍是供应商默认模型。' : ''
     if (!await confirmAction('移除手动配置？','移除「' + model + '」的手动参数。若供应商提供该模型，将恢复自动参数。' + note,'移除')) return
     await saveModels(s, s.models.filter((m) => m.id !== model), s.defaultModel)
-    changed()
   },
 }

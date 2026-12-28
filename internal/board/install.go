@@ -67,7 +67,7 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 	ctx, cancel := context.WithCancel(b.ctx)
 	job := &Installation{Action: action, Version: version, Status: "queued", Logs: []string{}, cancel: cancel}
 	b.installJobs[id] = job
-	b.notify()
+	b.notifyViews(viewChange{installation: true})
 	b.wg.Go(func() {
 		defer cancel()
 		select {
@@ -79,7 +79,7 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 		}
 		b.mu.Lock()
 		job.Status = "running"
-		b.notify()
+		b.notifyViews(viewChange{installation: true})
 		b.mu.Unlock()
 		log := func(message string) {
 			b.mu.Lock()
@@ -88,7 +88,7 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 			if len(job.Logs) > 80 {
 				job.Logs = job.Logs[len(job.Logs)-80:]
 			}
-			b.notify()
+			b.notifyViews(viewChange{installation: true})
 		}
 		var err error
 		if action == "uninstall" {
@@ -116,7 +116,7 @@ func (b *Board) finishInstallation(job *Installation, err error) {
 	default:
 		job.Status = "completed"
 	}
-	b.notify()
+	b.notify(viewChange{global: true})
 }
 
 func (b *Board) CancelInstallation(id string) error {

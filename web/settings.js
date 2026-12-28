@@ -92,6 +92,7 @@ export const settingsActions = {
       '保存密钥', async (data) => {
         await request('settings/keys/' + encodeURIComponent(data.get('name')), 'PUT', {value:data.get('value')})
         $('#modal').close()
+        changed()
         toast('已保存密钥')
       },'small')
     $('#modal').addEventListener('close', () => form.reset(), {once:true})

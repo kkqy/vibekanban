@@ -47,7 +47,7 @@ func (r *Run) reopenPath(a arrival) {
 
 func (b *Board) Retry(id, mode string) (Run, error) {
 	var result Run
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.updateProject(&result.ProjectID, func(tx *sql.Tx) error {
 		old, err := runByID(tx, id)
 		if err != nil {
 			return err

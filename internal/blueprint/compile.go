@@ -79,7 +79,8 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 				issue(n.ID, "value", err.Error())
 			}
 		case "agent.call", "session.continue", "text.format":
-			if err := c.CheckFields(n.Fields("args"), true); err != nil {
+			args := n.Fields("args")
+			if err := c.CheckFields(args, true); err != nil {
 				issue(n.ID, "", err.Error())
 			}
 			if err := c.CheckFields(n.Fields("outputs"), false); err != nil {
@@ -90,12 +91,12 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 					continue
 				}
 				name := Text(part["input"])
-				idx := slices.IndexFunc(n.Fields("args"), func(f Field) bool { return f.ID == name })
+				idx := slices.IndexFunc(args, func(f Field) bool { return f.ID == name })
 				if idx < 0 {
 					issue(n.ID, "prompt", "模板引用了未声明的输入 "+name)
 					continue
 				}
-				if _, err := c.FieldType(n.Fields("args")[idx].Type, Decode[[]string](part["path"]), false); err != nil {
+				if _, err := c.FieldType(args[idx].Type, Decode[[]string](part["path"]), false); err != nil {
 					issue(n.ID, "prompt", err.Error())
 				}
 			}

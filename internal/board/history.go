@@ -16,6 +16,9 @@ type Card struct {
 	Requests   []string `json:"requestIds"`
 }
 
+const pendingTaskRequests = ` FROM interactions i JOIN steps s ON s.id=i.step_id AND i.state='pending'
+ JOIN run_tasks t ON t.run_id=s.run_id`
+
 func (b *Board) Board(pid string, archived bool) (object, error) {
 	p, err := b.Project(pid)
 	if err != nil {
@@ -31,7 +34,7 @@ func (b *Board) Board(pid string, archived bool) (object, error) {
 		list[i] = Card{Task: t, ActiveRuns: []Run{}, Requests: []string{}}
 		indexes[t.ID] = i
 	}
-	runs, err := collect(b.db, runSQL+" WHERE b.project_id=? AND r.finished_at IS NULL ORDER BY r.created_at", scanRun, pid)
+	runs, err := collect(b.db, runListSQL+" WHERE b.project_id=? AND "+liveRuns+" ORDER BY r.created_at", scanRun, pid)
 	if err != nil {
 		return nil, err
 	}
@@ -42,8 +45,7 @@ func (b *Board) Board(pid string, archived bool) (object, error) {
 			}
 		}
 	}
-	rows, err := b.db.Query(`SELECT t.task_id,i.id FROM interactions i JOIN steps s ON s.id=i.step_id JOIN run_tasks t ON t.run_id=s.run_id
- JOIN cards c ON c.id=t.task_id WHERE c.project_id=? AND i.state='pending' ORDER BY i.created_at`, pid)
+	rows, err := b.db.Query("SELECT t.task_id,i.id"+pendingTaskRequests+" JOIN cards c ON c.id=t.task_id WHERE c.project_id=? ORDER BY i.created_at", pid)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +72,7 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	card := Card{Task: task, ActiveRuns: []Run{}, Requests: []string{}}
+	card := Card{Task: task, ActiveRuns: []Run{}}
 	runs, err := b.taskRuns(id)
 	if err != nil {
 		return nil, err
@@ -80,12 +82,9 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 			card.ActiveRuns = append(card.ActiveRuns, r)
 		}
 	}
-	requests, err := b.Requests("", id, "")
+	card.Requests, err = collect(b.db, "SELECT i.id"+pendingTaskRequests+" WHERE t.task_id=? ORDER BY i.created_at,i.id", scanString, id)
 	if err != nil {
 		return nil, err
-	}
-	for _, q := range requests {
-		card.Requests = append(card.Requests, bp.Text(q["id"]))
 	}
 	results, err := b.taskResults(id)
 	if err != nil {
@@ -115,7 +114,19 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 }
 
 func (b *Board) taskRuns(id int64) ([]Run, error) {
-	return collect(b.db, runSQL+" WHERE r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?) ORDER BY r.created_at DESC,r.id DESC", scanRun, id)
+	return collect(b.db, runListSQL+" WHERE r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?) ORDER BY r.created_at DESC,r.id DESC", scanRun, id)
+}
+
+func (b *Board) taskRunValues(id int64) ([]any, error) {
+	runs, err := b.taskRuns(id)
+	if err != nil {
+		return nil, err
+	}
+	values := make([]any, len(runs))
+	for i, r := range runs {
+		values[i] = object{"id": r.ID, "blueprintId": r.BlueprintID, "version": float64(r.Version), "status": r.Status, "eventId": r.EventID, "createdAt": r.CreatedAt, "finishedAt": r.FinishedAt}
+	}
+	return values, nil
 }
 
 // 一次执行可以关联多张卡片，单独追加的记录只归入指定任务。
@@ -135,7 +146,36 @@ func (b *Board) taskResults(id int64) ([]object, error) {
 	}, id)
 }
 
-func resultText(out object) string {
+// 任务详情保留原始输出，蓝图的任务成果引脚则使用文本、文件路径和 JSON 字符串。
+func (b *Board) taskResultValues(id int64) ([]any, error) {
+	results, err := b.taskResults(id)
+	if err != nil {
+		return nil, err
+	}
+	values := make([]any, len(results))
+	for i, record := range results {
+		var out object
+		if err := json.Unmarshal(record["outputs"].(json.RawMessage), &out); err != nil {
+			return nil, err
+		}
+		files, _ := out["files"].([]any)
+		paths := []any{}
+		for _, file := range files {
+			if path, ok := file.(string); ok {
+				paths = append(paths, path)
+			}
+		}
+		rendered := bp.Render(out)
+		record["stepId"] = float64(record["stepId"].(int64))
+		record["text"] = resultText(out, rendered)
+		record["files"] = paths
+		record["outputs"] = rendered
+		values[i] = record
+	}
+	return values, nil
+}
+
+func resultText(out object, fallback string) string {
 	for _, key := range []string{"text", "raw", "diff", "path", "error"} {
 		if v, ok := out[key].(string); ok {
 			return v
@@ -144,7 +184,7 @@ func resultText(out object) string {
 	if _, ok := out["stdout"]; ok {
 		return strings.TrimSpace(bp.Text(out["stdout"]) + "\n" + bp.Text(out["stderr"]))
 	}
-	return bp.Render(out)
+	return fallback
 }
 
 type Filter struct {
@@ -212,22 +252,18 @@ func (b *Board) History(f Filter, events bool) (object, error) {
 		if err != nil {
 			return nil, err
 		}
-		groups := []object{}
-		for i, e := range list {
-			if i == f.Limit {
-				prev := list[i-1]
-				out["nextCursor"] = bp.Text(prev["createdAt"]) + "/" + bp.Text(prev["id"])
-				break
-			}
-			group, err := b.eventGroup(e)
-			if err != nil {
-				return nil, err
-			}
-			groups = append(groups, group)
+		if len(list) > f.Limit {
+			list = list[:f.Limit]
+			last := list[f.Limit-1]
+			out["nextCursor"] = bp.Text(last["createdAt"]) + "/" + bp.Text(last["id"])
+		}
+		groups, err := b.eventGroups(list)
+		if err != nil {
+			return nil, err
 		}
 		out["items"] = groups
 	} else {
-		list, err := collect(b.db, runSQL+where, scanRun, args...)
+		list, err := collect(b.db, runListSQL+where, scanRun, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -246,12 +282,37 @@ func (b *Board) Event(id string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return b.eventGroup(e)
+	runs, err := collect(b.db, runListSQL+" WHERE r.event_id=? ORDER BY r.rowid", scanRun, id)
+	return object{"event": e, "runs": runs}, err
 }
 
-func (b *Board) eventGroup(e object) (object, error) {
-	runs, err := collect(b.db, runSQL+" WHERE r.event_id=? ORDER BY r.rowid", scanRun, e["id"])
-	return object{"event": e, "runs": runs}, err
+func (b *Board) eventGroups(events []object) ([]object, error) {
+	groups := make([]object, len(events))
+	if len(events) == 0 {
+		return groups, nil
+	}
+	ids := make([]string, len(events))
+	byEvent := make(map[string][]Run, len(events))
+	for i, e := range events {
+		ids[i] = bp.Text(e["id"])
+		byEvent[ids[i]] = []Run{}
+	}
+	rows, err := b.db.Query(runListSQL+" WHERE r.event_id IN (SELECT value FROM json_each(?)) ORDER BY r.event_id,r.rowid", encode(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		run, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		byEvent[run.EventID] = append(byEvent[run.EventID], run)
+	}
+	for i, e := range events {
+		groups[i] = object{"event": e, "runs": byEvent[ids[i]]}
+	}
+	return groups, rows.Err()
 }
 
 func scanString(s scanner) (string, error) { var id string; err := s.Scan(&id); return id, err }
@@ -265,7 +326,7 @@ func (b *Board) RunDetail(id string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps, err := collect(b.db, stepSQL+" WHERE s.run_id=? ORDER BY s.id", scanStep, id)
+	steps, err := collect(b.db, stepListSQL+" WHERE s.run_id=? ORDER BY s.id", scanStep, id)
 	if err != nil {
 		return nil, err
 	}
@@ -310,8 +371,8 @@ func (b *Board) RunDetail(id string) (object, error) {
 }
 
 func (b *Board) StepDetail(run string, id int64) (object, error) {
-	s, err := step(b.db, id)
-	if err != nil || s.RunID != run {
+	s, err := scanStep(b.db.QueryRow(stepListSQL+" WHERE s.id=? AND s.run_id=?", id, run))
+	if err != nil {
 		return nil, ErrMissing
 	}
 	var args, results, call []byte

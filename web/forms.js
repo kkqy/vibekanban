@@ -22,6 +22,7 @@ import {
   area,
   select,
   changed,
+  navigateOrRefresh,
   actionLink,
 } from './ui.js'
 import { agentFields, launchOptions, profileOptions, parameterForm, summary } from './fields.js'
@@ -113,8 +114,8 @@ export function projectEditor(project) {
       if (!editing) {
         state.search = ''
         state.archived = false
-        location.hash = 'board'
-      }
+        navigateOrRefresh('board')
+      } else changed()
       toast(editing ? '项目设置已保存' : '已打开项目「' + saved.name + '」')
     },
     'editor'
@@ -143,6 +144,7 @@ export function taskEditor(task, status = 'todo') {
         state.search = ''
         state.archived = false
       }
+      changed(task?.projectId || state.project.id)
       toast(task ? '任务已更新' : '任务已创建')
     },
     'editor'
@@ -165,6 +167,7 @@ export function profileEditor(profile) {
       const body = { name: data.get('name'), value: fields.read() }
       if (profile?.id) await request('profiles/' + profile.id, 'PUT', body)
       else await post('profiles', body)
+      changed()
       toast('代理配置已保存')
     },
     'editor'
@@ -175,6 +178,7 @@ export function profileEditor(profile) {
 
 export async function saveLaunches(provider, launches) {
   const saved = await request('providers/' + provider.id + '/launches', 'PUT', launches)
+  changed()
   const active = byID(saved.items, saved.activeId)
   toast(provider.name + ' 已应用' + (active ? '「' + active.name + '」' : '客户端默认方案'))
 }
@@ -262,13 +266,13 @@ export async function triggerOperation(op, taskId) {
       ...(taskId ? { taskId: Number(taskId) } : {}),
     })
     if (!d.runIds.length) {
+      changed(state.project.id)
       toast('未关联有效蓝图')
       return
     }
     if ($('#modal').open) $('#modal').close()
     if ($('#task').open) $('#task').close()
     location.hash = 'event/' + d.eventId
-    changed()
   }
   if (!op.listenerCount) {
     showModal(
@@ -308,6 +312,7 @@ export async function answerRequest(id) {
           'requests/' + id + '/answer',
           paused ? { action: 'submit' } : { action: 'submit', indices: [selected] }
         )
+        changed(q.projectId)
         toast('已提交，流程继续执行')
       },
       'editor',
@@ -322,7 +327,7 @@ export async function answerRequest(id) {
       btn.onclick = () => {
         selected = Number(btn.dataset.option)
       }
-    addCancel(form, id)
+    addCancel(form, q)
     return
   }
   const isInput = q.kind === 'input'
@@ -342,6 +347,7 @@ export async function answerRequest(id) {
     async (data) => {
       const body = isInput ? { values: fields.read() } : { indices: data.getAll('indices').map(Number) }
       await post('requests/' + id + '/answer', { action: 'submit', ...body })
+      changed(q.projectId)
       toast('已提交，流程继续执行')
     },
     'editor',
@@ -358,10 +364,10 @@ export async function answerRequest(id) {
     }
     form.onchange()
   }
-  addCancel(form, id)
+  addCancel(form, q)
 }
 
-function addCancel(form, id) {
+function addCancel(form, { id, projectId }) {
   form
     .querySelector('footer')
     .insertAdjacentHTML(
@@ -372,7 +378,7 @@ function addCancel(form, id) {
     try {
       await post('requests/' + id + '/answer', { action: 'cancel' })
       $('#modal').close()
-      changed()
+      changed(projectId)
       toast('已取消请求')
     } catch (err) {
       form.querySelector('.form-error').textContent = err.message
@@ -441,8 +447,8 @@ export function importForm(mode = 'scan') {
         $('#modal').close()
         const kinds = new Set(selected().map((item) => item.kind))
         if (state.page === 'extensions' && kinds.size === 1)
-          location.hash = kinds.has('skill') ? 'extensions/skills' : 'extensions'
-        window.dispatchEvent(new Event('vk-change'))
+          navigateOrRefresh(kinds.has('skill') ? 'extensions/skills' : 'extensions')
+        else changed()
         toast(`已导入 ${response.imported} 个扩展`)
         return
       }

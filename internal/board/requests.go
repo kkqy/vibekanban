@@ -74,9 +74,13 @@ func createRequest(tx *sql.Tx, w *work) error {
 	return err
 }
 
-const requestSQL = `SELECT i.id,i.step_id,i.state,i.prompt_json,i.answer_json,i.created_at,r.id,b.project_id,
+const requestColumns = `SELECT i.id,i.step_id,i.state,`
+const requestFrom = `,i.answer_json,i.created_at,r.id,b.project_id,
 (SELECT json_group_array(task_id) FROM run_tasks WHERE run_id=r.id)
 FROM interactions i JOIN steps s ON s.id=i.step_id JOIN runs r ON r.id=s.run_id JOIN blueprints b ON b.id=r.blueprint_id`
+
+const requestSQL = requestColumns + "i.prompt_json" + requestFrom
+const requestSummarySQL = requestColumns + `json_remove(i.prompt_json,'$.items','$.fields','$.buttons','$.value')` + requestFrom
 
 func scanRequest(s scanner) (object, error) {
 	var id, state, run, pid string
@@ -97,8 +101,12 @@ func scanRequest(s scanner) (object, error) {
 	return data, nil
 }
 
-func (b *Board) Requests(pid string, tid int64, rid string) ([]object, error) {
-	return collect(b.db, requestSQL+` WHERE i.state='pending' AND (?='' OR b.project_id=?) AND (?='' OR r.id=?)
+func (b *Board) Requests(pid string, tid int64, rid string, summary bool) ([]object, error) {
+	query := requestSQL
+	if summary {
+		query = requestSummarySQL
+	}
+	return collect(b.db, query+` WHERE i.state='pending' AND (?='' OR b.project_id=?) AND (?='' OR r.id=?)
  AND (?=0 OR r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?)) ORDER BY i.created_at,i.id`, scanRequest, pid, pid, rid, rid, tid, tid)
 }
 func (b *Board) Request(id string) (object, error) {
@@ -107,7 +115,8 @@ func (b *Board) Request(id string) (object, error) {
 
 func (b *Board) Answer(id string, answer Answer) (object, error) {
 	var result object
-	err := b.update(func(tx *sql.Tx) error {
+	var pid string
+	err := b.updateProject(&pid, func(tx *sql.Tx) error {
 		q, err := scanRequest(tx.QueryRow(requestSQL+" WHERE i.id=?", id))
 		if err != nil {
 			return err
@@ -119,6 +128,7 @@ func (b *Board) Answer(id string, answer Answer) (object, error) {
 		if err != nil {
 			return err
 		}
+		pid = r.ProjectID
 		st, err := step(tx, q["stepId"].(int64))
 		if err != nil {
 			return err

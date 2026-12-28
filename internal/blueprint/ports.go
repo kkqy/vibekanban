@@ -3,6 +3,7 @@ package blueprint
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -22,81 +23,22 @@ type Descriptor struct {
 	Name     string `json:"name"`
 	Ports    []Port `json:"ports"`
 	Config   Values `json:"configSchema"`
+	Menu     *Menu  `json:"menu,omitempty"`
+}
+
+// ValueType 读取函数、变量或 MCP 工具已编译的 value 输出类型。
+func (d Descriptor) ValueType() string {
+	idx := slices.IndexFunc(d.Ports, func(pin Port) bool { return pin.Direction == "out" && pin.ID == "value" })
+	return d.Ports[idx].Type
 }
 
 var Events = map[string]string{
 	"task.added": "任务添加", "task.edited": "任务编辑", "task.status": "任务状态变化",
 	"task.archived": "任务归档", "task.restored": "任务恢复", "task.deleted": "任务删除",
 }
-var Names = map[string]string{
-	"while": "条件循环", "for": "次数循环", "break": "跳出循环",
-	"continue": "继续循环", "delay": "延时", "wait": "等待条件",
-	"once": "执行一次", "gate": "开关", "end": "主动结束",
-	"ui.confirm": "请求确认", "ui.buttons": "自定义按钮", "ui.diff": "展示差异",
-	"debug.log": "输出调试信息", "debug.break": "断点", "debug.error": "主动报错",
-	"task.history": "获取任务执行记录", "task.results": "获取任务成果", "task.note": "追加任务记录",
-	"board.stats": "获取项目任务统计", "run.info": "获取当前执行信息", "file.list": "获取项目文件列表",
-	"file.exists": "文件是否存在", "file.search": "搜索项目文件", "file.write": "写入文件",
-	"file.append": "追加文件", "git.status": "获取 Git 状态", "git.diff": "获取 Git 差异",
-	"git.log": "获取提交记录", "project.command": "执行项目命令",
-	"compare": "比较", "provided": "是否提供", "empty": "是否为空",
-	"between": "范围判断", "select": "条件选择", "pick": "多路选择",
-	"coalesce": "取首个有效值", "switch": "多路分支", "text.format": "格式化文本",
-	"text.concat": "拼接文本", "text.split": "拆分文本", "text.join": "合并文本数组",
-	"text.contains": "包含文本", "text.replace": "替换文本", "text.slice": "截取文本",
-	"text.length": "文本长度", "text.trim": "去除首尾空白", "text.match": "正则匹配",
-	"array.make": "构造数组", "array.append": "追加元素", "array.merge": "合并数组",
-	"array.remove": "移除元素", "array.contains": "数组包含", "array.find": "查找元素",
-	"array.unique": "数组去重", "array.sort": "数组排序", "array.slice": "数组切片",
-	"array.project": "提取属性", "array.diff": "数组差集", "array.intersect": "数组交集",
-	"random": "随机数", "time.now": "当前时间", "time.format": "格式化时间",
-	"time.diff": "时间差", "time.add": "时间加减",
-	"event.task": "任务事件", "event.operation": "操作事件",
-	"constant": "常量", "variable.get": "读取变量", "variable.set": "写入变量",
-	"project.name": "获取项目名称", "project.path": "获取项目路径", "project.description": "获取项目说明",
-	"agent.default": "获取项目默认代理", "agent.profile": "读取代理配置",
-	"session.continue": "继续会话", "session.agent": "获取会话代理",
-	"task.session.get": "获取任务会话", "task.session.set": "设置任务会话", "task.session.remove": "移除任务会话",
-	"file.read": "读取文件", "board.list": "获取任务看板", "task.get": "读取任务",
-	"field": "读取属性", "struct.make": "构造结构体", "equals": "相等", "and": "并且", "or": "或者", "not": "取反", "math": "算术运算", "convert": "转换类型",
-	"array.filter": "筛选数组", "array.at": "取数组项", "array.count": "数组计数",
-	"task.create": "创建任务", "task.edit": "编辑任务", "task.archive": "归档任务", "task.restore": "恢复任务", "task.delete": "删除任务",
-	"operation.emit": "触发操作", "branch": "判断", "fork": "并发", "join": "WaitGroup 汇合", "foreach": "遍历数组",
-	"agent.call": "调用 Agent", "mcp.call": "调用 MCP 工具", "ui.show": "展示信息", "ui.input": "请求输入", "ui.choose": "请求选择",
-}
-
-func Library() []Descriptor {
-	list := []Descriptor{}
-	for kind := range Names {
-		n := Node{Kind: kind, Config: Values{
-			"type": "text", "of": "task", "path": []string{"title"}, "itemType": "task",
-			"count": 2, "keyType": "enum:status",
-		}}
-		switch kind {
-		case "fork":
-			n.Config["outputs"] = []string{"a", "b"}
-		case "ui.buttons":
-			n.Config["buttons"] = []Member{{ID: "first", Name: "选项一"}, {ID: "second", Name: "选项二"}}
-		case "compare":
-			n.Config["op"] = "eq"
-		case "math", "between", "random":
-			n.Config["type"] = "decimal"
-			n.Config["op"] = "add"
-		case "struct.make":
-			n.Config["type"] = "agent"
-		}
-		d, _ := Describe(n, Graph{}, Catalog{})
-		if d.Name == "" {
-			d.Name = Names[kind]
-		}
-		list = append(list, d)
-	}
-	slices.SortFunc(list, func(a, b Descriptor) int { return strings.Compare(a.Kind, b.Kind) })
-	return list
-}
 
 func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
-	d := Descriptor{Kind: n.Kind, Name: Names[n.Kind], Category: "function", Ports: []Port{}, Config: Values{}}
+	d := Descriptor{Kind: n.Kind, Name: nodeNames[n.Kind], Category: "function", Ports: []Port{}, Config: Values{}}
 	exec := func(dir, id, name string) {
 		d.Ports = append(d.Ports, Port{ID: id, Direction: dir, Name: name, Kind: "exec"})
 	}
@@ -704,22 +646,17 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		in, _ := n.Config["inputSchema"].(Values)
 		properties, _ := in["properties"].(Values)
 		bindings := Decode[map[string]string](n.Config["inputTypes"])
-		keys := make([]string, 0, len(properties))
-		for k := range properties {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, key := range keys {
+		for _, key := range slices.Sorted(maps.Keys(properties)) {
 			prop, _ := properties[key].(Values)
 			name := cmp.Or(Text(prop["title"]), key)
-			typ := cmp.Or(bindings[key], ToolType(prop))
+			typ := cmp.Or(bindings[key], toolType(prop))
 			if typ == "text" && prop["type"] != "string" {
 				name += " · JSON"
 			}
 			input(key, name, typ)
 		}
 		out, _ := n.Config["outputSchema"].(Values)
-		outputType := cmp.Or(n.Str("outputType"), ToolType(out))
+		outputType := cmp.Or(n.Str("outputType"), toolType(out))
 		if c.HasSession(outputType) {
 			return d, fmt.Errorf("工具返回值不能生成会话")
 		}
@@ -831,7 +768,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 	return d, nil
 }
 
-func ToolType(schema Values) string {
+func toolType(schema Values) string {
 	switch schema["type"] {
 	case "integer":
 		return "int"
@@ -841,8 +778,9 @@ func ToolType(schema Values) string {
 		return "bool"
 	case "array":
 		elem, _ := schema["items"].(Values)
-		if elem["type"] == "string" || ToolType(elem) != "text" {
-			return ToolType(elem) + "[]"
+		typ := toolType(elem)
+		if elem["type"] == "string" || typ != "text" {
+			return typ + "[]"
 		}
 	}
 	return "text"

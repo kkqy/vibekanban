@@ -82,14 +82,15 @@ func TestDurableWaitRechecksVariableAndKeepsActiveVersion(t *testing.T) {
 		}
 	}
 	g := must(revision(b.db, h.ID, 1)).Graph
+	g.Variables = append(g.Variables, bp.Variable{ID: "extra", Name: "新增开关", Type: "bool", Initial: false})
 	h = must(b.UpdateBlueprint(h.ID, nil, nil, &g))
-	if h.ActiveVersion != 1 || h.SavedVersion != 2 || b.ActiveAgents() != 0 {
+	if h.ActiveVersion != 1 || h.SavedVersion != 2 || b.ActiveAgents() != 0 || len(must(b.Variables(h.ID))) != 1 {
 		t.Fatal(h)
 	}
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened := must(Open(t.Context(), b.config, runner))
+	reopened := must(Open(t.Context(), b.dataDir, runner))
 	defer reopened.Close()
 	start := time.Now()
 	must(reopened.SetVariable(h.ID, "go", nil, true, false))
@@ -100,6 +101,9 @@ func TestDurableWaitRechecksVariableAndKeepsActiveVersion(t *testing.T) {
 	nodes := must(collect(reopened.db, "SELECT node_id FROM steps WHERE run_id=? ORDER BY id", scanString, id))
 	if !slices.Equal(nodes, []string{"e", "wait", "delay", "end"}) || must(head(reopened.db, h.ID)).ActiveVersion != 2 {
 		t.Fatal(nodes)
+	}
+	if values := must(reopened.Variables(h.ID)); len(values) != 2 || values[0].Value != true || values[1].Value != false {
+		t.Fatal("切版应保留已有变量值并初始化新增变量", values)
 	}
 }
 
@@ -120,7 +124,11 @@ func TestBreakpointAndButtonsFollowRecordedChoice(t *testing.T) {
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
 	for i, answer := range []Answer{{Action: "submit"}, {Action: "submit", Indices: []int{1}}, {Action: "submit", Indices: []int{1}}} {
 		waitRun(t, b, id, "waiting")
-		q := must(b.Requests("", 0, id))[0]
+		summary := must(b.Requests("", 0, id, true))[0]
+		if summary["value"] != nil || summary["buttons"] != nil {
+			t.Fatal("摘要不应携带断点值或按钮", summary)
+		}
+		q := must(b.Request(bp.Text(summary["id"])))
 		if i == 0 && (q["kind"] != "breakpoint" || q["value"] != false) {
 			t.Fatal(q)
 		}

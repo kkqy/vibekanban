@@ -69,9 +69,14 @@ type Step struct {
 	Context    arrival        `json:"-"`
 }
 
-const runSQL = `SELECT r.id,b.project_id,r.event_id,r.blueprint_id,r.version,r.entry_id,r.status,coalesce(r.retry_of,''),coalesce(r.retry_mode,''),r.created_at,r.finished_at,r.checkpoint_json,
- (SELECT json_group_array(task_id) FROM run_tasks WHERE run_id=r.id)
+const liveRuns = "r.status IN ('queued','running','waiting')"
+
+// 列表不展示检查点和上游引用。用 NULL 保留列顺序，避免读取和解码整份运行状态。
+const runColumns = `SELECT r.id,b.project_id,r.event_id,r.blueprint_id,r.version,r.entry_id,r.status,coalesce(r.retry_of,''),coalesce(r.retry_mode,''),r.created_at,r.finished_at,`
+const runFrom = `,(SELECT json_group_array(task_id) FROM run_tasks WHERE run_id=r.id)
  FROM runs r JOIN blueprints b ON b.id=r.blueprint_id`
+const runSQL = runColumns + "r.checkpoint_json" + runFrom
+const runListSQL = runColumns + "NULL" + runFrom
 
 func scanRun(s scanner) (Run, error) {
 	var r Run
@@ -88,7 +93,10 @@ func scanRun(s scanner) (Run, error) {
 	if err := json.Unmarshal(ids, &r.TaskIDs); err != nil {
 		return r, err
 	}
-	err := json.Unmarshal(state, &r.State)
+	var err error
+	if state != nil {
+		err = json.Unmarshal(state, &r.State)
+	}
 	return r, err
 }
 
@@ -96,8 +104,11 @@ func runByID(q queryer, id string) (Run, error) {
 	return scanRun(q.QueryRow(runSQL+" WHERE r.id=?", id))
 }
 
-const stepSQL = `SELECT s.id,s.run_id,s.branch_id,s.node_id,s.input_port,s.phase,coalesce(s.exit_port,''),s.created_at,s.started_at,s.finished_at,s.error_json,s.context_json,coalesce(i.id,''),coalesce(s.wake_at,0)
+const stepColumns = `SELECT s.id,s.run_id,s.branch_id,s.node_id,s.input_port,s.phase,coalesce(s.exit_port,''),s.created_at,s.started_at,s.finished_at,s.error_json,`
+const stepFrom = `,coalesce(i.id,''),coalesce(s.wake_at,0)
  FROM steps s LEFT JOIN interactions i ON i.step_id=s.id`
+const stepSQL = stepColumns + "s.context_json" + stepFrom
+const stepListSQL = stepColumns + "NULL" + stepFrom
 
 func scanStep(s scanner) (Step, error) {
 	var st Step
@@ -122,7 +133,10 @@ func scanStep(s scanner) (Step, error) {
 			return st, err
 		}
 	}
-	err := json.Unmarshal(ctx, &st.Context)
+	var err error
+	if ctx != nil {
+		err = json.Unmarshal(ctx, &st.Context)
+	}
 	return st, err
 }
 
@@ -422,7 +436,7 @@ func (b *Board) recoverRuns(tx *sql.Tx) error {
 	if _, err := tx.Exec("UPDATE steps SET phase='ready',started_at=NULL WHERE phase='evaluating'"); err != nil {
 		return err
 	}
-	list, err := collect(tx, runSQL+" WHERE r.status IN ('queued','running','waiting')", scanRun)
+	list, err := collect(tx, runSQL+" WHERE "+liveRuns, scanRun)
 	if err != nil {
 		return err
 	}
@@ -450,7 +464,7 @@ func (b *Board) recoverRuns(tx *sql.Tx) error {
 
 func (b *Board) Stop(id string) (Run, error) {
 	var r Run
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.updateProject(&r.ProjectID, func(tx *sql.Tx) error {
 		var err error
 		r, err = runByID(tx, id)
 		if err != nil {

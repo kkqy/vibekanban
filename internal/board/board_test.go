@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -60,11 +61,20 @@ func (r controlledRunner) next(t *testing.T) invocation {
 	}
 }
 
-func openBoard(t *testing.T, concurrency int) (*Board, controlledRunner) {
+func testDataDir(t *testing.T, concurrency int) string {
 	t.Helper()
 	dir := t.TempDir()
+	s := Settings{ProjectsDir: filepath.Join(dir, "projects"), ImportDir: dir, Concurrency: concurrency, Timeout: "1m"}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(encode(s)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func openBoard(t *testing.T, concurrency int) (*Board, controlledRunner) {
+	t.Helper()
 	runner := make(controlledRunner, 16)
-	b, err := Open(t.Context(), Config{DataDir: dir, ProjectsDir: filepath.Join(dir, "projects"), Concurrency: concurrency, Timeout: time.Minute}, runner)
+	b, err := Open(t.Context(), testDataDir(t, concurrency), runner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,15 +166,47 @@ func TestDevelopmentGraphAndDisabledBoard(t *testing.T) {
 	}
 }
 
+func TestReadSnapshotDuringWrite(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "看板 数据 #1%")
+	if runtime.GOOS != "windows" {
+		dir += "?"
+	}
+	b := must(Open(t.Context(), dir, make(controlledRunner)))
+	defer b.Close()
+	if _, err := os.Stat(filepath.Join(dir, "board.db")); err != nil {
+		t.Fatal(err)
+	}
+	p := sampleProject(t, b)
+	if _, err := b.db.Exec("UPDATE projects SET description='不允许写入'"); err == nil {
+		t.Fatal("只读连接允许修改数据")
+	}
+	snapshot := must(b.db.Begin())
+	defer snapshot.Rollback()
+	err := b.update(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("UPDATE projects SET description='已更新' WHERE id=?", p.ID); err != nil {
+			return err
+		}
+		if must(project(snapshot, p.ID)).Description != p.Description {
+			t.Fatal("读事务看到了未提交的修改")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if must(project(snapshot, p.ID)).Description != p.Description || must(b.Project(p.ID)).Description != "已更新" {
+		t.Fatal("提交后已有快照应保持原值，新查询应读到最新值")
+	}
+}
+
 func TestMigrateLegacyKeepsHistoryAndIdentity(t *testing.T) {
-	dir := t.TempDir()
-	cfg := Config{DataDir: dir, ProjectsDir: dir, Concurrency: 1, Timeout: time.Minute}
+	dir := testDataDir(t, 1)
 	db := must(sql.Open("sqlite", filepath.Join(dir, "board.db")))
 	must(db.Exec(`CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
  CREATE TABLE extensions(id TEXT PRIMARY KEY,body TEXT NOT NULL);
  CREATE TABLE events(id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,attempt INTEGER NOT NULL,at INTEGER NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL);`))
 	for i, status := range []string{"draft", "queued", "running", "review", "done", "failed", "stopped"} {
-		v := LegacyTask{Input: Input{Title: status}, Created: time.Now(), Updated: time.Now(), Status: status}
+		v := object{"title": status, "description": "旧任务", "created": time.Now(), "updated": time.Now(), "status": status}
 		must(db.Exec("INSERT INTO tasks(id,body) VALUES(?,?)", i+1, encode(v)))
 	}
 	must(db.Exec("INSERT INTO events VALUES(1,5,1,1000,'看板','status','已验收，任务完成')"))
@@ -174,18 +216,18 @@ func TestMigrateLegacyKeepsHistoryAndIdentity(t *testing.T) {
 	}
 	runner := make(controlledRunner, 10)
 	for range 2 {
-		b := must(Open(t.Context(), cfg, runner))
+		b := must(Open(t.Context(), dir, runner))
 		projects := must(b.Projects())
 		if len(projects) != 1 || len(must(b.Blueprints(projects[0].ID))) != 2 {
 			t.Fatal("重复导入项目")
 		}
 		for i, status := range []string{"todo", "todo", "todo", "doing", "done", "todo", "todo"} {
 			card := must(b.Task(int64(i + 1)))
-			if card.Status != status || i == 4 && card.CompletedAt != stamp(1000) {
+			if card.Status != status || card.Content != "旧任务" || i == 4 && card.CompletedAt != stamp(1000) {
 				t.Fatal(card)
 			}
 		}
-		if len(must(b.legacyDetail(5))["events"].([]Event)) != 1 || len(runner) != 0 {
+		if len(must(b.legacyDetail(5))["events"].([]legacyEvent)) != 1 || len(runner) != 0 {
 			t.Fatal("旧事件丢失或重新启动了调用")
 		}
 		var seq int
@@ -202,7 +244,7 @@ func TestGitWorktreePreservesOriginalAndExportsNewFiles(t *testing.T) {
 		t.Skip("本机没有安装 Git")
 	}
 	b, _ := openBoard(t, 2)
-	project := filepath.Join(b.config.ProjectsDir, "sample")
+	project := filepath.Join(b.Settings().ProjectsDir, "sample")
 	if err := os.MkdirAll(project, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +263,7 @@ func TestGitWorktreePreservesOriginalAndExportsNewFiles(t *testing.T) {
 	run(project, "add", "base.txt")
 	run(project, "-c", "user.name=测试", "-c", "user.email=qa@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "初始")
 
-	firstDir := filepath.Join(b.config.DataDir, "worktree")
+	firstDir := filepath.Join(b.dataDir, "worktree")
 	base := strings.TrimSpace(run(project, "rev-parse", "HEAD"))
 	run(project, "worktree", "add", "--detach", firstDir, base)
 	done := LegacyTask{Workspace: firstDir, BaseCommit: base}
@@ -243,7 +285,7 @@ func TestGitWorktreePreservesOriginalAndExportsNewFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(b.config.DataDir, "check.patch")
+	path := filepath.Join(b.dataDir, "check.patch")
 	if err = os.WriteFile(path, []byte(patch.Diff), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -253,12 +295,43 @@ func TestGitWorktreePreservesOriginalAndExportsNewFiles(t *testing.T) {
 	}
 }
 
+func TestViewChangesAreMergedPerConnection(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	p := sampleProject(t, b)
+	q := must(b.SaveProject("", object{"name": "第二项目", "path": t.TempDir()}))
+	first := must(b.Blueprints(p.ID))[0]
+	second := must(b.Blueprints(q.ID))[0]
+	fast, stopFast := b.Subscribe()
+	defer stopFast()
+	slow, stopSlow := b.Subscribe()
+	defer stopSlow()
+	fast()
+	slow()
+
+	enabled := false
+	must(b.UpdateBlueprint(first.ID, nil, &enabled, nil))
+	name := "重命名"
+	must(b.UpdateBlueprint(first.ID, &name, nil, nil))
+	if change, _ := fast(); change.Global || !slices.Equal(change.Projects, []string{p.ID}) {
+		t.Fatal("同一项目应合并通知", change)
+	}
+	must(b.UpdateBlueprint(second.ID, nil, &enabled, nil))
+	if change, _ := slow(); change.Global || !slices.Equal(change.Projects, []string{p.ID, q.ID}) {
+		t.Fatal("慢连接遗漏项目更新", change)
+	}
+	must(b.SaveSettings(b.Settings()))
+	if change, _ := fast(); !change.Global {
+		t.Fatal("全局设置应覆盖未读取的局部更新", change)
+	}
+}
+
 func TestRollbackRemovesCardEventAndQueuedRun(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	pr := sampleProject(t, b)
 	abort := errors.New("模拟写入未提交")
 	change := object{"title": "待提交的任务"}
-	err := b.update(func(tx *sql.Tx) error {
+	changed := b.Changed()
+	err := b.updateProject(&pr.ID, func(tx *sql.Tx) error {
 		m, err := b.changeTask(tx, pr.ID, 0, change, false, Origin{})
 		if err != nil {
 			return err
@@ -268,7 +341,7 @@ func TestRollbackRemovesCardEventAndQueuedRun(t *testing.T) {
 		}
 		return abort
 	})
-	if !errors.Is(err, abort) {
+	if !errors.Is(err, abort) || changed != b.Changed() {
 		t.Fatal(err)
 	}
 	var rows int

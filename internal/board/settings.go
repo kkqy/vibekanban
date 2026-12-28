@@ -51,25 +51,19 @@ func (s *Settings) normalize() error {
 	return nil
 }
 
-func loadSettings(cfg Config) (Settings, agent.Keys, error) {
+func loadSettings(dataDir string) (Settings, agent.Keys, error) {
 	var s Settings
 	keys := agent.Keys{}
-	data, err := os.ReadFile(filepath.Join(cfg.DataDir, "settings.json"))
+	data, err := os.ReadFile(filepath.Join(dataDir, "settings.json"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		// 兼容旧部署。首次保存后台设置后，环境变量不会再覆盖它们。
 		home, _ := os.UserHomeDir()
-		s.ProjectsDir = cmp.Or(cfg.ProjectsDir, os.Getenv("VK_PROJECTS_DIR"), "projects")
+		s.ProjectsDir = cmp.Or(os.Getenv("VK_PROJECTS_DIR"), "projects")
 		s.ImportDir = cmp.Or(os.Getenv("VK_IMPORT_DIR"), home, ".")
-		s.DefaultAgent = cmp.Or(cfg.DefaultAgent, os.Getenv("VK_DEFAULT_AGENT"))
-		s.Concurrency = cfg.Concurrency
-		if s.Concurrency == 0 {
-			s.Concurrency, _ = strconv.Atoi(cmp.Or(os.Getenv("VK_CONCURRENCY"), "3"))
-		}
+		s.DefaultAgent = os.Getenv("VK_DEFAULT_AGENT")
+		s.Concurrency, _ = strconv.Atoi(cmp.Or(os.Getenv("VK_CONCURRENCY"), "3"))
 		s.Timeout = cmp.Or(os.Getenv("VK_TIMEOUT"), "30m")
-		if cfg.Timeout != 0 {
-			s.Timeout = cfg.Timeout.String()
-		}
 	case err != nil:
 		return s, nil, err
 	default:
@@ -80,7 +74,7 @@ func loadSettings(cfg Config) (Settings, agent.Keys, error) {
 	if err := s.normalize(); err != nil {
 		return s, nil, err
 	}
-	data, err = os.ReadFile(filepath.Join(cfg.DataDir, "credentials.json"))
+	data, err = os.ReadFile(filepath.Join(dataDir, "credentials.json"))
 	if err == nil {
 		if json.Unmarshal(data, &keys) != nil || keys == nil {
 			return s, nil, errors.New("无法解析 credentials.json，请检查密钥文件")
@@ -93,7 +87,7 @@ func loadSettings(cfg Config) (Settings, agent.Keys, error) {
 
 // 临时文件仅供服务账户读写，写完后在同一数据目录内替换。
 func (b *Board) saveJSON(name string, value any) error {
-	f, err := os.CreateTemp(filepath.Join(b.config.DataDir, ".tmp"), name+"-*")
+	f, err := os.CreateTemp(filepath.Join(b.dataDir, ".tmp"), name+"-*")
 	if err != nil {
 		return err
 	}
@@ -112,7 +106,7 @@ func (b *Board) saveJSON(name string, value any) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), filepath.Join(b.config.DataDir, name))
+	return os.Rename(f.Name(), filepath.Join(b.dataDir, name))
 }
 
 func (b *Board) Settings() Settings {
@@ -129,7 +123,7 @@ func (b *Board) SaveSettings(s Settings) (Settings, error) {
 		return s, err
 	}
 	b.settings.Store(&s)
-	b.notify()
+	b.notify(viewChange{global: true})
 	b.mu.Unlock()
 	return s, nil
 }
@@ -181,6 +175,6 @@ func (b *Board) SetKey(name, value string, remove bool) (KeyStatus, error) {
 		return KeyStatus{}, err
 	}
 	b.keys.Store(&keys)
-	b.notify()
+	b.notify(viewChange{global: true})
 	return KeyStatus{name, !remove, os.Getenv(name) != ""}, nil
 }

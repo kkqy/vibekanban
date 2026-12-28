@@ -3,7 +3,6 @@ package board
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,7 +151,7 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 		Keys:  *b.keys.Load(),
 		Agent: bp.Text(s.Value["provider"]), Model: bp.Text(s.Value["model"]), Dir: s.Dir,
 		Supplier: s.Supplier, Launch: s.Launch, SessionID: s.NativeID,
-		SessionDir: filepath.Join(b.config.DataDir, "sessions", s.ID),
+		SessionDir: filepath.Join(b.dataDir, "sessions", s.ID),
 	}
 	requested["directory"], requested["executable"] = s.Dir, s.Executable
 	if s.Launch.ID != "" {
@@ -196,15 +195,17 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 		if w.ctx.Err() != nil {
 			return
 		}
-		_ = b.update(func(tx *sql.Tx) error {
-			_, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'progress',?,?)", w.step.ID, msg, now())
-			return err
-		})
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if _, err := b.writer.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'progress',?,?)", w.step.ID, msg, now()); err == nil {
+			b.notifyViews(viewChange{step: w.step.ID})
+		}
 	}
 	return req, nil
 }
 
-func toolArguments(n bp.Node, in object) (object, error) {
+func toolArguments(w *work) (object, error) {
+	n, in := w.node, w.inputs.Values
 	schema, _ := n.Config["inputSchema"].(object)
 	for _, key := range bp.Decode[[]string](schema["required"]) {
 		if _, ok := in[key]; !ok {
@@ -212,18 +213,20 @@ func toolArguments(n bp.Node, in object) (object, error) {
 		}
 	}
 	props, _ := schema["properties"].(object)
-	bindings := bp.Decode[map[string]string](n.Config["inputTypes"])
-	args := object{}
-	for k, v := range in {
-		prop, _ := props[k].(object)
-		if cmp.Or(bindings[k], bp.ToolType(prop)) == "text" && prop["type"] != "string" {
+	args := maps.Clone(in)
+	for _, pin := range w.plan.Layout[n.ID].Ports {
+		v, ok := in[pin.ID]
+		if !ok || pin.Direction != "in" || pin.Type != "text" {
+			continue
+		}
+		prop, _ := props[pin.ID].(object)
+		if prop["type"] != "string" {
 			var decoded any
 			if err := json.Unmarshal([]byte(bp.Text(v)), &decoded); err != nil {
-				return nil, fmt.Errorf("参数 %s 需要 JSON 文本", k)
+				return nil, fmt.Errorf("参数 %s 需要 JSON 文本", pin.ID)
 			}
-			v = decoded
+			args[pin.ID] = decoded
 		}
-		args[k] = v
 	}
 	return args, nil
 }
@@ -285,25 +288,13 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 			return fail(errors.New("未找到所选 MCP 服务"))
 		}
 		server = ext.Server.WithKeys(*b.keys.Load())
-		args, err = toolArguments(n, w.inputs.Values)
+		args, err = toolArguments(w)
 		if err != nil {
 			return fail(err)
 		}
 	}
-	// 外部效果开始前先提交调用记录，重启时才能区别未开始与已中断的调用。
-	err := b.update(func(tx *sql.Tx) error {
-		var id int64
-		return tx.QueryRow(`UPDATE steps SET phase='calling',inputs_json=?,call_json=? WHERE id=? AND phase='evaluating' RETURNING id`, encode(w.inputs), encode(record), w.step.ID).Scan(&id)
-	})
-	if err != nil {
+	if err := b.beginCall(w, record); err != nil {
 		return fail(err)
-	}
-	if n.IsAgentCall() {
-		b.mu.Lock()
-		call := b.active[w.step.ID]
-		call.calling = true
-		b.active[w.step.ID] = call
-		b.mu.Unlock()
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, timeout)
 	defer cancel()
@@ -331,7 +322,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 			return out, record, &bp.Diagnostic{Code: "tool_failed", NodeID: n.ID, Message: err.Error()}
 		}
 		schema, _ := n.Config["outputSchema"].(object)
-		typ := cmp.Or(n.Str("outputType"), bp.ToolType(schema))
+		typ := w.plan.Layout[n.ID].ValueType()
 		val := bp.Decode[any](structured)
 		if typ == "text" && schema["type"] != "string" {
 			if val == nil {
@@ -359,4 +350,22 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 		out["session"] = object{"id": w.session.ID}
 	}
 	return out, record, d
+}
+
+// 外部效果开始前先提交调用记录，重启时才能区别未开始与已中断的调用。
+func (b *Board) beginCall(w *work, record object) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var id int64
+	err := b.writer.QueryRow(`UPDATE steps SET phase='calling',inputs_json=?,call_json=? WHERE id=? AND phase='evaluating' RETURNING id`, encode(w.inputs), encode(record), w.step.ID).Scan(&id)
+	if err != nil {
+		return err
+	}
+	if w.node.IsAgentCall() {
+		call := b.active[id]
+		call.calling = true
+		b.active[id] = call
+	}
+	b.notifyViews(viewChange{project: w.run.ProjectID})
+	return nil
 }

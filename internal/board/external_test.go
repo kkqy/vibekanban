@@ -104,6 +104,14 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	if first.Model != "指定" || first.Supplier.ModelInfo.ContextWindow != 100000 || len(first.Extensions) != 2 {
 		t.Fatal(first.Request)
 	}
+	read, unsubscribe := b.Subscribe()
+	defer unsubscribe()
+	_, changed := read()
+	first.Log("读取项目")
+	progress, _ := read()
+	if b.Changed() == changed || progress.Global || len(progress.Projects) != 0 || len(progress.Steps) != 1 || progress.ActiveAgents != 1 {
+		t.Fatal("调用日志应只通知对应步骤并保留全局并发数", progress)
+	}
 	must(b.SaveSupplierModels(supplier.ID, "", []agent.Model{{ID: "指定", ContextWindow: 200000}, {ID: "更新后", ContextWindow: 160000}}))
 	pr.Value["model"] = "更新后"
 	must(b.SaveProfile(pr.ID, pr))
@@ -137,7 +145,11 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	if len(steps) != 7 || steps[6].Error == nil || !strings.Contains(steps[6].Error.Message, "未提供会话") || len(runner) != 0 {
 		t.Fatal(steps)
 	}
-	data := bp.Decode[object](must(b.StepDetail(id, steps[1].ID))["call"])
+	detail := must(b.StepDetail(id, steps[1].ID))
+	if logs := detail["logs"].([]object); len(logs) != 1 || logs[0]["message"] != "读取项目" || progress.Steps[0] != steps[1].ID {
+		t.Fatal(logs)
+	}
+	data := bp.Decode[object](detail["call"])
 	req := data["requested"].(object)
 	upstream := req["supplier"].(object)
 	if upstream["clientProtocol"] != "anthropic" || upstream["protocol"] != "openai" || upstream["baseUrl"] != "https://team.example/v1" {
@@ -195,7 +207,7 @@ func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"汇报进度"}}}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
 	// 还原旧版本的配置和项目引用，升级时不能为用户擅自改选客户端。
-	must(b.db.Exec(`UPDATE agent_profiles SET value_json=json_set(value_json,'$.provider','api','$.instructions','简明扼要');
+	must(b.writer.Exec(`UPDATE agent_profiles SET value_json=json_set(value_json,'$.provider','api','$.instructions','简明扼要');
 	DROP TABLE agent_defaults;
 	DROP TABLE suppliers;
 	DROP TABLE agent_launches;
@@ -203,7 +215,7 @@ func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded := must(Open(t.Context(), b.config, runner))
+	upgraded := must(Open(t.Context(), b.dataDir, runner))
 	defer upgraded.Close()
 	id := must(upgraded.Trigger(op.ID, 0, nil)).RunIDs[0]
 	waitRun(t, upgraded, id, "failed")
@@ -231,6 +243,7 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 	p := sampleProject(t, b)
 	task := must(b.ChangeTask(p.ID, 0, object{"title": "占用唯一名额"}, false))
 	first := runner.next(t)
+	queued := must(b.ChangeTask(p.ID, 0, object{"title": "等待代理"}, false))
 	var calls atomic.Int32
 	type args struct {
 		Enabled bool `json:"enabled"`
@@ -288,6 +301,7 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 	if out["value"].(object)["count"] != float64(2) || calls.Load() != 2 || len(runner) != 0 || b.ActiveAgents() != 1 {
 		t.Fatal(out, calls.Load())
 	}
+	must(b.Stop(queued.Events[0].RunIDs[0]))
 	first.reply <- `{"complete":true,"report":"完成"}`
 	waitRun(t, b, task.Events[0].RunIDs[0], "completed")
 }
@@ -430,7 +444,7 @@ func TestUpgradeLaunchesAndLegacyExtensionJSON(t *testing.T) {
 	launch := agent.Launch{ID: "old", Name: "旧环境", Model: "legacy-model"}
 	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: launch.ID, Items: []agent.Launch{launch}}))
 	// 版本 3 的 Server、Headers、Content 等字段使用 Go 字段名。
-	must(b.db.Exec(`DROP TABLE agent_defaults;
+	must(b.writer.Exec(`DROP TABLE agent_defaults;
 		DROP TABLE suppliers;
 		INSERT INTO extensions VALUES('mcp:old','{"id":"mcp:old","kind":"mcp","name":"old","source":"old.json","Server":{"Name":"old","Transport":"http","URL":"https://example.test","Headers":{"Key":"old-value"}}}');
 		INSERT INTO extensions VALUES('skill:old','{"id":"skill:old","kind":"skill","name":"old","source":"SKILL.md","Content":"旧版技能","Dir":"原资源目录"}');
@@ -438,7 +452,7 @@ func TestUpgradeLaunchesAndLegacyExtensionJSON(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded := must(Open(t.Context(), b.config, runner))
+	upgraded := must(Open(t.Context(), b.dataDir, runner))
 	defer upgraded.Close()
 	p := must(upgraded.Project(project.ID))
 	info := must(upgraded.Providers())[0]

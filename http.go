@@ -33,9 +33,21 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		loggedOut, _ := r.Context().Value(logoutKey{}).(chan struct{})
 		tick := time.Tick(20 * time.Second)
 		controller := http.NewResponseController(w)
-		message := "data: update\n\n"
+		scoped := r.URL.Query().Get("scoped") == "true"
+		read, unsubscribe := b.Subscribe()
+		defer unsubscribe()
+		var changed <-chan struct{}
+		var message string
 		for {
-			changed := b.Changed()
+			if message == "" {
+				changes, next := read()
+				changed = next
+				message = "data: update\n\n"
+				if scoped && !changes.Global {
+					data, _ := json.Marshal(changes)
+					message = "data: " + string(data) + "\n\n"
+				}
+			}
 			if _, err := fmt.Fprint(w, message); err != nil || controller.Flush() != nil {
 				return
 			}
@@ -48,7 +60,7 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 			case <-tick:
 				message = ": keepalive\n\n"
 			case <-changed:
-				message = "data: update\n\n"
+				message = ""
 			}
 		}
 	})
@@ -75,7 +87,7 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		providers, err := b.Providers()
+		providers, err := providerViews(b)
 		if err != nil {
 			return nil, err
 		}

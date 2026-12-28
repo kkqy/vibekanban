@@ -54,6 +54,30 @@ func failure(err error) (int, bp.Values) {
 	return status, out
 }
 
+func providerViews(b *board.Board) ([]bp.Values, error) {
+	providers, err := b.Providers()
+	if err != nil {
+		return nil, err
+	}
+	items := make([]bp.Values, 0, len(providers))
+	for _, p := range providers {
+		models := []string{}
+		if model := p.Launches.Current().Model; model != "" {
+			models = append(models, model)
+		}
+		items = append(items, bp.Values{
+			"id": p.ID, "name": p.Name, "available": p.Available, "models": models,
+			"executable": p.Executable, "problem": p.Problem, "launches": p.Launches,
+			"managed": p.Managed, "installation": b.Installation(p.ID), "keyName": agent.ClientKey(p.ID),
+			"package":   agent.ClientPackage(p.ID),
+			"protocols": agent.Protocols(p.ID), "defaultSupplierId": p.DefaultSupplierID,
+			"customModel": true, "sessions": true, "tools": true, "skills": true,
+			"structured": "validated", "progress": true, "usage": false,
+		})
+	}
+	return items, nil
+}
+
 func registerAPI(mux *http.ServeMux, b *board.Board) {
 	route := func(pattern string, status int, fn endpoint) {
 		method, path, _ := strings.Cut(pattern, " ")
@@ -224,14 +248,22 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	route("GET /requests", 200, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
 		id, _ := strconv.ParseInt(q.Get("taskId"), 10, 64)
-		return b.Requests(q.Get("projectId"), id, q.Get("runId"))
+		return b.Requests(q.Get("projectId"), id, q.Get("runId"), q.Get("summary") == "true")
 	})
 	route("GET /requests/{requestId}", 200, func(r *http.Request) (any, error) { return b.Request(r.PathValue("requestId")) })
 	route("POST /requests/{requestId}/answer", 200, body(func(r *http.Request, v board.Answer) (any, error) { return b.Answer(r.PathValue("requestId"), v) }))
 	route("GET /profiles", 200, func(r *http.Request) (any, error) { return b.Profiles() })
 	route("POST /profiles", 201, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile("", v) }))
 	route("PUT /profiles/{profileId}", 200, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile(r.PathValue("profileId"), v) }))
-	route("GET /suppliers", 200, func(r *http.Request) (any, error) { return b.Suppliers() })
+	route("GET /suppliers", 200, func(r *http.Request) (any, error) {
+		if r.URL.Query().Get("summary") == "true" {
+			return b.SupplierSummaries()
+		}
+		return b.Suppliers()
+	})
+	route("GET /suppliers/{supplierId}", 200, func(r *http.Request) (any, error) {
+		return b.Supplier(r.PathValue("supplierId"))
+	})
 	route("POST /suppliers", 201, body(func(r *http.Request, s board.SupplierConfig) (any, error) {
 		return b.ConfigureSupplier(r.Context(), "", s)
 	}))
@@ -259,29 +291,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	}) (any, error) {
 		return v, b.SetDefaultSupplier(r.PathValue("providerId"), v.SupplierID)
 	}))
-	route("GET /providers", 200, func(r *http.Request) (any, error) {
-		providers, err := b.Providers()
-		if err != nil {
-			return nil, err
-		}
-		items := []bp.Values{}
-		for _, p := range providers {
-			models := []string{}
-			if model := p.Launches.Current().Model; model != "" {
-				models = append(models, model)
-			}
-			items = append(items, bp.Values{
-				"id": p.ID, "name": p.Name, "available": p.Available, "models": models,
-				"executable": p.Executable, "problem": p.Problem, "launches": p.Launches,
-				"managed": p.Managed, "installation": b.Installation(p.ID), "keyName": agent.ClientKey(p.ID),
-				"package":   agent.ClientPackage(p.ID),
-				"protocols": agent.Protocols(p.ID), "defaultSupplierId": p.DefaultSupplierID,
-				"customModel": true, "sessions": true, "tools": true, "skills": true,
-				"structured": "validated", "progress": true, "usage": false,
-			})
-		}
-		return items, nil
-	})
+	route("GET /providers", 200, func(r *http.Request) (any, error) { return providerViews(b) })
 	route("PUT /providers/{providerId}/launches", 200, body(func(r *http.Request, set agent.LaunchSet) (any, error) {
 		return b.SaveLaunches(r.PathValue("providerId"), set)
 	}))

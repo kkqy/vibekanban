@@ -25,13 +25,24 @@ type apiClient struct {
 }
 
 func newAPIClient(t *testing.T) apiClient {
-	cfg := config{Config: board.Config{DataDir: t.TempDir(), ProjectsDir: t.TempDir(), Concurrency: 1, Timeout: time.Minute}}
-	b, err := board.Open(t.Context(), cfg.Config, agent.Runner{})
+	t.Helper()
+	t.Setenv("VK_PROJECTS_DIR", t.TempDir())
+	t.Setenv("VK_IMPORT_DIR", t.TempDir())
+	t.Setenv("VK_DEFAULT_AGENT", "")
+	t.Setenv("VK_CONCURRENCY", "1")
+	t.Setenv("VK_TIMEOUT", "1m")
+	c := openAPIClient(t, t.TempDir())
+	t.Cleanup(func() { c.board.Close() })
+	return c
+}
+
+func openAPIClient(t *testing.T, dataDir string) apiClient {
+	t.Helper()
+	b, err := board.Open(t.Context(), dataDir, agent.Runner{TempDir: filepath.Join(dataDir, ".tmp")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { b.Close() })
-	return apiClient{t, newHandler(cfg, b), b}
+	return apiClient{t, newHandler(config{DataDir: dataDir}, b), b}
 }
 
 func request[T any](c apiClient, method, path string, data any, status int) T {
@@ -262,11 +273,20 @@ func TestTaskRequestsKeepSeparateTargetsAndAnswers(t *testing.T) {
 		m := request[board.Mutation](c, "POST", path+"tasks", bp.Values{"title": title, "status": "done"}, 201)
 		d := request[board.Dispatch](c, "POST", "operations/"+op.ID+"/trigger", bp.Values{"taskId": m.Task.ID}, 202)
 		view := c.wait(d.RunIDs[0], "waiting")
-		q := request[[]struct{ ID, RunID string }](c, "GET", fmt.Sprintf("requests?taskId=%d", m.Task.ID), nil, 200)
-		if len(q) != 1 || q[0].RunID != view.Run.ID || q[0].ID != view.Steps[1].RequestID || view.Event["task"].(bp.Values)["title"] != title {
+		q := request[[]bp.Values](c, "GET", fmt.Sprintf("requests?summary=true&taskId=%d", m.Task.ID), nil, 200)
+		id := view.Steps[1].RequestID
+		if len(q) != 1 || q[0]["runId"] != view.Run.ID || q[0]["id"] != id || q[0]["multiple"] != true || view.Event["task"].(bp.Values)["title"] != title {
 			t.Fatal(q, view)
 		}
-		targets = append(targets, target{*m.Task, view.Run.ID, q[0].ID})
+		full := request[bp.Values](c, "GET", "requests/"+id, nil, 200)
+		if !reflect.DeepEqual(full["items"], []any{"开发", "测试"}) {
+			t.Fatal("详情应保留原始候选项", full)
+		}
+		delete(full, "items")
+		if !reflect.DeepEqual(q[0], full) {
+			t.Fatal("选择请求的摘要只应省略候选项", q[0], full)
+		}
+		targets = append(targets, target{*m.Task, view.Run.ID, id})
 	}
 	first, second := targets[0], targets[1]
 	answer := func(id, action string, indices []int) {
@@ -286,7 +306,7 @@ func TestTaskRequestsKeepSeparateTargetsAndAnswers(t *testing.T) {
 		t.Fatalf("空选丢失 %v", detail.Outputs)
 	}
 	pending := request[[]bp.Values](c, "GET", "requests", nil, 200)
-	if len(pending) != 1 || pending[0]["id"] != first.question {
+	if len(pending) != 1 || pending[0]["id"] != first.question || !reflect.DeepEqual(pending[0]["items"], []any{"开发", "测试"}) {
 		t.Fatal(pending)
 	}
 	answer(first.question, "cancel", nil)

@@ -33,7 +33,7 @@ func TestCloneProjectNamingAndBranch(t *testing.T) {
 	}
 	run(source, "-c", "user.name=测试", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "初始")
 	run(source, "branch", "feature/orders")
-	root := b.config.ProjectsDir
+	root := b.Settings().ProjectsDir
 	if err := os.MkdirAll(filepath.Join(root, "orders-2"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestCloneFailureAllowsRetryAtSamePath(t *testing.T) {
 	}
 	delete(input, "branch")
 	p := must(b.CreateProject(t.Context(), input))
-	if p.Path != filepath.Join(b.config.ProjectsDir, "team", "copy") {
+	if p.Path != filepath.Join(b.Settings().ProjectsDir, "team", "copy") {
 		t.Fatal("重试后目录发生改变", p)
 	}
 	if _, err := b.SaveProject(p.ID, object{"name": source.Name}); !errors.Is(err, ErrProjectConflict) {
@@ -112,7 +112,7 @@ func TestCanceledCloneReleasesDirectory(t *testing.T) {
 	if err == nil || ctx.Err() == nil {
 		t.Fatal("没有在下载期间取消克隆", err)
 	}
-	if _, err := os.Stat(filepath.Join(b.config.ProjectsDir, "sample")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(b.Settings().ProjectsDir, "sample")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("取消后目录名仍被占用", err)
 	}
 	must(b.CreateProject(t.Context(), object{"mode": "blank", "name": "sample"}))

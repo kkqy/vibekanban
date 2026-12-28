@@ -67,11 +67,13 @@ func insertType(tx *sql.Tx, pid string, t bp.TypeDef) error {
 }
 
 func (b *Board) SaveType(pid, id string, t bp.TypeDef) (bp.TypeDef, error) {
+	b.definitions.Lock()
+	defer b.definitions.Unlock()
 	t.Name = strings.TrimSpace(t.Name)
 	if t.Name == "" {
 		return t, errors.New("请填写类型名称")
 	}
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.updateProject(&pid, func(tx *sql.Tx) error {
 		var old bp.TypeDef
 		if id != "" {
 			var raw []byte
@@ -144,7 +146,9 @@ func writeOperation(tx *sql.Tx, pid string, op bp.Operation) error {
 }
 
 func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.Operation, error) {
-	err := b.update(func(tx *sql.Tx) error {
+	b.definitions.Lock()
+	defer b.definitions.Unlock()
+	err := b.updateProject(&pid, func(tx *sql.Tx) error {
 		op.ID, op.BuiltinKey, op.ListenerCount = uid(), "", 0
 		if id != "" {
 			old, err := scanOperation(tx.QueryRow(opSQL+" WHERE id=?", id))
@@ -196,8 +200,10 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 }
 
 func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.Operation, error) {
+	b.definitions.Lock()
+	defer b.definitions.Unlock()
 	var result bp.Operation
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.updateProject(&target, func(tx *sql.Tx) error {
 		var source string
 		if err := tx.QueryRow("SELECT project_id FROM operations WHERE id=?", id).Scan(&source); err != nil {
 			return err
@@ -294,7 +300,12 @@ func (b *Board) installTemplates(tx *sql.Tx, pid string) error {
 		if err := json.Unmarshal([]byte(body), &g); err != nil {
 			return err
 		}
-		if _, err := b.createBlueprint(tx, pid, t.name, true, g); err != nil {
+		h := Blueprint{ID: uid(), ProjectID: pid, Name: t.name, Enabled: true}
+		rev, err := prepareRevision(tx, h, g)
+		if err != nil {
+			return err
+		}
+		if err := saveRevision(tx, &h, rev); err != nil {
 			return err
 		}
 	}

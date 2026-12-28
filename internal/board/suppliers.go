@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kkqy/vibekanban/internal/agent"
+	"github.com/tidwall/gjson"
 )
 
 type SupplierInfo struct {
@@ -37,6 +38,42 @@ func (b *Board) Suppliers() ([]SupplierInfo, error) {
 	return collect(b.db, `SELECT body FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row scanner) (SupplierInfo, error) {
 		s, err := scanSupplier(row)
 		return b.supplierInfo(s), err
+	})
+}
+
+func (b *Board) Supplier(id string) (SupplierInfo, error) {
+	s, err := scanSupplier(b.db.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+	return b.supplierInfo(s), err
+}
+
+// 只有按协议自动选模型时才需要目录中的标识，顺序与 preferredModel 一致。
+func (b *Board) SupplierSummaries() ([]SupplierInfo, error) {
+	return collect(b.db, `SELECT json_remove(body,'$.catalog','$.models'),
+		CASE WHEN json_extract(body,'$.baseUrl') IS NOT NULL AND coalesce(json_extract(body,'$.defaultModel'),'')=''
+			THEN body ELSE '' END
+		FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row scanner) (SupplierInfo, error) {
+		var raw []byte
+		var source string
+		if err := row.Scan(&raw, &source); err != nil {
+			return SupplierInfo{}, err
+		}
+		var s agent.Supplier
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return SupplierInfo{}, err
+		}
+		if source != "" {
+			catalog, manual := gjson.Get(source, "catalog"), gjson.Get(source, "models")
+			s.Catalog = make([]agent.Model, 0, catalog.Get("#").Int()+manual.Get("#").Int())
+			for _, models := range []gjson.Result{catalog, manual} {
+				models.ForEach(func(_, model gjson.Result) bool {
+					s.Catalog = append(s.Catalog, agent.Model{ID: model.Get("id").String()})
+					return true
+				})
+			}
+		}
+		s.Clients = s.Endpoints()
+		s.Catalog = nil
+		return SupplierInfo{Supplier: s, MissingKey: s.MissingKey(*b.keys.Load())}, nil
 	})
 }
 

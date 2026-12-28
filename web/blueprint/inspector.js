@@ -20,6 +20,7 @@ import {
   toast,
   post,
   changed,
+  navigateOrRefresh,
   confirmAction,
 } from '../ui.js'
 import { markdown, jsonPanel, comparison, commandOutput } from '../detail.js'
@@ -434,12 +435,11 @@ export function inspectActions(s) {
       )
         return
       await post('runs/' + s.id + '/stop', {})
-      changed()
+      changed(S.project.id)
     },
     retry: async ({ mode }) => {
       const r = await post('runs/' + s.id + '/retry', { mode })
-      location.hash = 'run/' + r.id
-      changed()
+      navigateOrRefresh('run/' + r.id, r.projectId)
     },
   }
 }

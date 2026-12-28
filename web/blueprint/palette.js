@@ -18,25 +18,6 @@ import { properties, compatible, connect } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
 import { sortable } from './options.js'
 
-const sections = {
-  事件入口: 'event',
-  任务管理: 'action',
-  控制流程: 'action',
-  代理和工具: 'action',
-  触发操作: 'action',
-  变量: 'variable',
-  项目和文件: 'function',
-  开发工具: 'action',
-  交互和调试: 'action',
-  比较和选择: 'function',
-  文本: 'function',
-  数组: 'function',
-  数学和时间: 'function',
-  常量: 'constant',
-  数组常量: 'constant',
-  读取属性: 'function',
-  构造结构体: 'function',
-}
 function defaultValue(type) {
   if (type.endsWith('[]')) return []
   if (type === 'text') return ''
@@ -53,102 +34,12 @@ function defaultValue(type) {
   return 0
 }
 
-// 给泛型节点推断本次拖线需要的类型，最终候选由后端生成的引脚筛选。
+// 节点库提供静态分组与初值。项目内容和拖线类型决定本次创建的选项，连接前仍由后端生成引脚。
 export function palette(s, bound) {
   const list = []
-  function add(group, kind, config = {}, name = '', extra = {}) {
-    const caption = name || S.nodes.find((d) => d.kind === kind)?.name
-    list.push({ group, kind, config, name: caption, ...extra })
-  }
-  const type = bound?.pin.type || 'text'
-  const itemType = type.endsWith('[]') ? type.slice(0, -2) : bound?.pin.type || 'task'
-  for (const o of S.catalog.operations) add('事件入口', 'event.operation', { operationId: o.id }, o.name)
-  for (const [event, name] of Object.entries(taskEvents)) add('事件入口', 'event.task', { event }, name)
-  for (const kind of ['task.create', 'task.edit', 'task.archive', 'task.restore', 'task.delete', 'task.note'])
-    add('任务管理', kind)
-  for (const kind of ['task.session.get', 'task.session.set', 'task.session.remove']) add('任务管理', kind)
-  for (const k of ['ui.show', 'ui.diff', 'ui.confirm']) add('交互和调试', k)
-  if (!hasSession(type))
-    add('交互和调试', 'ui.input', {
-      fields: [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }],
-    })
-  add('交互和调试', 'ui.choose', { itemType, multiple: type.endsWith('[]') })
-  add('交互和调试', 'ui.buttons', {
-    buttons: [
-      { id: 'first', name: '接受修改' },
-      { id: 'second', name: '继续修改' },
-    ],
-  })
-  for (const k of ['debug.log', 'debug.break']) add('交互和调试', k, { type })
-  add('交互和调试', 'debug.error')
-  const keyType = type.startsWith('enum:')
-    ? type
-    : ['int', 'text'].includes(bound?.pin.type)
-      ? type
-      : 'enum:status'
-  const cases = keyType.startsWith('enum:')
-    ? []
-    : [0, 1].map((i) => ({
-        id: 'option' + i,
-        name: '选项 ' + (i + 1),
-        value: keyType === 'int' ? i : String(i),
-      }))
-  add('控制流程', 'branch')
-  add('控制流程', 'switch', { keyType, cases })
-  add('控制流程', 'fork', { outputs: ['a', 'b'] })
-  add('控制流程', 'join', { count: 2 })
-  add('控制流程', 'foreach', { itemType })
-  for (const k of ['for', 'while', 'break', 'continue', 'delay', 'wait', 'once', 'gate', 'end'])
-    add('控制流程', k)
-  for (const kind of ['agent.call', 'session.continue', 'session.agent', 'mcp.call', 'agent.default', 'agent.profile'])
-    add(
-      '代理和工具',
-      kind,
-      kind === 'agent.profile'
-        ? { profileId: S.project.defaultProfileId || S.profiles[0]?.id }
-        : kind === 'agent.call' || kind === 'session.continue'
-          ? { args: [], outputs: [], template: [] }
-          : {}
-    )
-  for (const o of S.catalog.operations)
-    add(
-      '触发操作',
-      'operation.emit',
-      { operationId: o.id },
-      '触发' + (o.target === 'task' ? '任务' : '项目') + '操作 · ' + o.name
-    )
-  for (const v of s.g.variables) {
-    const variableId = v.id
-    add('变量', 'variable.get', { variableId }, '读取' + v.name, { variableId })
-    add('变量', 'variable.set', { variableId, path: [] }, '设置' + v.name, { variableId })
-    for (const f of properties(v.type, true))
-      add('变量', 'variable.set', { variableId, path: f.path }, '设置' + v.name + '.' + f.name, {
-        variableId,
-      })
-    for (const f of properties(v.type))
-      add('变量', 'field', { of: v.type, path: f.path }, '读取' + v.name + '.' + f.name, {
-        variableId,
-        reader: true,
-      })
-  }
-  for (const k of [
-    'project.name',
-    'project.path',
-    'project.description',
-    'board.list',
-    'board.stats',
-    'task.get',
-    'task.history',
-    'task.results',
-    'run.info',
-    'file.read',
-    'file.list',
-    'file.exists',
-    'file.search',
-  ])
-    add('项目和文件', k)
-  for (const k of ['file.write', 'file.append', 'git.status', 'git.diff', 'git.log']) add('开发工具', k)
-  add('开发工具', 'project.command', { commandId: S.project.commands?.[0]?.id || '' })
+  const pin = bound?.pin
+  const type = pin?.type || 'text'
+  const itemType = type.endsWith('[]') ? type.slice(0, -2) : pin?.type || 'task'
   const definitions = [...S.builtins, ...S.catalog.types]
   const shapes = [
     'task',
@@ -157,109 +48,155 @@ export function palette(s, bound) {
       .filter((t) => t.kind === 'struct' && !['task', 'agent'].includes(t.id))
       .map((t) => 'struct:' + t.id),
   ]
-  const types = [
-    'text',
-    'bool',
-    'int',
-    'decimal',
-    ...shapes,
-    ...definitions.filter((t) => t.kind === 'enum').map((t) => 'enum:' + t.id),
-  ]
-  for (const t of bound?.pin.type ? [type] : [...types, ...types.map((t) => t + '[]')]) {
-    if (hasSession(t)) continue
-    add(
-      t.endsWith('[]') ? '数组常量' : '常量',
-      'constant',
-      { type: t, value: defaultValue(t) },
-      typeName(t) + '常量'
-    )
-  }
-  add('比较和选择', 'compare', { type, op: 'eq' })
-  add('比较和选择', 'equals', { type })
-  for (const k of ['and', 'or', 'not']) add('比较和选择', k)
-  for (const k of ['provided', 'select']) add('比较和选择', k, { type })
-  add('比较和选择', 'empty', { type: type.endsWith('[]') ? type : 'text' })
-  add('比较和选择', 'between', { type: type === 'int' ? 'int' : 'decimal' })
-  add('比较和选择', 'pick', { type, keyType, cases })
-  add('比较和选择', 'coalesce', { type, count: 2 })
-  if (!hasSession(type))
-    add('比较和选择', 'convert', {
-      of: bound?.pin.direction === 'out' ? type : 'int',
-      type: bound?.pin.direction === 'in' ? type : 'text',
-    })
-  const argument = bound?.pin.direction === 'out' && bound.pin.type
-  add(
-    '文本',
-    'text.format',
-    argument
-      ? {
-          args: [{ id: 'param', name: bound.pin.name, type, rule: { optional: true } }],
-          template: [{ input: 'param' }],
-        }
-      : { args: [], template: [] }
-  )
-  add('文本', 'text.concat', { count: 2 })
-  for (const k of ['split', 'join', 'contains', 'replace', 'slice', 'length', 'trim', 'match'])
-    add('文本', 'text.' + k)
-  for (const k of [
-    'make',
-    'append',
-    'merge',
-    'remove',
-    'contains',
-    'find',
-    'filter',
-    'unique',
-    'sort',
-    'slice',
-    'project',
-    'diff',
-    'intersect',
-    'count',
-    'at',
-  ]) {
-    const conf = { itemType: k === 'count' && type === 'int' ? 'task' : itemType }
-    if (['make', 'merge'].includes(k)) conf.count = 2
-    if (['filter', 'find'].includes(k) && itemType === 'task') conf.path = ['status']
-    if (['sort', 'project'].includes(k)) {
-      if (k === 'project' && !properties(itemType).length) conf.itemType = 'task'
-      const fields = properties(conf.itemType).filter((f) => k === 'project' || sortable(f.type))
-      const field =
-        fields.find((f) => bound?.pin.direction === 'in' && f.type === itemType) ||
-        fields.find((f) => f.type === 'text') ||
-        fields[0]
-      if (field) conf.path = field.path
-      else if (k === 'sort' && !sortable(conf.itemType)) continue
+  for (const { kind, name, menu } of [...S.nodes].sort((a, b) => a.menu.order - b.menu.order)) {
+    const { group, style } = menu
+    const add = (config, caption = name, extra) =>
+      list.push({ group, style, kind, config, name: caption, ...extra })
+    const config = { ...menu.preset }
+    if (config.type && pin?.type) config.type = type
+    if (config.itemType) config.itemType = itemType
+    if (config.keyType) {
+      if (type.startsWith('enum:') || ['int', 'text'].includes(pin?.type)) config.keyType = type
+      config.cases = config.keyType.startsWith('enum:')
+        ? []
+        : [0, 1].map((i) => ({
+            id: 'option' + i,
+            name: '选项 ' + (i + 1),
+            value: type === 'int' ? i : String(i),
+          }))
     }
-    add('数组', 'array.' + k, conf)
-  }
-  add('数学和时间', 'math', { type: type === 'int' ? 'int' : 'decimal', op: 'add' })
-  add('数学和时间', 'random', { type: type === 'decimal' ? 'decimal' : 'int' })
-  for (const k of ['time.now', 'time.format', 'time.add', 'time.diff']) add('数学和时间', k)
-  for (const t of shapes) {
-    for (const f of properties(t))
-      add('读取属性', 'field', { of: t, path: f.path }, typeName(t) + '.' + f.name)
-    if (t !== 'task') add('构造结构体', 'struct.make', { type: t }, '构造' + typeName(t))
+    switch (kind) {
+      case 'event.operation':
+      case 'operation.emit':
+        for (const o of S.catalog.operations)
+          add(
+            { operationId: o.id },
+            kind === 'event.operation' ? o.name : '触发' + (o.target === 'task' ? '任务' : '项目') + '操作 · ' + o.name
+          )
+        continue
+      case 'event.task':
+        for (const [event, label] of Object.entries(taskEvents)) add({ event }, label)
+        continue
+      case 'ui.input':
+        if (hasSession(type)) continue
+        config.fields = [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }]
+        break
+      case 'ui.choose':
+        config.multiple = type.endsWith('[]')
+        break
+      case 'agent.profile':
+        config.profileId = S.project.defaultProfileId || S.profiles[0]?.id
+        break
+      case 'project.command':
+        config.commandId = S.project.commands?.[0]?.id || ''
+        break
+      case 'variable.get':
+        // 每个变量的读取、写入与属性选项排在一起。
+        for (const v of s.g.variables) {
+          const variableId = v.id
+          add({ variableId }, '读取' + v.name, { variableId })
+          const setter = { kind: 'variable.set', variableId }
+          add({ variableId, path: [] }, '设置' + v.name, setter)
+          for (const f of properties(v.type, true))
+            add({ variableId, path: f.path }, '设置' + v.name + '.' + f.name, setter)
+          for (const f of properties(v.type))
+            add({ of: v.type, path: f.path }, '读取' + v.name + '.' + f.name, {
+              kind: 'field',
+              variableId,
+              reader: true,
+            })
+        }
+        continue
+      case 'variable.set':
+        continue
+      case 'constant': {
+        const types = [
+          'text',
+          'bool',
+          'int',
+          'decimal',
+          ...shapes,
+          ...definitions.filter((t) => t.kind === 'enum').map((t) => 'enum:' + t.id),
+        ]
+        for (const t of pin?.type ? [type] : [...types, ...types.map((t) => t + '[]')]) {
+          if (!hasSession(t))
+            add({ type: t, value: defaultValue(t) }, typeName(t) + '常量', {
+              group: t.endsWith('[]') ? '数组' + group : group,
+            })
+        }
+        continue
+      }
+      case 'empty':
+        config.type = type.endsWith('[]') ? type : 'text'
+        break
+      case 'between':
+      case 'math':
+        config.type = type === 'int' ? 'int' : 'decimal'
+        break
+      case 'random':
+        config.type = type === 'decimal' ? 'decimal' : 'int'
+        break
+      case 'convert':
+        if (hasSession(type)) continue
+        config.of = pin?.direction === 'out' ? type : 'int'
+        config.type = pin?.direction === 'in' ? type : 'text'
+        break
+      case 'text.format':
+        if (pin?.direction === 'out' && pin.type) {
+          config.args = [{ id: 'param', name: pin.name, type, rule: { optional: true } }]
+          config.template = [{ input: 'param' }]
+        }
+        break
+      case 'array.count':
+        if (type === 'int') config.itemType = 'task'
+        break
+      case 'array.filter':
+      case 'array.find':
+        if (itemType === 'task') config.path = ['status']
+        break
+      case 'array.sort':
+      case 'array.project': {
+        const project = kind === 'array.project'
+        if (project && !properties(itemType).length) config.itemType = 'task'
+        const fields = properties(config.itemType).filter((f) => project || sortable(f.type))
+        const field =
+          fields.find((f) => pin?.direction === 'in' && f.type === itemType) ||
+          fields.find((f) => f.type === 'text') ||
+          fields[0]
+        if (field) config.path = field.path
+        else if (!project && !sortable(config.itemType)) continue
+        break
+      }
+      case 'field':
+        for (const t of shapes)
+          for (const f of properties(t))
+            add({ of: t, path: f.path }, typeName(t) + '.' + f.name)
+        continue
+      case 'struct.make':
+        for (const t of shapes)
+          if (t !== 'task') add({ type: t }, '构造' + typeName(t))
+        continue
+    }
+    add(config)
   }
   return list
 }
 
-function library(list, open = []) {
+function library(list, open) {
   const groups = new Map()
   for (const [i, o] of list.entries()) {
-    if (!groups.has(o.group)) groups.set(o.group, [])
-    groups.get(o.group)
-      .push(`<button type="button" draggable="true" class="palette-item" data-index="${i}" title="${esc(o.name)}">
- <span class="palette-symbol bp-${sections[o.group]}">${nodeIcon(o.kind)}</span><span>${esc(o.name)}${o.join ? `<small>${esc(o.join.name)}${o.join.type ? ' · ' + esc(typeName(o.join.type)) : ''}</small>` : ''}</span></button>`)
+    if (!groups.has(o.group)) groups.set(o.group, { style: o.style, buttons: [] })
+    groups.get(o.group).buttons.push(`<button type="button" draggable="true" class="palette-item" data-index="${i}" title="${esc(o.name)}">
+ <span class="palette-symbol bp-${o.style}">${nodeIcon(o.kind)}</span><span>${esc(o.name)}${o.join ? `<small>${esc(o.join.name)}${o.join.type ? ' · ' + esc(typeName(o.join.type)) : ''}</small>` : ''}</span></button>`)
   }
   return (
     [...groups]
       .map(
         ([
           name,
-          buttons,
-        ]) => `<details class="palette-group" data-kind="${['event', 'action'].includes(sections[name]) ? 'flow' : 'data'}" ${open.includes(name) ? 'open' : ''}>
- <summary>${name}${icon('down', 13)}</summary><div class="palette-options">${buttons.join('')}</div></details>`
+          { style, buttons },
+        ]) => `<details class="palette-group" data-kind="${['event', 'action'].includes(style) ? 'flow' : 'data'}" ${!open || open.includes(name) ? 'open' : ''}>
+ <summary>${esc(name)}${icon('down', 13)}</summary><div class="palette-options">${buttons.join('')}</div></details>`
       )
       .join('') || '<p class="hint">没有可连接的节点</p>'
   )
@@ -318,7 +255,7 @@ export function renderPalette(s) {
   const scroll = box.scrollTop
   const open = box.childElementCount
     ? [...box.querySelectorAll('details[open] summary')].map((x) => x.textContent.trim())
-    : ['事件入口', '任务管理', '变量', '常量', '项目和文件']
+    : S.nodes.filter((n) => n.menu.open).map((n) => n.menu.group)
   const items = palette(s)
   const data = !!box.querySelector('.palette-tabs [data-kind=data][aria-pressed=true]')
   box.innerHTML =
@@ -367,7 +304,7 @@ export async function showPicker(s, pos, tail, variableId) {
     )
   }
   if (!popup.isConnected) return
-  popup.querySelector('.pick-list').innerHTML = library(items, Object.keys(sections))
+  popup.querySelector('.pick-list').innerHTML = library(items)
   bindSearch(popup, items, (item) => {
     closePicker()
     addNode(s, item, pos, tail)

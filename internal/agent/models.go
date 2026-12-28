@@ -80,15 +80,33 @@ func (s *Supplier) validateModels() error {
 	return nil
 }
 
-// 手工参数优先于网关返回值，最后才用内置参数。远端没有列出的自定义模型也可选用。
-func (s Supplier) AvailableModels() []Model {
-	catalog := make([]Model, 0, len(s.Models)+len(s.Catalog))
-	byID := make(map[string]int, cap(catalog))
-	for _, m := range s.Catalog {
-		byID[m.ID] = len(catalog)
-		catalog = append(catalog, m)
+// 目录决定展示和系列匹配顺序，后出现的手工字段覆盖目录里的同名模型。
+// 默认与例外中手填的标识可能没有出现在前两处。
+func (s Supplier) configuredModels(yield func(Model) bool) {
+	for _, source := range [][]Model{s.Catalog, s.Models} {
+		for _, m := range source {
+			if !yield(m) {
+				return
+			}
+		}
 	}
-	for _, m := range s.Models {
+	if s.DefaultModel != "" && !yield(Model{ID: s.DefaultModel}) {
+		return
+	}
+	for _, client := range clients {
+		for _, id := range s.Overrides[client.id].Models {
+			if id != "" && !yield(Model{ID: id}) {
+				return
+			}
+		}
+	}
+}
+
+// 列表需要全部模型的有效参数，启动时仅补全所选模型。
+func (s Supplier) AvailableModels() []Model {
+	catalog := make([]Model, 0, len(s.Catalog)+len(s.Models))
+	byID := make(map[string]int, cap(catalog))
+	for m := range s.configuredModels {
 		if i, ok := byID[m.ID]; ok {
 			m.fill(catalog[i])
 			catalog[i] = m
@@ -97,28 +115,15 @@ func (s Supplier) AvailableModels() []Model {
 			catalog = append(catalog, m)
 		}
 	}
-	// 手填的默认模型可能不在服务端返回的目录内。
-	add := func(id string) {
-		if _, ok := byID[id]; !ok && id != "" {
-			byID[id] = len(catalog)
-			catalog = append(catalog, Model{ID: id})
-		}
-	}
-	add(s.DefaultModel)
-	for _, client := range clients {
-		for _, id := range s.Overrides[client.id].Models {
-			add(id)
-		}
-	}
 	for i := range catalog {
 		catalog[i].complete()
 	}
 	return catalog
 }
 
-func preferredModel(models []Model, protocol string) string {
-	if len(models) == 0 {
-		return ""
+func (s Supplier) preferredModel(protocol string) string {
+	if s.DefaultModel != "" {
+		return s.DefaultModel
 	}
 	var prefixes []string
 	switch protocol {
@@ -129,13 +134,19 @@ func preferredModel(models []Model, protocol string) string {
 	case "gemini":
 		prefixes = []string{"gemini-"}
 	}
+	var first string
 	for _, prefix := range prefixes {
-		for _, m := range models {
-			id := strings.ToLower(m.ID)
-			if strings.HasPrefix(id, prefix) || strings.Contains(id, "/"+prefix) {
-				return m.ID
+		for _, source := range [][]Model{s.Catalog, s.Models} {
+			for _, m := range source {
+				if first == "" {
+					first = m.ID
+				}
+				id := strings.ToLower(m.ID)
+				if strings.HasPrefix(id, prefix) || strings.Contains(id, "/"+prefix) {
+					return m.ID
+				}
 			}
 		}
 	}
-	return models[0].ID
+	return first
 }

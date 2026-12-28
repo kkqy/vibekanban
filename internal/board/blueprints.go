@@ -34,7 +34,7 @@ type InvalidGraph []bp.Diagnostic
 func (e InvalidGraph) Error() string { return e[0].Message }
 
 const headSQL = `SELECT id,project_id,name,enabled,active_version,saved_version,
- (SELECT count(*) FROM runs WHERE blueprint_id=blueprints.id AND finished_at IS NULL)
+ (SELECT count(*) FROM runs r WHERE r.blueprint_id=blueprints.id AND ` + liveRuns + `)
  FROM blueprints`
 
 func scanHead(s scanner) (Blueprint, error) {
@@ -51,25 +51,30 @@ func (b *Board) Blueprints(pid string) ([]Blueprint, error) {
 	return collect(b.db, headSQL+" WHERE project_id=? ORDER BY rowid", scanHead, pid)
 }
 func revision(q queryer, id string, version int) (Revision, error) {
-	var rev Revision
-	var err error
-	rev.Blueprint, err = head(q, id)
+	h, err := head(q, id)
 	if err != nil {
-		return rev, err
+		return Revision{}, err
 	}
 	if version == 0 {
-		version = rev.Blueprint.SavedVersion
+		version = h.SavedVersion
 	}
+	rev, err := loadVersion(q, id, version)
+	rev.Blueprint = h
+	return rev, err
+}
+
+func loadVersion(q queryer, id string, version int) (Revision, error) {
+	var rev Revision
 	var graph, cat []byte
 	var ts int64
-	if err = q.QueryRow("SELECT graph_json,catalog_json,created_at FROM blueprint_versions WHERE blueprint_id=? AND version=?", id, version).Scan(&graph, &cat, &ts); err != nil {
+	if err := q.QueryRow("SELECT graph_json,catalog_json,created_at FROM blueprint_versions WHERE blueprint_id=? AND version=?", id, version).Scan(&graph, &cat, &ts); err != nil {
 		return rev, err
 	}
 	rev.Version, rev.CreatedAt = version, stamp(ts)
-	if err = json.Unmarshal(graph, &rev.Graph); err != nil {
+	if err := json.Unmarshal(graph, &rev.Graph); err != nil {
 		return rev, err
 	}
-	err = json.Unmarshal(cat, &rev.Catalog)
+	err := json.Unmarshal(cat, &rev.Catalog)
 	return rev, err
 }
 
@@ -77,21 +82,19 @@ func (b *Board) Revision(id string, version int) (Revision, error) {
 	return revision(b.db, id, version)
 }
 
-type planKey struct {
-	id      string
-	version int
-}
-type listener struct {
-	planKey
-	plan *bp.Plan
-}
-
 func (b *Board) plan(q queryer, id string, ver int) (*bp.Plan, error) {
-	key := planKey{id, ver}
-	if v, ok := b.plans.Load(key); ok {
-		return v.(*bp.Plan), nil
+	if ver == 0 {
+		h, err := head(q, id)
+		if err != nil {
+			return nil, err
+		}
+		ver = h.SavedVersion
 	}
-	rev, err := revision(q, id, ver)
+	key := planKey{id, ver}
+	if plan := b.plans.get(key); plan != nil {
+		return plan, nil
+	}
+	rev, err := loadVersion(q, id, ver)
 	if err != nil {
 		return nil, err
 	}
@@ -99,13 +102,13 @@ func (b *Board) plan(q queryer, id string, ver int) (*bp.Plan, error) {
 	if len(issues) > 0 {
 		return nil, InvalidGraph(issues)
 	}
-	b.plans.Store(key, plan)
+	b.plans.put(key, plan)
 	return plan, nil
 }
 
-func (b *Board) listeners(q queryer, pid string) ([]listener, error) {
-	list, err := collect(q, "SELECT id,active_version FROM blueprints WHERE project_id=? AND enabled=1", func(s scanner) (listener, error) {
-		var l listener
+func (b *Board) listeners(q queryer, pid string) ([]compiledVersion, error) {
+	list, err := collect(q, "SELECT id,active_version FROM blueprints WHERE project_id=? AND enabled=1", func(s scanner) (compiledVersion, error) {
+		var l compiledVersion
 		err := s.Scan(&l.id, &l.version)
 		return l, err
 	}, pid)
@@ -130,33 +133,89 @@ func (b *Board) Validate(pid string, g bp.Graph) (*bp.Plan, []bp.Diagnostic, err
 	return p, diagnostics, nil
 }
 
-func saveRevision(tx *sql.Tx, h Blueprint, version int, g bp.Graph, c bp.Catalog) error {
-	if _, issues := bp.Compile(g, c); len(issues) > 0 {
-		return InvalidGraph(issues)
+type preparedRevision struct {
+	graph, catalog string
+	initial        map[string]string
+}
+
+func versionVariables(q queryer, id string, version int) ([]bp.Variable, error) {
+	var raw []byte
+	if err := q.QueryRow(`SELECT coalesce(json_extract(graph_json,'$.variables'),'[]')
+ FROM blueprint_versions WHERE blueprint_id=? AND version=?`, id, version).Scan(&raw); err != nil {
+		return nil, err
 	}
-	if _, err := tx.Exec("INSERT INTO blueprint_versions VALUES(?,?,?,?,?)", h.ID, version, encode(g), encode(c), now()); err != nil {
+	var vars []bp.Variable
+	err := json.Unmarshal(raw, &vars)
+	return vars, err
+}
+
+func initialValues(vars []bp.Variable) map[string]string {
+	values := make(map[string]string)
+	for _, v := range vars {
+		if !v.Local() {
+			values[v.ID] = encode(v.Initial)
+		}
+	}
+	return values
+}
+
+// 用户保存时仅串行编辑定义，校验和编码不占用写事务。安装模板时复用项目创建事务的目录。
+func prepareRevision(q queryer, h Blueprint, g bp.Graph) (preparedRevision, error) {
+	c, err := catalog(q, h.ProjectID)
+	if err != nil {
+		return preparedRevision{}, err
+	}
+	if h.SavedVersion != 0 && len(g.Variables) > 0 {
+		previous, err := versionVariables(q, h.ID, h.SavedVersion)
+		if err != nil {
+			return preparedRevision{}, err
+		}
+		types := make(map[string]string, len(previous))
+		for _, v := range previous {
+			types[v.ID] = v.Type
+		}
+		for _, v := range g.Variables {
+			if prev, ok := types[v.ID]; ok && prev != v.Type {
+				return preparedRevision{}, fmt.Errorf("变量 %s 更换类型需要使用新的标识", v.Name)
+			}
+		}
+	}
+	if _, issues := bp.Compile(g, c); len(issues) > 0 {
+		return preparedRevision{}, InvalidGraph(issues)
+	}
+	return preparedRevision{graph: encode(g), catalog: encode(c), initial: initialValues(g.Variables)}, nil
+}
+
+func saveRevision(tx *sql.Tx, h *Blueprint, rev preparedRevision) error {
+	h.SavedVersion++
+	if !h.Busy {
+		h.ActiveVersion = h.SavedVersion
+	}
+	var err error
+	if h.SavedVersion == 1 {
+		_, err = tx.Exec("INSERT INTO blueprints VALUES(?,?,?,?,1,1)", h.ID, h.ProjectID, h.Name, h.Enabled)
+	} else {
+		_, err = tx.Exec("UPDATE blueprints SET name=?,enabled=?,active_version=?,saved_version=? WHERE id=?", h.Name, h.Enabled, h.ActiveVersion, h.SavedVersion, h.ID)
+	}
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec("UPDATE blueprints SET saved_version=? WHERE id=?", version, h.ID); err != nil {
+	if _, err := tx.Exec("INSERT INTO blueprint_versions VALUES(?,?,?,?,?)", h.ID, h.SavedVersion, rev.graph, rev.catalog, now()); err != nil {
 		return err
 	}
 	if h.Busy {
 		return nil
 	}
-	return activate(tx, h.ID, version, g)
+	return initializeVariables(tx, h.ID, rev.initial)
 }
 
-func activate(tx *sql.Tx, id string, version int, g bp.Graph) error {
-	for _, v := range g.Variables {
-		if v.Local() {
-			continue
-		}
-		if _, err := tx.Exec("INSERT OR IGNORE INTO variable_values VALUES(?,?,?,?)", id, v.ID, encode(v.Initial), now()); err != nil {
+func initializeVariables(tx *sql.Tx, id string, initial map[string]string) error {
+	for key, value := range initial {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO variable_values VALUES(?,?,?,?)", id, key, value, now()); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec("UPDATE blueprints SET active_version=? WHERE id=?", version, id)
-	return err
+	return nil
 }
 
 func activateIfIdle(tx *sql.Tx, id string) error {
@@ -164,42 +223,53 @@ func activateIfIdle(tx *sql.Tx, id string) error {
 	if err != nil || h.Busy || h.ActiveVersion == h.SavedVersion {
 		return err
 	}
-	rev, err := revision(tx, id, h.SavedVersion)
+	vars, err := versionVariables(tx, id, h.SavedVersion)
 	if err != nil {
 		return err
 	}
-	return activate(tx, id, h.SavedVersion, rev.Graph)
-}
-
-func (b *Board) createBlueprint(tx *sql.Tx, pid, name string, enabled bool, g bp.Graph) (Blueprint, error) {
-	h := Blueprint{ID: uid(), ProjectID: pid, Name: strings.TrimSpace(name), Enabled: enabled, ActiveVersion: 1, SavedVersion: 1}
-	if h.Name == "" {
-		return h, errors.New("请填写蓝图名称")
+	if err := initializeVariables(tx, id, initialValues(vars)); err != nil {
+		return err
 	}
-	c, err := catalog(tx, pid)
-	if err != nil {
-		return h, err
-	}
-	if _, err = tx.Exec("INSERT INTO blueprints VALUES(?,?,?,?,1,1)", h.ID, pid, h.Name, enabled); err != nil {
-		return h, err
-	}
-	return h, saveRevision(tx, h, 1, g, c)
+	_, err = tx.Exec("UPDATE blueprints SET active_version=? WHERE id=?", h.SavedVersion, id)
+	return err
 }
 
 func (b *Board) CreateBlueprint(pid, name string, enabled bool, g bp.Graph) (Blueprint, error) {
-	var h Blueprint
-	err := b.update(func(tx *sql.Tx) error {
-		var err error
-		h, err = b.createBlueprint(tx, pid, name, enabled, g)
-		return err
+	h := Blueprint{ID: uid(), ProjectID: pid, Name: strings.TrimSpace(name), Enabled: enabled}
+	if h.Name == "" {
+		return h, errors.New("请填写蓝图名称")
+	}
+	b.definitions.Lock()
+	defer b.definitions.Unlock()
+	rev, err := prepareRevision(b.db, h, g)
+	if err != nil {
+		return h, err
+	}
+	err = b.updateProject(&pid, func(tx *sql.Tx) error {
+		return saveRevision(tx, &h, rev)
 	})
 	return h, err
 }
 
 func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool, g *bp.Graph) (Blueprint, error) {
-	var result Blueprint
-	err := b.update(func(tx *sql.Tx) error {
-		h, err := head(tx, id)
+	b.definitions.Lock()
+	defer b.definitions.Unlock()
+	h := Blueprint{ID: id}
+	var rev preparedRevision
+	if g != nil {
+		if err := b.db.QueryRow("SELECT project_id,saved_version FROM blueprints WHERE id=?", id).Scan(&h.ProjectID, &h.SavedVersion); err != nil {
+			return h, err
+		}
+		var err error
+		rev, err = prepareRevision(b.db, h, *g)
+		if err != nil {
+			return h, err
+		}
+	}
+	err := b.updateProject(&h.ProjectID, func(tx *sql.Tx) error {
+		// 编译期间可能有执行开始或结束，按提交时的状态决定是否立即切版。
+		var err error
+		h, err = head(tx, id)
 		if err != nil {
 			return err
 		}
@@ -212,31 +282,13 @@ func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool, g *bp.Gr
 		if enabled != nil {
 			h.Enabled = *enabled
 		}
-		if _, err = tx.Exec("UPDATE blueprints SET name=?,enabled=? WHERE id=?", h.Name, h.Enabled, id); err != nil {
-			return err
-		}
 		if g != nil {
-			c, err := catalog(tx, h.ProjectID)
-			if err != nil {
-				return err
-			}
-			old, err := revision(tx, id, h.SavedVersion)
-			if err != nil {
-				return err
-			}
-			for _, v := range g.Variables {
-				if prev, ok := old.Graph.Variable(v.ID); ok && prev.Type != v.Type {
-					return fmt.Errorf("变量 %s 更换类型需要使用新的标识", v.Name)
-				}
-			}
-			if err = saveRevision(tx, h, h.SavedVersion+1, *g, c); err != nil {
-				return err
-			}
+			return saveRevision(tx, &h, rev)
 		}
-		result, err = head(tx, id)
+		_, err = tx.Exec("UPDATE blueprints SET name=?,enabled=? WHERE id=?", h.Name, h.Enabled, id)
 		return err
 	})
-	return result, err
+	return h, err
 }
 
 type VariableValue struct {
@@ -282,8 +334,10 @@ func (b *Board) Variables(id string) ([]VariableValue, error) {
 
 func (b *Board) SetVariable(bid, id string, path []string, value any, reset bool) (VariableValue, error) {
 	var out VariableValue
-	err := b.update(func(tx *sql.Tx) error {
-		h, err := head(tx, bid)
+	var h Blueprint
+	err := b.updateProject(&h.ProjectID, func(tx *sql.Tx) error {
+		var err error
+		h, err = head(tx, bid)
 		if err != nil {
 			return err
 		}

@@ -137,11 +137,8 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			env = append(env, "OPENCODE_CONFIG="+config)
 		}
 		// OpenCode 2 默认复用后台服务。独立进程才能读取每次任务各自的配置。
-		check := clientCommand(ctx, command, req.Node, "--version")
-		check.Dir = req.Dir
-		check.Env = env
-		version, _ := check.Output()
-		openCodeV2 = strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(string(version), "opencode "), "v"), "2.")
+		version, _ := probeVersion(ctx, command, req.Node, req.Dir, env)
+		openCodeV2 = strings.HasPrefix(version, "2.")
 		if openCodeV2 {
 			args = append(args, "--standalone")
 			if len(servers) > 0 {
@@ -183,38 +180,47 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		if err != nil {
 			return Result{}, err
 		}
-		if req.Agent == "opencode" && (config != "" || s.ID != "") {
+		switch {
+		case req.Agent == "opencode" && (config != "" || s.ID != ""):
 			// 原生文件继续由客户端加载，本次 MCP 条目使用独立的配置层。
 			env = append(env, "OPENCODE_CONFIG_CONTENT="+string(data))
-		} else {
-			// Gemini 把会话保存在用户目录里。使用独立配置时只清理本次设置，保留客户端的会话文件。
+		case req.Agent == "gemini":
+			// 用户目录还包含会话历史，续接时只清理本轮的设置文件。
 			dir := req.SessionDir
-			if req.Agent != "gemini" || dir == "" {
+			if dir == "" {
 				dir, err = os.MkdirTemp(r.TempDir, "mcp-")
 				if err != nil {
 					return Result{}, err
 				}
 				defer os.RemoveAll(dir)
 			}
-			path := filepath.Join(dir, "mcp.json")
-			switch req.Agent {
-			case "claude":
-				args = append(args, "--mcp-config", path)
+			if err := os.MkdirAll(filepath.Join(dir, ".gemini"), 0700); err != nil {
+				return Result{}, err
+			}
+			path := filepath.Join(dir, ".gemini", "settings.json")
+			defer os.Remove(path)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				return Result{}, err
+			}
+			env = append(env, "GEMINI_CLI_HOME="+dir)
+		default:
+			// Claude 和未指定原生配置或供应商的 OpenCode 只需要单个临时配置文件。
+			f, err := os.CreateTemp(r.TempDir, "mcp-*.json")
+			if err != nil {
+				return Result{}, err
+			}
+			defer os.Remove(f.Name())
+			_, err = f.Write(data)
+			if err = errors.Join(err, f.Close()); err != nil {
+				return Result{}, err
+			}
+			if req.Agent == "claude" {
+				args = append(args, "--mcp-config", f.Name())
 				for _, srv := range servers {
 					args = append(args, "--allowedTools", "mcp__"+srv.Name)
 				}
-			case "gemini":
-				if err := os.MkdirAll(filepath.Join(dir, ".gemini"), 0700); err != nil {
-					return Result{}, err
-				}
-				path = filepath.Join(dir, ".gemini", "settings.json")
-				defer os.Remove(path)
-				env = append(env, "GEMINI_CLI_HOME="+dir)
-			case "opencode":
-				env = append(env, "OPENCODE_CONFIG="+path)
-			}
-			if err := os.WriteFile(path, data, 0600); err != nil {
-				return Result{}, err
+			} else {
+				env = append(env, "OPENCODE_CONFIG="+f.Name())
 			}
 		}
 	}

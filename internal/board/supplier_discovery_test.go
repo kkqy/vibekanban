@@ -44,7 +44,7 @@ func TestSupplierDiscoveryPath(t *testing.T) {
 			if err := b.Close(); err != nil {
 				t.Fatal(err)
 			}
-			restarted := must(Open(t.Context(), b.config, runner))
+			restarted := must(Open(t.Context(), b.dataDir, runner))
 			defer restarted.Close()
 			for _, client := range []string{"codex", "claude", "gemini", "opencode"} {
 				conn := must(connection(restarted.db, client, saved.ID, ""))

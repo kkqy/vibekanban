@@ -4,9 +4,35 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
+	"slices"
 	"strings"
 )
+
+// 顺序同时决定未指定默认客户端时的查找顺序。
+type clientSpec struct {
+	id, name, pkg, key string
+	protocols          []string
+}
+
+var clients = []clientSpec{
+	{"codex", "Codex", "@openai/codex", "CODEX_API_KEY", []string{"responses"}},
+	{"claude", "Claude Code", "@anthropic-ai/claude-code", "ANTHROPIC_API_KEY", []string{"anthropic"}},
+	{"gemini", "Gemini CLI", "@google/gemini-cli", "GEMINI_API_KEY", []string{"gemini"}},
+	{"opencode", "OpenCode", "opencode-ai", "OPENAI_API_KEY", []string{"openai", "responses", "anthropic", "gemini"}},
+}
+
+func clientByID(id string) clientSpec {
+	for _, c := range clients {
+		if c.id == id {
+			return c
+		}
+	}
+	return clientSpec{}
+}
+
+func ClientPackage(id string) string { return clientByID(id).pkg }
+func ClientKey(id string) string     { return clientByID(id).key }
+func Protocols(id string) []string   { return slices.Clone(clientByID(id).protocols) }
 
 // Agent 是看板可选的执行器。命令存在只表示已安装，登录状态由各自的 CLI 管理。
 type Agent struct {
@@ -24,11 +50,11 @@ type Runner struct {
 	TempDir string
 }
 
-func (r Runner) Agents() []Agent {
+// Agents 只列出支持的客户端。选定启动方案后再查找可执行程序。
+func (Runner) Agents() []Agent {
 	items := make([]Agent, len(clients))
 	for i, c := range clients {
-		path, err := exec.LookPath(c.id)
-		items[i] = Agent{ID: c.id, Name: c.name, Executable: path, Available: err == nil}
+		items[i] = Agent{ID: c.id, Name: c.name}
 	}
 	return items
 }

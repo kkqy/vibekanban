@@ -8,6 +8,7 @@ import {
   option,
   check,
   modalForm,
+  changed,
   showModal,
   request,
   post,
@@ -113,6 +114,7 @@ export function extensionEditor(kind, item) {
       } else body.content = data.get('content')
       if (item) await request('extensions/' + encodeURIComponent(item.id), 'PUT', body)
       else await post('extensions', body)
+      changed()
       toast(title + '已保存')
     },
     'editor management-editor'

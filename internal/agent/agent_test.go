@@ -82,12 +82,20 @@ func TestClaudeProjectServers(t *testing.T) {
 	}
 }
 
-func TestLaunchCombinesNativeConfigAndSelectedMCP(t *testing.T) {
+func shellClient(t *testing.T, dir, name, script string) string {
+	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("本用例使用临时 shell 命令记录启动参数")
+		t.Skip("本用例通过临时 shell 命令模拟客户端")
 	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLaunchCombinesNativeConfigAndSelectedMCP(t *testing.T) {
 	home, temp := t.TempDir(), t.TempDir()
-	exe := filepath.Join(home, "custom client")
 	script := `#!/bin/sh
 set -e
 if [ "$1" = "--version" ]; then echo "2.0.0"; exit; fi
@@ -98,9 +106,7 @@ case "$1" in
   run) printf '%s\n' "$OPENCODE_CONFIG" "$OPENCODE_CONFIG_CONTENT" ;;
 esac
 `
-	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	exe := shellClient(t, home, "custom client", script)
 	if err := os.Mkdir(filepath.Join(home, ".gemini"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -142,9 +148,6 @@ esac
 }
 
 func TestCLIUsesProjectAndPerCallExtensions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("本用例使用临时 shell 命令模拟四种命令行代理")
-	}
 	bin, project, configs := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("VK_PASSWORD", "看板登录密码")
@@ -172,9 +175,7 @@ echo '{"ok":true}'
 	}
 	for _, provider := range []string{"codex", "claude", "gemini", "opencode"} {
 		t.Run(provider, func(t *testing.T) {
-			if err := os.WriteFile(filepath.Join(bin, provider), []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
+			shellClient(t, bin, provider, script)
 			r := Runner{TempDir: configs}
 			out, err := r.Run(t.Context(), Request{Agent: provider, Model: "review-mini", Dir: project, Prompt: "请审查", Extensions: extensions, Log: func(msg string) { t.Log(msg) }})
 			if err != nil || out.Text != `{"ok":true}` {
@@ -212,11 +213,7 @@ echo '{"ok":true}'
 }
 
 func TestSupplierOverridesStayInOneProcess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("本用例使用临时 shell 命令检查子进程环境")
-	}
 	dir, temp := t.TempDir(), t.TempDir()
-	exe := filepath.Join(dir, "client")
 	script := `#!/bin/sh
 set -e
 if [ "$1" = "--version" ]; then echo "$CLIENT_VERSION"; exit; fi
@@ -235,9 +232,7 @@ case "$1" in
   run) test "$VK_SUPPLIER_KEY" = "$TEAM_KEY"; echo "$OPENCODE_CONFIG_CONTENT" ;;
 esac
 `
-	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	exe := shellClient(t, dir, "client", script)
 	t.Setenv("TEAM_KEY", "example-credential")
 	t.Setenv("ANTHROPIC_API_KEY", "native-key")
 	t.Setenv("ANTHROPIC_AUTH_TOKEN", "native-token")
@@ -295,11 +290,7 @@ esac
 }
 
 func TestSupplierModelLaunch(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("本用例用临时 shell 命令读取客户端收到的参数")
-	}
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "read-config")
 	script := `#!/bin/sh
 if [ "$1" = --version ]; then echo "$CLIENT_VERSION"; exit; fi
 echo "$@"
@@ -311,9 +302,7 @@ case "$1" in
   --approval-mode) echo "$GOOGLE_GEMINI_BASE_URL" ;;
 esac
 `
-	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	exe := shellClient(t, dir, "read-config", script)
 	supplier := Supplier{ID: "TEAM", Name: "团队", BaseURL: "https://team.example/v1", Protocols: []string{"responses", "anthropic", "gemini"},
 		Catalog: []Model{{ID: "gpt-4o"}, {ID: "gpt-5.3-codex"}, {ID: "claude-haiku-a"}, {ID: "claude-sonnet-b", ContextWindow: 92000, MaxOutputTokens: 20000}, {ID: "gemini-2.5-pro"}},
 		Models:  []Model{{ID: "gpt-5.3-codex", ContextWindow: 192000, MaxOutputTokens: 32000, ReasoningEffort: "high"}}}

@@ -187,7 +187,7 @@ func TestUpgradeFromVersionOneKeepsSavedGraphsAndCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 只在本测试的临时库还原 v1 结构，保留真实任务、图和已完成的执行。
-	db := must(sql.Open("sqlite", filepath.Join(b.config.DataDir, "board.db")))
+	db := must(sql.Open("sqlite", filepath.Join(b.dataDir, "board.db")))
 	must(db.Exec(`DROP TABLE agent_defaults;
 	DROP TABLE suppliers;
 	DROP TABLE agent_launches;
@@ -199,7 +199,7 @@ func TestUpgradeFromVersionOneKeepsSavedGraphsAndCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		upgraded := must(Open(t.Context(), b.config, runner))
+		upgraded := must(Open(t.Context(), b.dataDir, runner))
 		actual := must(upgraded.Project(pr.ID))
 		if actual.Commands == nil || len(actual.Commands) != 0 || must(upgraded.Task(task.Task.ID)).Title != "旧卡片" || !reflect.DeepEqual(graphs, must(upgraded.Blueprints(pr.ID))) {
 			t.Fatal("升级后模板或卡片被覆盖")

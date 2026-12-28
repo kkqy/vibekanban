@@ -82,7 +82,12 @@ export const versionLabel = (h) =>
     : `运行中 v${h.activeVersion} · 已保存 v${h.savedVersion} · 空闲后自动生效`
 export const badge = (status, label = statusNames[status] || status) =>
   `<span class="badge ${esc(status)}">${esc(label)}</span>`
-export const changed = () => window.dispatchEvent(new Event('vk-change'))
+export const changed = (projectId) => window.dispatchEvent(new CustomEvent('vk-change', { detail: projectId }))
+// 地址不变时不会触发 hashchange，由写入方指定需要刷新的范围。
+export function navigateOrRefresh(route, projectId) {
+  if (location.hash === '#' + route) changed(projectId)
+  else location.hash = route
+}
 export const jsonText = (v) => esc(JSON.stringify(v, null, 2))
 export const request = (path, method = 'GET', body) => api('v1/' + path, method, body)
 export const post = (path, body) => request(path, 'POST', body)
@@ -142,13 +147,17 @@ export async function api(url, method = 'GET', body, signal) {
   if (response.status === 401) returnToLogin()
   if (!response.ok) {
     const message = await response.text()
-    let error
+    let problem
     try {
-      error = JSON.parse(message).error
+      problem = JSON.parse(message)
     } catch {
-      error = message
+      problem = { error: message }
     }
-    throw Object.assign(new Error(error || '操作失败，请重试'), { status: response.status })
+    throw Object.assign(new Error(problem?.error || '操作失败，请重试'), {
+      status: response.status,
+      code: problem?.code,
+      diagnostics: problem?.diagnostics,
+    })
   }
   return response.json()
 }
@@ -203,7 +212,6 @@ export function modalForm(title, content, label, submit, style = '', back = '取
     try {
       const result = await submit(new FormData(form), form)
       if (result !== false && form.isConnected) $('#modal').close()
-      changed()
     } catch (err) {
       error.textContent = err.message
       error.scrollIntoView({ block: 'nearest' })

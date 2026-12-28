@@ -11,7 +11,7 @@
 | 登录与退出 | `POST /auth/login`、`GET /auth/session`、`POST /auth/logout` | 登录、退出返回 204。浏览器自动发送会话 Cookie。仅远程用户显示退出入口 |
 | 系统设置 | `GET /settings` 和 `PUT /settings` | 独立于项目。完整保存运行设置，后台通知不覆盖未提交的表单 |
 | 密钥 | `GET /settings/keys`，`PUT` 或 `DELETE /settings/keys/{name}` | 只显示名称、是否已保存和是否有同名环境变量。值只在写入请求中出现 |
-| 版本管理 | `POST /providers/{providerId}/versions`，`POST /providers/{providerId}/install` 或 `POST /providers/{providerId}/install/cancel` | 启动和取消操作返回 202。收到事件流通知后用 `GET /providers` 更新版本、任务状态和日志 |
+| 版本管理 | `POST /providers/{providerId}/versions`，`POST /providers/{providerId}/install` 或 `POST /providers/{providerId}/install/cancel` | 启动和取消操作返回 202。安装期间客户端页单独读取 `GET /providers` 更新进度和日志，结束后各页同步客户端状态 |
 | 项目和看板 | `GET /projects` → `GET /projects/{projectId}/board`，按需读 `/catalog` | 按返回顺序分列，标题区显示项目说明或路径及固定操作。卡片上的进度和请求数单独展示 |
 | 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。详情的 `results[]` 包含每条成果的输出和步骤链接，`sessions[]` 列出按名称关联的会话 |
 | 定义 | `GET /projects/{projectId}/catalog`，`POST /projects/{projectId}/types` 或 `/operations`，按定义 ID 更新 | `listenerCount` 统计匹配的生效入口。新增操作后立即刷新节点面板，定义本身不触发 |
@@ -19,8 +19,8 @@
 | 编辑 | `GET /nodes`、`GET /types`、项目目录、`GET /blueprints/{blueprintId}`，提交到 `POST /projects/{projectId}/validate` 和 `POST /blueprints/{blueprintId}/versions` | 不传版本取最新保存版。校验返回定位信息，成功保存后读回 `activeVersion, savedVersion, busy, activeRuns` |
 | 变量 | `GET /blueprints/{blueprintId}/variables`，按变量 ID `PATCH`，或 `POST …/reset` | 返回改完的完整值。只更新实时面板，保留未保存的图 |
 | 执行 | `GET /runs/{runId}` → `GET /blueprints/{blueprintId}?version=…` → `GET /runs/{runId}/steps/{stepId}` | 第一个响应中的 `version` 决定第二次请求，选具体到达看日志。停止、重试作用于该 `runId` |
-| 交互 | `GET /requests` → `GET /requests/{requestId}` → `POST /requests/{requestId}/answer` | 用原问题、原候选值显示。关闭抽屉只离开页面，点击取消才发送决定 |
-| 供应商 | `GET / POST /suppliers`、`PUT / DELETE /suppliers/{supplierId}` | 独立维护地址、密钥和协议。可一次录入新密钥，编辑时只显示引用名。保存后读取 `missingKey`、`refreshError` 和可用模型 `catalog` |
+| 交互 | `GET /requests?summary=true` → `GET /requests/{requestId}` → `POST /requests/{requestId}/answer` | 页面刷新只取待办摘要。打开回答窗口才按 ID 获取原始候选项、表单、按钮或断点值。关闭抽屉只离开页面，点击取消才发送决定 |
+| 供应商 | `GET / POST /suppliers`、`GET / PUT / DELETE /suppliers/{supplierId}` | 独立维护地址、密钥和协议。可一次录入新密钥，编辑时只显示引用名。保存后读取 `missingKey`、`refreshError` 和可用模型 `catalog` |
 | 模型目录 | `POST /suppliers/{supplierId}/models/refresh`、`PUT /suppliers/{supplierId}/models` | 刷新请求只提交供应商 ID。编辑模型时提交 `defaultModel` 和手工参数 `models`，保留自动目录。按标识或显示名称筛选模型 |
 | 应用供应商 | `POST /suppliers/{supplierId}/apply` | 按派生的 `clients` 限定可选客户端和代理配置。批量设置客户端默认值与配置引用，选填指定模型 |
 | 客户端 | `GET /providers`、`PUT /providers/{providerId}/supplier`、`PUT /providers/{providerId}/launches` | `protocols` 表示客户端原生支持的协议。分别更换默认供应商和启动方案，也可恢复原生设置 |
@@ -76,7 +76,22 @@
 }
 ```
 
-保留 [http.go](../../http.go) 的 `GET /api/stream`。连接建立时发送一次 `data: update`，每次提交后通知，空闲时沿用 20 秒保活。沿用 [app.js](../../web/app.js) 的短时间合并刷新，重连时重读当前页需要的资源。SSE 只表示「有更新」，持久化查询决定真实状态，页面无需补放消息。编辑中只刷新版本标识、运行高亮和变量，保留画布、撤销栈和正在填写的表单。
+保留 [`GET /api/stream`](../../http.go) 的 `data: update` 通知、20 秒保活和退出事件。Web 使用 `GET /api/stream?scoped=true`。建连、重连、项目列表或元数据变更、全局配置更新及安装结束时仍发送 `update`，页面重新读取所需资源。局部变化使用普通 SSE 消息，`data` 为 JSON。以下各项可同时出现。
+
+| 字段 | 更新范围 |
+| --- | --- |
+| `activeAgents` | 每条局部消息都带当前运行中的代理数，页面直接更新计数 |
+| `projects` | 有变更的项目 ID 列表。所有页面同步待办摘要。当前项目在列表内时，项目页面还会重新读取项目数据和当前打开的详情、历史或画布状态 |
+| `steps` | 有新日志的步骤 ID 列表。仅执行画布选中的步骤匹配时读取步骤详情 |
+| `installation` | 为真时仅客户端页更新安装进度 |
+
+[服务端](../../internal/board/store.go)按连接分别累积变更范围。页面在 220 毫秒内合并本地写入与 SSE 通知，保留所有受影响的项目和步骤以及最新代理数。任务与答复、蓝图与项目定义、实时变量和执行控制按项目刷新。跨项目复制和全局配置写入刷新完整页面。读取期间收到的通知留到下一轮。
+
+启动时并行建连和排队加载首屏。若首条 `update` 在首屏读取前到达，立即执行这次加载，原排队项取消。建连较慢时，首屏照常在 220 毫秒后开始读取。此后到达的首次同步或重连通知都按全局变更处理。
+
+手动刷新和切页立即读取完整页面，覆盖尚未开始的刷新。新建蓝图、触发操作或重试后，由跳转加载目标页。原址重试只刷新对应项目。关闭同一项目的任务抽屉也只做项目刷新。
+
+弹窗只管理提交、报错和关闭。预览、未提交的选择和本地草稿编辑不触发页面刷新。草稿按需解析节点引脚，后台同步沿用当前编辑器，保留未保存修改、撤销栈和打开的表单。
 
 ### 兼容和访问
 
@@ -84,12 +99,20 @@
 - 每次远程登录生成随机会话标识，服务端在内存里保存。`vk_session` 使用 `Path=/`、`HttpOnly` 和 `SameSite=Lax`，HTTPS 直连或 `X-Forwarded-Proto: https` 时增加 `Secure`。不设置固定有效期。登录与退出沿用跨站写入限制。
 - 退出时撤销当前会话、清除 Cookie，向该会话已有实时流发送 `logout` 事件并关闭连接。服务重启后旧 Cookie 失效。客户端收到退出事件或接口返回 401 时回到登录页，不自动重发写操作。看板登录与代理会话相互独立。
 - 普通断线由浏览器自动重连。代理返回 502 等情况会让[实时流停止重试](https://html.spec.whatwg.org/multipage/server-sent-events.html)。此时页面每隔 3 秒查询一次登录状态，服务恢复后再根据结果恢复连接或返回登录页。
-- 保留 `GET /api/board` 的启动信息及 `version` 用于打包冒烟检查。新看板读取项目资源，旧 `POST /api/tasks/{id}/{action}` 等调度写路径随新界面一起退出。迁入卡片的历史由新任务详情中的 `legacy` 提供。
+- `GET /api/board` 保留启动信息和 `version`。其中的 `agents` 与 `GET /api/v1/providers` 共用 [`providerViews`](../../api.go)，均包含启动方案、默认供应商、协议和安装进度。页面直接使用 `agents`，每轮只查询一次客户端列表。[构建工作流](../../.github/workflows/build.yml)核对版本，[冒烟检查](../../tools/smoke.mjs)核对两处列表。
+- 看板读取项目资源，旧 `POST /api/tasks/{id}/{action}` 等调度写路径随新界面一起退出。迁入卡片的历史由新任务详情中的 `legacy` 提供。
 - 保留 `POST /api/import`、`POST /api/mcp/test?id=…` 和 `DELETE /api/extensions?id=…` 的现有协议。迁入卡片的旧 `/api/tasks/{id}/files`、`/file?path=…` 和 `/patch` 从旧工作区读取。新执行的成果页展示其信息节点、回复及具名输出，不把共享项目目录下全部文件认作某张卡的成果。
 
 ## 页面与组件
 
-沿用 [web/](../../web) 的原生模块和 hash 路由。`app.js` 管路由及按页刷新，`board.js` 和 `detail.js` 管卡片及成果，`forms.js` 复用类型控件。新增 `blueprint` 目录放画布适配器、节点菜单和属性面板，执行页共用只读画布。导航保留全局待处理数量。
+沿用 [web/](../../web) 的原生模块和 hash 路由。`board.js` 和 `detail.js` 管卡片及成果，`forms.js` 复用类型控件。`blueprint` 目录放画布适配器、节点菜单和属性面板，执行页共用只读画布。
+
+[`app.js`](../../web/app.js) 按当前路由取数。
+
+- 整页同步时读取启动信息、项目列表、代理配置、供应商和待处理请求摘要。导航显示全局待处理数。内置类型 `GET /types` 首次加载后复用，供看板操作、回答请求和画布表单使用。
+- 供应商页读取完整列表以支持跨供应商搜索模型。其他页面使用 `GET /suppliers?summary=true`，打开代理编辑控件后按 ID 读取所选供应商的模型参数和候选项。
+- 代理中心（含客户端和扩展）、供应商和系统设置保留项目切换入口，跳过项目的类型与操作目录、蓝图列表和含归档任务的看板。系统设置另读运行配置和密钥状态。
+- 其余页面有当前项目时读取上述三项项目数据。待处理页回答问题时可能需要选择任务。首次打开蓝图编辑画布或执行画布时才请求 `GET /nodes`，之后两种画布共用这份节点库，切换页面也会保留。
 
 | 页面 | 核心动作 | 空态与进行中 |
 | --- | --- | --- |

@@ -53,7 +53,7 @@ let online = false,
   rendered = '',
   layout = '',
   busy = false,
-  again = false,
+  pending,
   refreshTimer
 for (const el of $$('[data-icon]')) el.innerHTML = icon(el.dataset.icon)
 function setTheme(theme) {
@@ -90,7 +90,7 @@ async function connect() {
   logout.hidden = S.session.local
   if (!S.session.local) logout.title = '退出登录（' + S.session.username + '）'
 
-  const events = new EventSource('/api/stream')
+  const events = new EventSource('/api/stream?scoped=true')
   events.onopen = () => connected(true)
   events.addEventListener('logout', returnToLogin)
   events.onerror = () => {
@@ -98,12 +98,10 @@ async function connect() {
     // 普通断线由浏览器重连。代理返回 502 或会话失效时，浏览器停止重试，需重新检查会话。
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, 3000)
   }
-  events.onmessage = () => {
-    if (!refreshTimer)
-      refreshTimer = setTimeout(() => {
-        refreshTimer = null
-        refresh()
-      }, 220)
+  events.onmessage = ({ data }) => {
+    // 首屏仍在排队时用建连通知立即启动，读取开始后的通知照常合并。
+    if (data === 'update' && !S.loaded && !busy && pending?.global) return refresh()
+    queueUpdate(data === 'update' ? { global: true } : JSON.parse(data))
   }
 }
 
@@ -118,24 +116,23 @@ function nav() {
       run: 'history',
       event: 'history',
     }[S.page] || S.page
-  const html = Object.entries(pages)
+  const nav = $('#nav')
+  const signature = active + '-' + S.requests.length
+  if (nav.dataset.page === signature) return
+  nav.dataset.page = signature
+  nav.innerHTML = Object.entries(pages)
     .map(
       ([key, [name, glyph]]) =>
         `<a href="#${key}" ${key === active ? 'aria-current="page"' : ''}>${icon(glyph, 18)}${name}${key === 'requests' && S.requests.length ? `<span class="counter">${S.requests.length}</span>` : ''}</a>`
     )
     .join('')
-  const nav = $('#nav')
-  if (nav.dataset.page !== active + '-' + S.requests.length) {
-    nav.innerHTML = html
-    nav.dataset.page = active + '-' + S.requests.length
-  }
   const settings = $('#settings-link')
   if (active === 'settings') settings.setAttribute('aria-current', 'page')
   else settings.removeAttribute('aria-current')
   document.title = (active === 'settings' ? '系统设置' : pages[active]?.[0] || '看板') + ' · VibeKanban'
 }
 
-async function load() {
+async function load(changes) {
   const hash = location.hash
   if (hash === '#agents/suppliers') {
     location.replace('#suppliers')
@@ -145,7 +142,35 @@ async function load() {
   const [page = 'board', id, tab] = route.split('/')
   const query = new URLSearchParams(search)
   const graph = ['blueprint', 'run'].includes(page)
+  const management = ['agents', 'extensions', 'suppliers', 'settings'].includes(page)
   const first = hash !== rendered || !S.loaded
+  const full = changes.global || (first && !(S.page === 'task' && page === 'board'))
+  if (!full) {
+    if (changes.activeAgents != null && S.data.activeAgents !== changes.activeAgents) {
+      S.data.activeAgents = changes.activeAgents
+      const capacity = $('.capacity b')
+      if (capacity) capacity.textContent = changes.activeAgents + ' / ' + S.data.concurrency
+    }
+    // 其他项目也会影响全局待办数。日志和安装进度仅在对应面板打开时读取。
+    if (management || !changes.projects.has(S.project?.id)) {
+      const [requests, providers] = await Promise.all([
+        changes.projects.size ? request('requests?summary=true') : null,
+        changes.installation && page === 'agents' && id === 'clients' ? request('providers') : null,
+      ])
+      if (hash !== location.hash) return
+      if (requests) {
+        S.requests = requests
+        nav()
+        if (page === 'requests') main.innerHTML = requestsPage()
+      }
+      if (providers) {
+        S.providers = S.data.agents = providers
+        renderManager(main, false)
+      }
+      if (page === 'run' && changes.steps.size) editor.refreshLogs(changes.steps)
+      return
+    }
+  }
   const more =
     page === 'event'
       ? 'events/' + id
@@ -156,16 +181,15 @@ async function load() {
           : page === 'task' && first
             ? 'tasks/' + id
             : ''
-  const [data, projects, profiles, providers, suppliers, requests, extra, nodes, builtins] =
+  const [data, projects, profiles, suppliers, requests, extra, nodes, builtins] =
     await Promise.all([
-      api('board'),
-      request('projects'),
-      request('profiles'),
-      request('providers'),
-      request('suppliers'),
-      request('requests'),
+      full ? api('board') : S.data,
+      full ? request('projects') : S.projects,
+      full ? request('profiles') : S.profiles,
+      full ? request(page === 'suppliers' ? 'suppliers' : 'suppliers?summary=true') : S.suppliers,
+      request('requests?summary=true'),
       page === 'settings' ? Promise.all([request('settings'), request('settings/keys')]) : more ? request(more) : null,
-      S.loaded ? S.nodes : request('nodes'),
+      graph && !S.nodes.length ? request('nodes') : S.nodes,
       S.loaded ? S.builtins : request('types'),
     ])
   const linked =
@@ -173,8 +197,9 @@ async function load() {
     extra?.blueprint?.projectId ||
     extra?.card?.task.projectId ||
     (!first && (graph || page === 'task') ? S.project?.id : null)
-  const project = byID(projects, linked || localStorage.getItem('vk-project')) || projects[0]
-  const base = project ? 'projects/' + project.id + '/' : ''
+  const project = full ? byID(projects, linked || localStorage.getItem('vk-project')) || projects[0] : S.project
+  // 管理页仍可选择项目和默认代理，无需读取项目内的蓝图、操作和任务。
+  const base = project && !management ? 'projects/' + project.id + '/' : ''
   const [catalog, blueprints, board] = base
     ? await Promise.all([
         request(base + 'catalog'),
@@ -193,7 +218,7 @@ async function load() {
     projects,
     project,
     profiles,
-    providers,
+    providers: data.agents,
     suppliers,
     requests,
     blueprints,
@@ -216,7 +241,7 @@ async function load() {
       const { openStudio } = await import('./blueprint/studio.js')
       editor = await openStudio(main, page, id, tab, extra)
     }
-  } else if (!project && !['agents', 'suppliers', 'extensions', 'requests', 'settings'].includes(S.page)) {
+  } else if (!project && !management && S.page !== 'requests') {
     main.innerHTML = onboarding()
   } else
     switch (S.page) {
@@ -261,17 +286,15 @@ async function load() {
       case 'event':
         main.innerHTML = eventPage(extra)
         break
-      case 'history':
-        if (
-          first ||
-          !$('#history') ||
-          layout !== JSON.stringify([projects, project, blueprints.map((h) => h.name), catalog.operations])
-        ) {
+      case 'history': {
+        const signature = JSON.stringify([projects, project, blueprints.map((h) => h.name), catalog.operations])
+        if (first || !$('#history') || layout !== signature) {
           main.innerHTML = historyPage()
-          layout = JSON.stringify([projects, project, blueprints.map((h) => h.name), catalog.operations])
+          layout = signature
         }
         await renderHistory()
         break
+      }
       default:
         location.hash = 'board'
     }
@@ -279,15 +302,34 @@ async function load() {
   rendered = hash
 }
 
-// 合并短时间内的通知，画布和打开的表单保留本地状态。
-async function refresh() {
-  if (busy) {
-    again = true
-    return
+// 同一批中保留每个项目和步骤，全局通知涵盖所有局部变更。
+function queueUpdate(change) {
+  if (change.global) pending = { global: true }
+  else if (!pending?.global) {
+    pending ??= { projects: new Set(), steps: new Set() }
+    for (const id of change.projects || []) pending.projects.add(id)
+    for (const id of change.steps || []) pending.steps.add(id)
+    pending.installation ||= change.installation
+    pending.activeAgents = change.activeAgents ?? pending.activeAgents
   }
+  if (!refreshTimer) refreshTimer = setTimeout(flush, 220)
+}
+
+// 切页和手动刷新立即读取完整页面，同时覆盖尚未开始的局部刷新。
+function refresh() {
+  pending = { global: true }
+  clearTimeout(refreshTimer)
+  return flush()
+}
+
+async function flush() {
+  refreshTimer = null
+  if (busy) return
+  const changes = pending
+  pending = null
   busy = true
   try {
-    await load()
+    await load(changes)
   } catch (err) {
     if (!S.loaded || rendered !== location.hash) {
       main.classList.remove('studio')
@@ -302,10 +344,7 @@ async function refresh() {
     console.error(err)
   } finally {
     busy = false
-    if (again) {
-      again = false
-      refresh()
-    }
+    if (pending && !refreshTimer) flush()
   }
 }
 
@@ -349,7 +388,7 @@ const actions = {
       return
     await request('tasks/' + id, 'DELETE')
     closeTask()
-    changed()
+    changed(S.project.id)
     toast('任务已删除')
   },
   archive: async ({ id }) => {
@@ -357,7 +396,7 @@ const actions = {
     await patch('tasks/' + id, { archived })
     closeTask()
     toast(archived ? '任务已归档' : '任务已恢复')
-    changed()
+    changed(S.project.id)
   },
   'archive-view': () => {
     S.archived = !S.archived
@@ -448,14 +487,13 @@ document.addEventListener('change', async (e) => {
     localStorage.setItem('vk-project', el.value)
     S.search = ''
     S.archived = false
-    if (S.page === 'history') location.hash = 'history'
-    refresh()
+    if (S.page === 'history' && location.hash !== '#history') location.hash = 'history'
+    else refresh()
   }
   if (el.dataset.launch) {
     const provider = byID(S.providers, el.dataset.launch)
     try {
       await saveLaunches(provider, { ...provider.launches, activeId: el.value })
-      changed()
     } catch (err) {
       el.value = provider.launches.activeId
       toast(err.message, true)
@@ -464,7 +502,7 @@ document.addEventListener('change', async (e) => {
   if (el.dataset.statusId) {
     try {
       await patch('tasks/' + el.dataset.statusId, { status: el.value })
-      changed()
+      changed(S.project.id)
     } catch (err) {
       el.value = task(el.dataset.statusId).status
       toast(err.message, true)
@@ -508,12 +546,16 @@ document.addEventListener('keydown', (e) => {
 enableMoving()
 window.addEventListener('hashchange', () => {
   $('#modal').close()
-  refresh()
+  if (S.page === 'task' && location.hash === '#board' && localStorage.getItem('vk-project') === S.project.id)
+    queueUpdate({ projects: [S.project.id] })
+  else refresh()
 })
-window.addEventListener('vk-change', refresh)
+window.addEventListener('vk-change', ({ detail }) => {
+  queueUpdate(typeof detail === 'string' && detail ? { projects: [detail] } : { global: true })
+})
 setInterval(() => {
   for (const el of $$('[data-time]')) el.textContent = relative(el.dataset.time)
   for (const el of $$('[data-start]')) el.textContent = duration(el.dataset.start)
 }, 1000)
 connect()
-refresh()
+queueUpdate({ global: true })

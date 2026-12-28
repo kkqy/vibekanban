@@ -10,6 +10,8 @@ import {
   button,
   iconButton,
   providerName,
+  request,
+  toast,
   uid,
 } from './ui.js'
 import { routeLabel } from './supplier-forms.js'
@@ -124,11 +126,18 @@ export function agentSelection(value) {
   const supplier = byID(S.suppliers, value.supplierId || client?.defaultSupplierId)
   const launch = byID(client?.launches.items, value.launchId || client?.launches.activeId)
   const endpoint = supplier?.clients[value.provider]
-  const defaults = endpoint?.models || []
-  const models = [...new Set([...defaults, ...(supplier?.catalog || []).map((m) => m.id)])]
-  const model = value.model || launch?.model || defaults[0]
+  const model = value.model || launch?.model || endpoint?.models?.[0]
   const needsModel = !model && !!endpoint && (value.provider === 'opencode' || !!endpoint.clientProtocol)
-  return { client, supplier, endpoint, launch, model, models, needsModel }
+  return { client, supplier, endpoint, launch, model, needsModel }
+}
+
+// 仅在编辑模型时生成候选。按启动方案、客户端、供应商排序，补充参数时保留位置。
+export function agentModels({ launch, endpoint, supplier }) {
+  const models = new Map()
+  if (launch?.model) models.set(launch.model, undefined)
+  for (const id of endpoint?.models || []) models.set(id, undefined)
+  for (const m of supplier?.catalog || []) models.set(m.id, m)
+  return models
 }
 
 export const supplierOptions = (client, selected) =>
@@ -193,12 +202,26 @@ export function agentFields(initial = {}, managed = false) {
     }
     return settings
   }
+  // 表单只保留当前供应商的详情，切换启动方案或扩展时复用已取到的模型。
+  let catalogSupplier
   function preview() {
     const settings = links()
-    const { supplier, endpoint, model, models, launch, needsModel } = agentSelection({ provider: sel.value, ...settings })
-    const candidates = new Set([launch?.model, ...models].filter(Boolean))
-    const catalog = new Map(supplier?.catalog?.map((m) => [m.id, m]))
-    el.querySelector('datalist').innerHTML = [...candidates].map((m) => option(m, catalog.get(m)?.name || m)).join('')
+    const selection = agentSelection({ provider: sel.value, ...settings })
+    const { supplier, endpoint, model, needsModel } = selection
+    if (catalogSupplier?.id !== supplier?.id) {
+      catalogSupplier = supplier
+      if (supplier && !supplier.catalog) {
+        request('suppliers/' + supplier.id).then((detail) => {
+          if (catalogSupplier !== supplier) return
+          catalogSupplier = detail
+          preview()
+        }, (err) => {
+          if (catalogSupplier === supplier) toast(err.message, true)
+        })
+      }
+    }
+    const catalog = agentModels({ ...selection, supplier: catalogSupplier })
+    el.querySelector('datalist').innerHTML = Array.from(catalog, ([id, m]) => option(id, m?.name || id)).join('')
     const field = el.querySelector('input[name=model]')
     field.placeholder = model ? '留空使用 ' + model : needsModel ? '使用前需指定模型' : '留空使用客户端默认模型'
     const info = el.querySelector('.model-info')

@@ -35,7 +35,9 @@ for (const path of [
 const settings = await api('settings')
 assert.ok(settings.concurrency >= 1 && settings.projectsDir && settings.importDir)
 assert.ok((await api('settings/keys')).every((key) => key.name && !('value' in key)))
-assert.ok((await api('providers')).every((client) => client.package && 'installation' in client))
+const { agents } = await (await fetch(base + '/api/board')).json()
+assert.deepEqual(agents, await api('providers'))
+assert.ok(agents.every((client) => client.package && 'installation' in client))
 
 const { id } = await api('projects', { name: '发行检查', mode: 'blank' })
 const project = 'projects/' + id + '/'

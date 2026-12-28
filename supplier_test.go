@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -69,6 +70,7 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 	if calls.Load() != 2 || edited.Clients["codex"].Models[0] != "gpt-4o" {
 		t.Fatal("修改手动参数不应刷新目录或更换默认模型")
 	}
+	checkSupplierViews(c)
 	manual["defaultModel"] = model.ID
 	request[any](c, "PUT", path+"/models", manual, 200)
 	request[any](c, "POST", path+"/models/refresh", nil, 422)
@@ -82,6 +84,24 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 		m.Reasoning == nil || *m.Reasoning || m.ReasoningEffort != "" || result.Clients["opencode"].Models[0] != model.ID {
 		t.Fatal("手动配置被覆盖或目录未更新", result)
 	}
+	checkSupplierViews(c)
+}
+
+// 同时核对客户端默认模型、转接方向及由发现和手工配置合并的目录。
+func checkSupplierViews(c apiClient) {
+	c.t.Helper()
+	list := request[[]bp.Values](c, "GET", "suppliers", nil, 200)
+	for _, item := range list {
+		detail := request[bp.Values](c, "GET", "suppliers/"+item["id"].(string), nil, 200)
+		if !reflect.DeepEqual(detail, item) {
+			c.t.Fatal("供应商详情与完整列表不一致", item["name"])
+		}
+		delete(item, "catalog")
+		delete(item, "models")
+	}
+	if summary := request[[]bp.Values](c, "GET", "suppliers?summary=true", nil, 200); !reflect.DeepEqual(summary, list) {
+		c.t.Fatal("摘要除模型目录外应与完整列表一致", summary, list)
+	}
 }
 
 func TestBatchApplySupplier(t *testing.T) {
@@ -94,6 +114,7 @@ func TestBatchApplySupplier(t *testing.T) {
 	if !sup.MissingKey || len(sup.Catalog) != 2 || sup.Clients["claude"].Models[0] != "assist" || sup.Clients["codex"].Models[0] != "team" {
 		t.Fatal("自定义模型与客户端例外未保留", sup)
 	}
+	checkSupplierViews(c)
 	create := func(client string) board.Profile {
 		v := bp.Values{"provider": client, "model": "old", "instructions": "保留指令", "mcpIds": []string{}, "skillIds": []string{}, "mcpOnly": true, "launchId": "native"}
 		return request[board.Profile](c, "POST", "profiles", bp.Values{"name": client, "value": v}, 201)

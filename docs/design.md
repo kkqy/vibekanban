@@ -1,6 +1,6 @@
 # VibeKanban 实施设计
 
-本文把[产品需求](prd.md)落实到现有 Go 单体、SQLite 和内嵌 Web 界面。基线为仓库 `cf7090b` 的实现和 PRD 第 1 至 12 节。接口和运行实现以当前工作树为准，安装与使用见 [README](../README.md) 和[配置说明](configuration.md)。
+本文说明当前 Go 单体、SQLite 和内嵌 Web 界面如何落实[产品需求](prd.md)。最初的实施计划基于仓库 `cf7090b` 和 PRD 第 1 至 12 节。[架构复审](design/architecture-review.md)分别记录以 `27acd7b` 为基线的第一阶段实测和[第二阶段六项改进](design/architecture-review.md#第二阶段六项改进)的收益与代价。安装与使用见 [README](../README.md) 和[配置说明](configuration.md)。
 
 **第一条交付链路**从手工新增一张未完成任务开始，默认开发蓝图调用项目代理，按结果移动卡片，在同一张卡上打开本次执行。把蓝图停用后再加卡，只有看板发生变化。参见[自动化测试](../internal/board/board_test.go)和[发行检查](../tools/smoke.mjs)。
 
@@ -21,8 +21,8 @@
 
 | 事项 | 本设计采用的做法 | 依据与影响 |
 | --- | --- | --- |
-| 运行与存储 | 保留单进程，SQLite 步骤表兼作就绪队列，按执行保存检查点。HTTP 另设 `/api/v1`，SSE 通知后按需刷新 | 沿用单文件部署，工作区无需额外服务。一个数据目录同时运行一个实例 |
-| 编辑器 | [X6 负责交互](design/web.md#画布实现)，图格式由产品定义。组合保留真实内部节点 ID | 保存、重开、回放不依赖画布内部状态。浏览器资源随程序发布 |
+| 运行与存储 | 保留单进程，SQLite 步骤表兼作就绪队列，按执行保存检查点。WAL 模式下由一个写连接串行提交，最多 4 个只读连接并发查询 | 一个数据目录同时运行一个实例，迁移和恢复完成后才开放只读查询 |
+| 编辑器 | [X6 负责交互](design/web.md#画布实现)，图格式由产品定义。节点库统一提供分组、顺序和静态预设，编辑器按项目和拖线类型生成候选 | 保存、重开、回放不依赖画布内部状态。组合保留真实内部节点 ID |
 | 任务和调度 | 用户在执行期间仍可改卡。跨列变化和正文变化各发相应事件。Agent 取全局队列中最早可调度的一项 | 旧任务优先级留在历史。调用时限按一次外部调用计，长时间交互不会消耗调用时间 |
 | 并发和版本 | 汇合输入使用独立队列，保留每次到达的步骤引用。重试时若原图已切版，用[不监听事件的历史副本](design/runtime.md#重试语义) | 每次汇合能取到对应批次的结果。旧流程可继续而不会改变当前图的生效版本 |
 | 外部代理 | 看板管理供应商、获取模型目录、补齐参数，按配置启动外部客户端，校验具名输出。客户端优先直连，协议不匹配时由看板按次转接 | 客户端负责组织请求、管理上下文和压缩。执行记录保留当时的供应商、方案和请求模型，不回放历史或虚构用量 |
@@ -47,26 +47,27 @@
 
 ```mermaid
 flowchart LR
-  UI["内嵌 Web"] -->|HTTP 命令与查询| HTTP["http.go"]
+  UI["内嵌 Web"] -->|HTTP 命令与查询| HTTP["http.go、api.go"]
   HTTP --> Board["internal/board"]
   Board -->|装载、校验、求值、推进| Graph["internal/blueprint"]
-  Board -->|短事务| DB[("board.db")]
+  Board -->|单连接串行写入| DB[("board.db · WAL")]
+  Board -->|最多 4 个只读连接| DB
   Board -->|事务外调用| Agent["internal/agent"]
   Agent --> External["外部 CLI、MCP"]
   Board -->|提交后通知| SSE["/api/stream"]
-  SSE --> UI
+  SSE -->|按项目和步骤刷新、重连同步| UI
 ```
 
 | 现有位置 | 保留或复用 | 当前职责 |
 | --- | --- | --- |
 | [main.go](../main.go)、[http.go](../http.go)、[auth.go](../auth.go) | 进程生命周期、配置、静态资源、登录会话、跨站写入限制、SSE | 按资源注册新路由，HTTP 只解码、调用用例和返回可定位的错误 |
-| [store.go](../internal/board/store.go) | `Board` 作为用例入口，数据库连接、写入串行化、变更通知 | 启动依次迁移、恢复、调度。表中保存运行事实，内存只持有编译缓存、唤醒信号和取消句柄 |
+| [store.go](../internal/board/store.go) | `Board` 作为用例入口，数据库连接、写入串行化、变更通知 | 启动依次迁移、恢复、调度。表中保存运行事实，内存维护编译缓存、活动调用和安装进度。进度日志只通知界面，产生就绪步骤时同时唤醒调度器 |
 | [tasks.go](../internal/board/tasks.go)、[execute.go](../internal/board/execute.go) | 任务读写入口、进程取消与全局并发额度 | 以任务变更、事件分发和执行推进取代按任务出队及固定分工。按 `runId` 停止，主、子代理均由图调用 |
 | [workspace.go](../internal/board/workspace.go) | 旧工作树、文件和补丁查看 | 项目可以是普通目录，默认工作目录为项目自身。保留旧成果的读取路径 |
 | [project_setup.go](../internal/board/project_setup.go) · [project-setup.js](../web/project-setup.js) | 新建、打开或克隆项目 | 浏览服务端目录，预览名称与路径，确认手填值冲突时的建议，准备目录后再登记项目 |
 | [internal/blueprint](../internal/blueprint) | 纯 Go，输入是定义、类型目录和值 | 编译图、校验引脚、按需解释数据线、拼装提示词和校验具名输出。通过调用参数接收读取函数，不依赖 HTTP、SQL 或具体代理 |
-| [internal/agent](../internal/agent) | 四种外部客户端、供应商接入、启动方案、导入器和工具连接 | 按原生方式启动进程并保留原始回复，支持独立调用 MCP 工具 |
-| [web/](../web) | 原生模块、路由、表单与局部刷新 | 项目看板、图编辑器、执行画布、代理中心和待处理请求共用同一类型描述 |
+| [internal/agent](../internal/agent) | 四种外部客户端、供应商接入、启动方案、导入器和工具连接 | 解析模型与参数，启动外部进程，必要时按次转接协议。保留原始回复，支持独立调用 MCP 工具 |
+| [web/](../web) | 原生模块、路由、表单与局部刷新 | [实时流](design/web.md#错误与实时更新)合并项目、步骤和安装进度。普通页面读供应商与待办摘要，模型选择和回答时按 ID 取详情，供应商页保留全目录搜索 |
 
 [api.go](../api.go) 注册业务接口，由 `board` 负责认领和推进步骤。手工请求和蓝图指令共用同一写入用例，事务里回填真实结果后再推进。模板只引用普通节点，后端没有按模板名、中文名称或主子角色分流的分支。
 
@@ -74,10 +75,12 @@ flowchart LR
 
 | 实施位置 | 关键入口 | 职责 |
 | --- | --- | --- |
-| [编译](../internal/blueprint/compile.go)和[引脚](../internal/blueprint/ports.go) | `Compile`、`Describe` | 保存时校验，运行时按版本缓存。建立事件入口、执行后继和数据来源索引 |
+| [节点库](../internal/blueprint/library.go)、[编译](../internal/blueprint/compile.go)和[引脚](../internal/blueprint/ports.go) | `Library`、`Compile`、`Describe` | 提供菜单和引脚描述，建立事件入口、执行后继和数据来源索引 |
+| [版本保存](../internal/board/blueprints.go)和[计划缓存](../internal/board/plan_cache.go) | `prepareRevision`、`saveRevision`、`activateIfIdle`、`plan` | 用户保存时在写事务外编译和编码，提交时重读活动状态。空闲即生效，忙时等整图空闲后切到最新保存版。按蓝图 ID 与版本保留最近使用的 128 份编译计划 |
 | [求值](../internal/blueprint/eval.go) | `ResolveInputs`、`Prompt`、`Outputs` | 对一次动作取参做缓存，保存函数取值轨迹，按类型解释回复 |
 | [分发](../internal/board/events.go) | `dispatchEvent` | 与手工或自动写入共用事务。持久化触发快照，按生效版本创建执行和初始步骤 |
-| [调度](../internal/board/scheduler.go)和[外部调用](../internal/board/external.go) | `claim`、`perform`、`local`、`external` | 认领后取参，执行本地动作，或在事务外启动代理与工具 |
+| [调度](../internal/board/scheduler.go) | `claim`、`perform` | 按可用名额认领步骤，组织取参和执行，提交结果并推进 |
+| [节点执行](../internal/board/nodes.go)和[外部调用](../internal/board/external.go) | `resolve`、`local`、`external` | 解析节点输入，在事务内执行本地动作。启动代理与工具前先提交调用记录，再于事务外调用 |
 | [本机转接](../internal/agent/relay.go) | `startRelay` | 仅在客户端与供应商协议不匹配时监听 `127.0.0.1` 的随机端口，每次使用独立临时凭据。按保存的地址和选定模型转发生成请求，不跟随重定向，不记录请求和响应正文。客户端退出或任务取消时关闭 |
 | [推进](../internal/board/execute.go)和[重试](../internal/board/retry.go) | `advance`、`refresh`、`recoverRuns`、`Retry` | 在最新检查点上决定出口、汇合、遍历、整次状态及版本切换 |
 | [嵌入资源](design/assets.go) | `Schema`、`Examples` | 直接嵌入同目录的建表脚本和图样例。新项目只安装开发和盘点两张图 |

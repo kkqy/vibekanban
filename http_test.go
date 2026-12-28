@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kkqy/vibekanban/internal/agent"
 	"github.com/kkqy/vibekanban/internal/board"
 )
 
@@ -120,9 +121,11 @@ func TestRemoteLogin(t *testing.T) {
 }
 
 func TestLogoutClosesStream(t *testing.T) {
-	handler := newHandler(config{User: "admin", Password: "test"}, newAPIClient(t).board)
+	c := newAPIClient(t)
+	project := c.project("实时更新")
+	handler := newHandler(config{User: "admin", Password: "test"}, c.board)
 	server := httptest.NewServer(handler)
-	defer server.Close()
+	t.Cleanup(server.Close)
 	client := &http.Client{Timeout: 5 * time.Second}
 	var cookie *http.Cookie
 	do := func(method, path, body string, want int) *http.Response {
@@ -148,24 +151,48 @@ func TestLogoutClosesStream(t *testing.T) {
 	login := do("POST", "/api/v1/auth/login", `{"username":"admin","password":"test"}`, 204)
 	login.Body.Close()
 	cookie = login.Cookies()[0]
-	stream := do("GET", "/api/stream", "", 200)
-	defer stream.Body.Close()
+	next := func(stream *bufio.Reader) string {
+		t.Helper()
+		line, err := stream.ReadString('\n')
+		if err != nil || !strings.HasPrefix(line, "data: ") {
+			t.Fatal(line, err)
+		}
+		if sep, _ := stream.ReadString('\n'); sep != "\n" {
+			t.Fatal("事件缺少结束空行", sep)
+		}
+		return strings.TrimSpace(strings.TrimPrefix(line, "data: "))
+	}
+	open := func(path string) *bufio.Reader {
+		res := do("GET", path, "", 200)
+		t.Cleanup(func() { res.Body.Close() })
+		reader := bufio.NewReader(res.Body)
+		if line := next(reader); line != "update" {
+			t.Fatal("建连时应完整同步", line)
+		}
+		return reader
+	}
+	legacy := open("/api/stream")
+	scoped := open("/api/stream?scoped=true")
+	request[any](c, "POST", project+"operations", map[string]string{"name": "扫描", "target": "project"}, 201)
+	if line := next(legacy); line != "update" {
+		t.Fatal("旧客户端仍应收到通用通知", line)
+	}
+	var event board.ViewChanges
+	if err := json.Unmarshal([]byte(next(scoped)), &event); err != nil || len(event.Projects) != 1 || "projects/"+event.Projects[0]+"/" != project {
+		t.Fatal("项目变更范围有误", event, err)
+	}
 	do("POST", "/api/v1/auth/logout", "", 204).Body.Close()
-	data, err := io.ReadAll(stream.Body)
-	if err != nil || !strings.Contains(string(data), "event: logout\n") {
-		t.Fatalf("退出后应通知同一会话中的其他页面并关闭实时流：%q %v", data, err)
+	for _, stream := range []*bufio.Reader{legacy, scoped} {
+		data, err := io.ReadAll(stream)
+		if err != nil || !strings.Contains(string(data), "event: logout\n") {
+			t.Fatalf("退出后应通知同一会话中的其他页面并关闭实时流：%q %v", data, err)
+		}
 	}
 }
 
 func TestCrossSiteWrites(t *testing.T) {
-	cfg := config{Config: board.Config{DataDir: t.TempDir(), ProjectsDir: t.TempDir(), Concurrency: 1, Timeout: time.Minute}}
-	b, err := board.Open(t.Context(), cfg.Config, agent.Runner{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
-	handler := newHandler(cfg, b)
-	p, err := b.SaveProject("", map[string]any{"name": "测试", "path": t.TempDir()})
+	c := newAPIClient(t)
+	p, err := c.board.SaveProject("", map[string]any{"name": "测试", "path": t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,12 +209,12 @@ func TestCrossSiteWrites(t *testing.T) {
 		req.Header.Set("Sec-Fetch-Site", source.site)
 		req.Header.Set("Origin", source.origin)
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, req)
+		c.ServeHTTP(w, req)
 		if w.Code != source.want {
 			t.Fatalf("来源 %s 返回 %d，希望 %d", source.origin, w.Code, source.want)
 		}
 	}
-	view, err := b.Board(p.ID, false)
+	view, err := c.board.Board(p.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,13 +224,7 @@ func TestCrossSiteWrites(t *testing.T) {
 }
 
 func TestImportedCredentialsStayOnServer(t *testing.T) {
-	cfg := config{Config: board.Config{DataDir: t.TempDir(), ProjectsDir: t.TempDir(), Concurrency: 1, Timeout: time.Minute}}
-	b, err := board.Open(t.Context(), cfg.Config, agent.Runner{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
-	handler := newHandler(cfg, b)
+	c := newAPIClient(t)
 	data := `{"files":[{"name":"config.toml","content":"[mcp_servers.docs]\nurl = 'https://example.invalid/mcp'\nhttp_headers = { Authorization = 'secret-test-key' }"}],"selected":["config.toml\nmcp:docs"]}`
 	for _, path := range []string{"/api/import", "/api/board"} {
 		method := http.MethodGet
@@ -213,7 +234,7 @@ func TestImportedCredentialsStayOnServer(t *testing.T) {
 		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(data))
 		r.RemoteAddr = "127.0.0.1:1090"
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
+		c.ServeHTTP(w, r)
 		body := w.Body.String()
 		if w.Code != 200 || !strings.Contains(body, "mcp:docs") || strings.Contains(body, "secret-test-key") {
 			t.Fatalf("扩展摘要不正确：%d %s", w.Code, body)

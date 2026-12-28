@@ -10,7 +10,7 @@ import (
 
 func TestCredentialsDoNotInheritWindowsFolderAccess(t *testing.T) {
 	b, _ := openBoard(t, 1)
-	path := filepath.Join(b.config.DataDir, "credentials.json")
+	path := filepath.Join(b.dataDir, "credentials.json")
 	for _, v := range []string{"initial", "replaced"} {
 		must(b.SetKey("LOCAL_KEY", v, false))
 		if _, err := os.ReadFile(path); err != nil {

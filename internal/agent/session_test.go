@@ -3,15 +3,11 @@ package agent
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestCLISessionRoundTrip(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("本用例使用临时 shell 命令模拟四种命令行代理")
-	}
 	// 每个客户端都必须使用确切的会话标识。专门混入工具事件，避免把协议包装作为原始回复。
 	script := `#!/bin/sh
 set -eu
@@ -61,10 +57,7 @@ esac
 	for _, client := range []string{"codex", "claude", "gemini", "opencode"} {
 		t.Run(client, func(t *testing.T) {
 			root := t.TempDir()
-			exe := filepath.Join(root, "client")
-			if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
+			exe := shellClient(t, root, "client", script)
 			req := Request{Agent: client, Dir: root, SessionDir: filepath.Join(root, "session"), Prompt: "首轮",
 				Launch: Launch{Executable: exe}, Log: func(s string) { t.Log(s) },
 				Extensions: []Extension{{Summary: Summary{Kind: "skill", Name: "规范"}, Content: "技能正文"}}}
@@ -87,11 +80,7 @@ esac
 }
 
 func TestCLIResumeNeverAcceptsANewConversation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("本用例使用临时 shell 命令模拟命令行代理")
-	}
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "client")
 	script := `#!/bin/sh
 case "$1" in
   --version) echo '2.6.7' ;;
@@ -100,9 +89,7 @@ case "$1" in
   -p) echo '{"type":"result","session_id":"new","result":"另一段对话的回复"}' ;;
 esac
 `
-	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	exe := shellClient(t, dir, "client", script)
 	for _, client := range []string{"claude", "opencode"} {
 		req := Request{Agent: client, Launch: Launch{Executable: exe}, Dir: dir, SessionID: "missing"}
 		out, err := (Runner{TempDir: dir}).Run(t.Context(), req)

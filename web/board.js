@@ -82,7 +82,7 @@ export function requestButton(id, label = '待回答') {
   return button('answer', esc(label), 'inbox', 'pending-btn', `data-id="${esc(id)}"`)
 }
 
-function card({ task: t, requestIds, activeRuns }) {
+function card({ task: t, requestIds, activeRuns }, hasOperations, pinnedOps) {
   const title = `<span class="card-title">${esc(t.title)}</span>`
   const times = `<time data-time="${t.updatedAt}">${relative(t.updatedAt)}</time>`
   const requests = requestIds.length ? requestButton(requestIds[0], requestIds.length + ' 待回答') : ''
@@ -93,12 +93,8 @@ function card({ task: t, requestIds, activeRuns }) {
     )
     .join('')
   const id = `<span class="card-id">VK-${t.id}</span>`
-  const taskOps = S.catalog.operations.filter((op) => op.target === 'task')
-  const pinned = taskOps
-    .filter((op) => op.pinned)
-    .map((op) => trigger(op, t.id, true))
-    .join('')
-  const actions = `<div class="card-controls">${iconButton('edit', '编辑任务', 'edit', `data-id="${t.id}"`)}${taskOps.length ? iconButton('op-list', '任务操作', 'more', `data-task="${t.id}"`) : ''}</div>`
+  const pinned = pinnedOps.map((op) => trigger(op, t.id, true)).join('')
+  const actions = `<div class="card-controls">${iconButton('edit', '编辑任务', 'edit', `data-id="${t.id}"`)}${hasOperations ? iconButton('op-list', '任务操作', 'more', `data-task="${t.id}"`) : ''}</div>`
   if (S.view === 'list')
     return `<article class="list-card"><a href="#task/${t.id}" draggable="false">${id}${title}</a>${badge(t.status)}
  <div class="card-tags">${progress}${requests}${pinned}</div>${times}${actions}</article>`
@@ -115,7 +111,7 @@ function lane(s, list, tip) {
  <div class="lane-head"><span class="stage-symbol">${icon(s.icon, 18)}</span><h2>${s.title}</h2>
  <span class="lane-count">${list.length}</span><div class="space"></div>
  ${S.project && !S.archived ? iconButton('new', '添加' + s.title + '任务', 'plus', action) : ''}</div>
- <div class="cards">${list.map(card).join('')}</div>
+ <div class="cards">${list.join('')}</div>
  ${!list.length ? `<div class="placeholder">${icon(s.icon, 27)}<span>${tip || '暂无任务'}</span></div>` : ''}
  ${S.project && !S.archived && s.id === 'todo' ? button('new', '添加任务', 'plus', 'add-card', action) : ''}</section>`
 }
@@ -149,18 +145,14 @@ export function renderTasks() {
       : S.archived
         ? empty('inbox', '没有已归档的任务', '归档会保留原来的任务状态。', button('archive-view', '返回看板'))
         : empty('list', '还没有任务', '', button('new', '新建任务', 'plus'))
-  } else
-    holder.innerHTML =
-      S.view === 'list'
-        ? `<div class="list-wrap">${visible.map(card).join('')}</div>`
-        : stages
-            .map((s) =>
-              lane(
-                s,
-                visible.filter(({ task }) => task.status === s.id)
-              )
-            )
-            .join('')
+    return
+  }
+  const operations = S.catalog.operations.filter((op) => op.target === 'task')
+  const pinned = operations.filter((op) => op.pinned)
+  const render = (item) => card(item, operations.length > 0, pinned)
+  holder.innerHTML = S.view === 'list'
+    ? `<div class="list-wrap">${visible.map(render).join('')}</div>`
+    : stages.map((s) => lane(s, visible.filter(({ task }) => task.status === s.id).map(render))).join('')
 }
 
 export function enableMoving() {
@@ -198,7 +190,7 @@ export function enableMoving() {
         status: lane.dataset.stage,
         beforeId: before ? Number(before.dataset.id) : null,
       })
-      changed()
+      changed(S.project.id)
     } catch (err) {
       toast(err.message, true)
     }
@@ -208,7 +200,7 @@ export function enableMoving() {
       moving.classList.remove('dragging')
       moving = null
       clear()
-      changed()
+      changed(S.project.id)
     }
   })
 }

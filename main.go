@@ -18,11 +18,10 @@ import (
 var version = "dev"
 
 type config struct {
-	board.Config
+	DataDir  string
 	Addr     string
 	User     string
 	Password string
-	Runner   agent.Runner
 }
 
 func readConfig() (config, error) {
@@ -31,11 +30,7 @@ func readConfig() (config, error) {
 	cfg.User, cfg.Password = os.Getenv("VK_USERNAME"), os.Getenv("VK_PASSWORD")
 	var err error
 	cfg.DataDir, err = filepath.Abs(cmp.Or(os.Getenv("VK_DATA_DIR"), "data"))
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Runner.TempDir = filepath.Join(cfg.DataDir, ".tmp")
-	return cfg, nil
+	return cfg, err
 }
 
 func main() {
@@ -56,7 +51,7 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	b, err := board.Open(ctx, cfg.Config, cfg.Runner)
+	b, err := board.Open(ctx, cfg.DataDir, agent.Runner{TempDir: filepath.Join(cfg.DataDir, ".tmp")})
 	if err != nil {
 		return err
 	}

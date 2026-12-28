@@ -64,6 +64,10 @@ func (h headers) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (s Server) connect(ctx context.Context, dir string) (*mcp.ClientSession, error) {
+	s, err := s.resolve()
+	if err != nil {
+		return nil, err
+	}
 	var transport mcp.Transport
 	if s.Transport == "stdio" {
 		cmd := exec.CommandContext(ctx, s.Command, s.Args...)
@@ -89,20 +93,12 @@ func (s Server) connect(ctx context.Context, dir string) (*mcp.ClientSession, er
 }
 
 func (s Server) Test(ctx context.Context, dir string) ([]string, error) {
-	s, err := s.resolve()
+	tools, err := s.Tools(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	session, err := s.connect(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
 	var names []string
-	for tool, err := range session.Tools(ctx, nil) {
-		if err != nil {
-			return nil, err
-		}
+	for _, tool := range tools {
 		names = append(names, tool.Name)
 	}
 	return names, nil
@@ -116,11 +112,7 @@ type Tool struct {
 }
 
 func (s Server) Tools(ctx context.Context, dir string) ([]Tool, error) {
-	resolved, err := s.resolve()
-	if err != nil {
-		return nil, err
-	}
-	session, err := resolved.connect(ctx, dir)
+	session, err := s.connect(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -136,11 +128,7 @@ func (s Server) Tools(ctx context.Context, dir string) ([]Tool, error) {
 }
 
 func (s Server) Call(ctx context.Context, dir, name string, args map[string]any) (any, any, error) {
-	resolved, err := s.resolve()
-	if err != nil {
-		return nil, nil, err
-	}
-	session, err := resolved.connect(ctx, dir)
+	session, err := s.connect(ctx, dir)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -339,6 +339,7 @@ paths:
   /nodes:
     get:
       summary: 读取内置节点目录和引脚规则
+      description: 按 kind 排列，每项的 menu 提供创建菜单的分组、顺序和静态预设。项目中的实际引脚由 ports 接口生成。
       operationId: listNodes
       responses:
         "200":
@@ -568,10 +569,18 @@ paths:
         - {"name": "projectId", "in": "query", "schema": {"type": "string"}}
         - {"name": "taskId", "in": "query", "schema": {"type": "integer"}}
         - {"name": "runId", "in": "query", "schema": {"type": "string"}}
+        - {"name": "summary", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "为 true 时省略 items、fields、buttons 和 value。按请求 ID 读取完整内容。"}
       responses:
         "200":
-          description: 操作成功
-          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Interaction"}}}}
+          description: 默认返回完整待办列表，summary=true 时返回摘要列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  anyOf:
+                    - {"$ref": "#/components/schemas/Interaction"}
+                    - {"$ref": "#/components/schemas/InteractionSummary"}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -678,6 +687,11 @@ paths:
     get:
       summary: 列出统一供应商和密钥配置状态
       operationId: listSuppliers
+      parameters:
+        - name: summary
+          in: query
+          schema: {"type": "boolean", "default": false}
+          description: 为 true 时省略供应商顶层的 models 和 catalog，保留客户端的有效协议、地址和默认模型。默认返回完整列表。
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Supplier"}}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
@@ -695,6 +709,15 @@ paths:
   /suppliers/{supplierId}:
     parameters:
       - {"$ref": "#/components/parameters/supplierId"}
+    get:
+      summary: 读取单个供应商及已保存的模型目录和手工配置
+      operationId: getSupplier
+      responses:
+        "200": {"description": "返回与完整列表相同的供应商信息，不向上游发起请求", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Supplier"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "404": {"$ref": "#/components/responses/Error"}
+        default: {"$ref": "#/components/responses/Error"}
     put:
       summary: 更新供应商并获取模型，保留正在引用的客户端
       operationId: updateSupplier
@@ -1554,6 +1577,17 @@ components:
         name: {"type": "string"}
         ports: {"type": "array", "items": {"$ref": "#/components/schemas/Port"}}
         configSchema: {"type": "object", "additionalProperties": {}}
+        menu:
+          type: object
+          description: 仅节点库返回。创建节点时合并项目、变量与拖线推断值，已保存图沿用自身配置。
+          required: ["group", "style", "order"]
+          properties:
+            group: {"type": "string"}
+            style: {"type": "string", "enum": ["event", "action", "function", "constant", "variable"], "description": "菜单分组样式，和实际执行类别相互独立"}
+            order: {"type": "integer", "minimum": 0}
+            open: {"type": "boolean", "default": false, "description": "初次显示时展开此组"}
+            preset: {"type": "object", "additionalProperties": {}}
+          additionalProperties: false
       additionalProperties: false
     Variable:
       type: object
@@ -1999,7 +2033,7 @@ components:
       properties:
         mode: {"type": "string", "enum": ["restart", "resume", "branch"]}
       additionalProperties: false
-    Interaction:
+    InteractionBase:
       type: object
       required:
         - id
@@ -2019,19 +2053,31 @@ components:
         stepId: {"type": "integer"}
         state: {"type": "string", "enum": ["pending", "submitted", "cancelled", "stopped"]}
         kind: {"type": "string", "enum": ["input", "choice", "buttons", "breakpoint"]}
-        buttons: {"type": "array", "items": {"$ref": "#/components/schemas/Button"}}
-        value: {}
         valueType: {"type": "string"}
         prompt: {"type": "string"}
-        fields: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
         itemType: {"type": "string"}
-        items: {"type": "array", "items": {}}
         multiple: {"type": "boolean"}
         min: {"type": "integer"}
         max: {"type": "integer"}
         createdAt: {"type": "string", "format": "date-time"}
+    InteractionSummary:
+      type: object
+      allOf:
+        - {"$ref": "#/components/schemas/InteractionBase"}
+      properties:
+        state: {"const": "pending"}
+      unevaluatedProperties: false
+    Interaction:
+      type: object
+      allOf:
+        - {"$ref": "#/components/schemas/InteractionBase"}
+      properties:
+        buttons: {"type": "array", "items": {"$ref": "#/components/schemas/Button"}}
+        value: {}
+        fields: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+        items: {"type": "array", "items": {}}
         answer: {"$ref": "#/components/schemas/Decision"}
-      additionalProperties: false
+      unevaluatedProperties: false
       oneOf:
         - {"properties": {"kind": {"const": "input"}}, "required": ["fields"]}
         - {"properties": {"kind": {"const": "choice"}}, "required": ["itemType", "items", "multiple"]}

@@ -29,11 +29,13 @@ func TestTemplates(t *testing.T) {
 			if len(issues) != 0 || len(plan.Entries) != 1 {
 				t.Fatal(issues)
 			}
-			g.Edges = append(g.Edges, g.Edges[0])
-			if _, issues = Compile(g, c); len(issues) == 0 {
-				t.Fatal("允许了同一个执行出口分叉")
-			}
 		})
+	}
+	g := fixture[Graph](t, "review-agent")
+	edge := g.Edges[0]
+	g.Edges = append(g.Edges, edge)
+	if _, issues := Compile(g, c); len(issues) != 1 || issues[0].NodeID != edge.From[0] || issues[0].PortID != edge.From[1] {
+		t.Fatal("重复执行出口应定位到同一个源端口", issues)
 	}
 }
 

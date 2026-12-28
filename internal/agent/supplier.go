@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -38,20 +39,6 @@ type Endpoint struct {
 	Auth           string   `json:"auth,omitempty"`
 }
 
-func Protocols(client string) []string {
-	switch client {
-	case "codex":
-		return []string{"responses"}
-	case "claude":
-		return []string{"anthropic"}
-	case "gemini":
-		return []string{"gemini"}
-	case "opencode":
-		return []string{"openai", "responses", "anthropic", "gemini"}
-	}
-	return nil
-}
-
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
 // Keys 在启动客户端、查询模型目录或解析扩展时读取，不改写看板进程的环境。
@@ -78,7 +65,7 @@ func validBaseURL(address string) bool {
 }
 
 func (s Supplier) endpointProtocols(client string) (upstream, relayFrom string) {
-	native := Protocols(client)
+	native := clientByID(client).protocols
 	if len(native) == 0 || len(s.Protocols) == 0 {
 		return "", ""
 	}
@@ -95,32 +82,40 @@ func (s Supplier) Endpoints() map[string]Endpoint {
 	if s.BaseURL == "" {
 		return s.Clients
 	}
-	out := make(map[string]Endpoint)
-	models := slices.Concat(s.Catalog, s.Models)
+	out := make(map[string]Endpoint, len(clients))
 	for _, c := range clients {
-		ep := s.Overrides[c.id]
-		ep.Protocol, ep.ClientProtocol = s.endpointProtocols(c.id)
-		if ep.Protocol == "" {
-			continue
+		if ep, ok := s.endpoint(c.id); ok {
+			out[c.id] = ep
 		}
-		if ep.BaseURL == "" {
-			ep.BaseURL = serviceURL(s.BaseURL, ep.Protocol, c.id, s.OpenAIFallback)
-		} else if ep.ClientProtocol != "" {
-			ep.BaseURL = serviceURL(ep.BaseURL, ep.Protocol, c.id, false)
-		}
-		if ep.Protocol == "anthropic" {
-			ep.Auth = cmp.Or(ep.Auth, s.Auth, "api-key")
-		}
-		if len(ep.Models) == 0 {
-			model := cmp.Or(s.DefaultModel, preferredModel(models, ep.Protocol))
-			ep.Models = []string{}
-			if model != "" {
-				ep.Models = append(ep.Models, model)
-			}
-		}
-		out[c.id] = ep
 	}
 	return out
+}
+
+func (s Supplier) endpoint(client string) (Endpoint, bool) {
+	if s.BaseURL == "" {
+		ep, ok := s.Clients[client]
+		return ep, ok
+	}
+	ep := s.Overrides[client]
+	ep.Protocol, ep.ClientProtocol = s.endpointProtocols(client)
+	if ep.Protocol == "" {
+		return Endpoint{}, false
+	}
+	if ep.BaseURL == "" {
+		ep.BaseURL = serviceURL(s.BaseURL, ep.Protocol, client, s.OpenAIFallback)
+	} else if ep.ClientProtocol != "" {
+		ep.BaseURL = serviceURL(ep.BaseURL, ep.Protocol, client, false)
+	}
+	if ep.Protocol == "anthropic" {
+		ep.Auth = cmp.Or(ep.Auth, s.Auth, "api-key")
+	}
+	if len(ep.Models) == 0 {
+		ep.Models = []string{}
+		if model := s.preferredModel(ep.Protocol); model != "" {
+			ep.Models = append(ep.Models, model)
+		}
+	}
+	return ep, true
 }
 
 // Claude Code 和 Gemini CLI 自行追加版本路径。OpenCode、模型发现和转接使用带版本的地址。
@@ -170,7 +165,7 @@ func (s *Supplier) Validate() error {
 			return errors.New("请至少选择一种接口协议")
 		}
 		for _, p := range s.Protocols {
-			if !slices.Contains(Protocols("opencode"), p) {
+			if !slices.Contains(clientByID("opencode").protocols, p) {
 				return fmt.Errorf("不支持的供应商协议 %q", p)
 			}
 		}
@@ -189,7 +184,7 @@ func (s *Supplier) Validate() error {
 	}
 	for client, ep := range entries {
 		ep.ClientProtocol = ""
-		valid := slices.Contains(Protocols(client), ep.Protocol)
+		valid := slices.Contains(clientByID(client).protocols, ep.Protocol)
 		if s.BaseURL != "" {
 			protocol, _ := s.endpointProtocols(client)
 			valid = ep.Protocol == protocol && slices.Contains(s.Protocols, ep.Protocol)
@@ -234,7 +229,7 @@ type Connection struct {
 }
 
 func (s Supplier) ForClient(client, model string) (Connection, error) {
-	ep, ok := s.Endpoints()[client]
+	ep, ok := s.endpoint(client)
 	if !ok {
 		return Connection{}, fmt.Errorf("供应商「%s」未启用 %s，请在供应商页面调整协议", s.Name, client)
 	}
@@ -245,27 +240,51 @@ func (s Supplier) ForClient(client, model string) (Connection, error) {
 	if model == "" && len(ep.Models) > 0 {
 		model = ep.Models[0]
 	}
-	c.ModelInfo.ID = model
-	models := s.AvailableModels()
-	if i := slices.IndexFunc(models, func(m Model) bool { return m.ID == model }); i >= 0 {
-		c.ModelInfo = models[i]
+	if model == "" {
+		return c, nil
 	}
-	c.ModelInfo.complete()
-	if client == "claude" && model != "" {
-		c.ClaudeModels = make(map[string]string)
-		for _, family := range []string{"haiku", "sonnet", "opus"} {
-			c.ClaudeModels[family] = model
-			// 转接固定使用本次选定的模型，只有直连才按系列另选。
-			if ep.ClientProtocol != "" {
-				continue
-			}
-			i := slices.IndexFunc(models, func(m Model) bool { return strings.Contains(strings.ToLower(m.ID), family) })
-			if i >= 0 {
-				c.ClaudeModels[family] = models[i].ID
+	c.ModelInfo.ID = model
+	if client == "claude" {
+		c.ClaudeModels = map[string]string{"haiku": "", "sonnet": "", "opus": ""}
+	}
+	for m := range s.configuredModels {
+		if m.ID == model {
+			m.fill(c.ModelInfo)
+			c.ModelInfo = m
+		}
+		// 转接只使用本次选定的模型。直连时按目录顺序选各系列的首个匹配项。
+		if client == "claude" && ep.ClientProtocol == "" {
+			id := strings.ToLower(m.ID)
+			for family, selected := range c.ClaudeModels {
+				if selected == "" && strings.Contains(id, family) {
+					c.ClaudeModels[family] = m.ID
+				}
 			}
 		}
 	}
+	c.ModelInfo.complete()
+	for family, selected := range c.ClaudeModels {
+		c.ClaudeModels[family] = cmp.Or(selected, model)
+	}
 	return c, nil
+}
+
+// 模型发现和转接使用相同的供应商认证规则。
+func setSupplierHeaders(headers http.Header, protocol, auth, key string) {
+	if protocol == "anthropic" {
+		headers.Set("anthropic-version", "2023-06-01")
+	}
+	if key == "" {
+		return
+	}
+	switch {
+	case protocol == "gemini":
+		headers.Set("x-goog-api-key", key)
+	case protocol == "anthropic" && auth != "bearer":
+		headers.Set("x-api-key", key)
+	default:
+		headers.Set("Authorization", "Bearer "+key)
+	}
 }
 
 // 当前方案只影响这次启动，不修改看板进程环境或其他并行调用。

@@ -67,6 +67,9 @@ func (a *Agent) DetectLaunch() {
 		if err != nil {
 			a.Problem = "找不到可执行程序或没有执行权限，请检查 " + v.Executable
 		}
+	} else if !a.Available {
+		path, err := exec.LookPath(a.ID)
+		a.Executable, a.Available = path, err == nil
 	}
 	if v.Config == "" || a.ID == "codex" {
 		return

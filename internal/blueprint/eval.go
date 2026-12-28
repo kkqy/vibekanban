@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,9 +16,9 @@ type Reads struct {
 }
 
 type Evaluation struct {
-	Values    Values          `json:"values"`
-	Functions Values          `json:"functions,omitempty"`
-	Wired     map[string]bool `json:"-"`
+	Values    Values            `json:"values"`
+	Functions map[string]Values `json:"functions,omitempty"`
+	Wired     map[string]bool   `json:"-"`
 }
 
 func ReadPath(input any, path []string) any {
@@ -32,8 +31,7 @@ func ReadPath(input any, path []string) any {
 
 // 一轮动作取参共享缓存。同一函数在后续动作或下次遍历时重新计算。
 func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
-	result := Evaluation{Values: Values{}, Functions: Values{}, Wired: map[string]bool{}}
-	cache := map[string]any{}
+	result := Evaluation{Values: Values{}, Functions: map[string]Values{}, Wired: map[string]bool{}}
 	var inputs func(string) (Values, *Diagnostic)
 	var resolve func(Endpoint) (any, *Diagnostic)
 	resolveBase := func(source Endpoint) (any, *Diagnostic) {
@@ -44,8 +42,8 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 		case "constant":
 			return n.Config["value"], nil
 		case "function", "variable":
-			if v, ok := cache[key]; ok {
-				return v, nil
+			if trace, ok := result.Functions[key]; ok {
+				return trace["value"], nil
 			}
 			args, d := inputs(key)
 			if d != nil {
@@ -59,9 +57,7 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 				return nil, &Diagnostic{Code: "read_failed", Message: err.Error(), NodeID: key, PortID: "value"}
 			}
 			if v != nil {
-				ports := p.Layout[key].Ports
-				idx := slices.IndexFunc(ports, func(pin Port) bool { return pin.Direction == "out" && pin.ID == "value" })
-				if d := p.Catalog.Check(ports[idx].Type, v); d != nil {
+				if d := p.Catalog.Check(p.Layout[key].ValueType(), v); d != nil {
 					trace["error"] = d.Message
 					d.NodeID = key
 					d.PortID = "value"
@@ -69,7 +65,6 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 				}
 				trace["value"] = v
 			}
-			cache[key] = v
 			return v, nil
 		default:
 			v, err := reads.Output(key, source[1])

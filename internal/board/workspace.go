@@ -60,7 +60,7 @@ func (b *Board) Artifacts(ctx context.Context, t LegacyTask, binary bool) (Artif
 		})
 		return result, err
 	}
-	dir, err := os.MkdirTemp(filepath.Join(b.config.DataDir, ".tmp"), "diff-")
+	dir, err := os.MkdirTemp(filepath.Join(b.dataDir, ".tmp"), "diff-")
 	if err != nil {
 		return result, err
 	}

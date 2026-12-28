@@ -100,7 +100,6 @@ func forward(w http.ResponseWriter, r *http.Request, s Connection, model, key st
 	}
 	// 只使用保存的供应商、选定模型及协议要求的请求头，不转发客户端的地址、查询参数和凭据。
 	address := s.BaseURL
-	auth := "Authorization"
 	switch s.Protocol {
 	case "openai":
 		address += "/chat/completions"
@@ -108,11 +107,7 @@ func forward(w http.ResponseWriter, r *http.Request, s Connection, model, key st
 		address += "/responses"
 	case "anthropic":
 		address += "/messages"
-		if s.Auth != "bearer" {
-			auth = "x-api-key"
-		}
 	case "gemini":
-		auth = "x-goog-api-key"
 		address += "/models/" + url.PathEscape(strings.TrimPrefix(model, "models/"))
 		if options.Stream {
 			address += ":streamGenerateContent?alt=sse"
@@ -131,15 +126,7 @@ func forward(w http.ResponseWriter, r *http.Request, s Connection, model, key st
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", mime)
-	if s.Protocol == "anthropic" {
-		req.Header.Set("anthropic-version", "2023-06-01")
-	}
-	if key != "" {
-		if auth == "Authorization" {
-			key = "Bearer " + key
-		}
-		req.Header.Set(auth, key)
-	}
+	setSupplierHeaders(req.Header, s.Protocol, s.Auth, key)
 	// RoundTrip 只执行一次 HTTP 交换，不跟随重定向。
 	res, err := http.DefaultTransport.RoundTrip(req)
 	if err != nil {

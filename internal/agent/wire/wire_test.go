@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -56,83 +57,88 @@ var streams = map[string][]string{
 	"gemini": {replies["gemini"]},
 }
 
-type recording struct {
-	bytes.Buffer
-	flushes int
+func exchange(t *testing.T, from, to string, stream bool, src string) string {
+	t.Helper()
+	x, err := Convert(from, to, "real", stream, []byte(requests[from]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := gjson.ParseBytes(x.Body)
+	for _, want := range []string{"guide", "found", "hello"} {
+		if !bytes.Contains(x.Body, []byte(want)) {
+			t.Errorf("请求缺少 %s %s", want, x.Body)
+		}
+	}
+	if !jsontext.Value(x.Body).IsValid() || body.Get("tools.#").Int() != 1 || body.Get("metadata").Exists() || body.Get("safetySettings").Exists() {
+		t.Errorf("请求字段错误 %s", x.Body)
+	}
+	if to != "gemini" && (body.Get("model").String() != "real" || body.Get("stream").Bool() != stream) {
+		t.Errorf("模型或流式设置错误 %s", x.Body)
+	}
+	if bytes.Count(x.Body, []byte("call_test")) != 2 {
+		t.Errorf("请求调用 ID 错误 %s", x.Body)
+	}
+	dst := httptest.NewRecorder()
+	if err := x.Reply(t.Context(), dst, strings.NewReader(src)); err != nil {
+		t.Fatalf("响应转换失败 %v %s", err, src)
+	}
+	if stream && !dst.Flushed {
+		t.Fatal("未及时刷新事件流")
+	}
+	return dst.Body.String()
 }
 
-func (r *recording) Flush() { r.flushes++ }
+func events(t *testing.T, body string) []gjson.Result {
+	t.Helper()
+	var out []gjson.Result
+	for line := range strings.SplitSeq(body, "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		if !jsontext.Value(data).IsValid() {
+			t.Fatalf("事件缺少 JSON %s", data)
+		}
+		out = append(out, gjson.Parse(data))
+	}
+	return out
+}
 
 func TestExchange(t *testing.T) {
-	for from, input := range requests {
+	for from := range requests {
 		for to, reply := range replies {
 			if from == to {
 				continue
 			}
 			t.Run(from+"-"+to, func(t *testing.T) {
 				t.Parallel()
-				for _, stream := range []bool{false, true} {
-					x, err := Convert(from, to, "real", stream, []byte(input))
-					if err != nil {
-						t.Fatal(err)
+				plain := exchange(t, from, to, false, reply)
+				raw := ": 心跳\r\n\r\ndata: " + strings.Join(streams[to], "\r\n\r\ndata: ") + "\r\n\r\n"
+				stream := exchange(t, from, to, true, raw)
+				for _, result := range []string{plain, stream} {
+					if !strings.Contains(result, `"sample-text"`) || !strings.Contains(result, "lookup") || !strings.Contains(result, "call_123") {
+						t.Errorf("响应缺少文本或工具调用 %s", result)
 					}
-					body := gjson.ParseBytes(x.Body)
-					for _, want := range []string{"guide", "found", "hello"} {
-						if !bytes.Contains(x.Body, []byte(want)) {
-							t.Errorf("请求缺少 %s %s", want, x.Body)
+				}
+				var args strings.Builder
+				for _, event := range events(t, stream) {
+					switch from {
+					case "responses":
+						if event.Get("type").String() == "response.function_call_arguments.delta" {
+							args.WriteString(event.Get("delta").String())
 						}
+					case "anthropic":
+						args.WriteString(event.Get("delta.partial_json").String())
+					case "gemini":
+						args.WriteString(event.Get("candidates.0.content.parts.0.functionCall.args").Raw)
 					}
-					if !jsontext.Value(x.Body).IsValid() || body.Get("tools.#").Int() != 1 || body.Get("metadata").Exists() || body.Get("safetySettings").Exists() {
-						t.Errorf("请求字段错误 %s", x.Body)
-					}
-					if to != "gemini" && (body.Get("model").String() != "real" || body.Get("stream").Bool() != stream) {
-						t.Errorf("模型或流式设置错误 %s", x.Body)
-					}
-					if bytes.Count(x.Body, []byte("call_test")) != 2 {
-						t.Errorf("请求调用 ID 错误 %s", x.Body)
-					}
-					src := reply
-					if stream {
-						src = ": 心跳\r\n\r\ndata: " + strings.Join(streams[to], "\r\n\r\ndata: ") + "\r\n\r\n"
-					}
-					var dst recording
-					if err := x.Reply(t.Context(), &dst, strings.NewReader(src)); err != nil {
-						t.Fatalf("响应转换失败 %v %s", err, src)
-					}
-
-					if !strings.Contains(dst.String(), `"sample-text"`) || !strings.Contains(dst.String(), "lookup") || !strings.Contains(dst.String(), "call_123") {
-						t.Errorf("响应缺少文本或工具调用 %s", dst.String())
-					}
-					if stream {
-						var args strings.Builder
-						for line := range strings.SplitSeq(dst.String(), "\n") {
-							data, ok := strings.CutPrefix(line, "data: ")
-							if !ok {
-								continue
-							}
-							if !jsontext.Value(data).IsValid() {
-								t.Fatalf("事件缺少 JSON %s", data)
-							}
-							event := gjson.Parse(data)
-							switch from {
-							case "responses":
-								if event.Get("type").String() == "response.function_call_arguments.delta" {
-									args.WriteString(event.Get("delta").String())
-								}
-							case "anthropic":
-								args.WriteString(event.Get("delta.partial_json").String())
-							case "gemini":
-								args.WriteString(event.Get("candidates.0.content.parts.0.functionCall.args").Raw)
-							}
-						}
-						if args.String() != `{"q":1}` {
-							t.Errorf("工具参数片段不完整 %q", args.String())
-						}
-						end := map[string]string{"responses": "event: response.completed", "anthropic": "event: message_stop", "gemini": `"finishReason"`}[from]
-						if strings.Count(dst.String(), end) != 1 || dst.flushes == 0 {
-							t.Errorf("事件结束或刷新异常 %s", dst.String())
-						}
-					}
+				}
+				if args.String() != `{"q":1}` {
+					t.Errorf("工具参数片段不完整 %q", args.String())
+				}
+				end := map[string]string{"responses": "event: response.completed", "anthropic": "event: message_stop", "gemini": `"finishReason"`}[from]
+				if strings.Count(stream, end) != 1 {
+					t.Errorf("事件结束异常 %s", stream)
 				}
 			})
 		}
@@ -140,10 +146,6 @@ func TestExchange(t *testing.T) {
 }
 
 func TestParallelToolArguments(t *testing.T) {
-	x, err := Convert("responses", "openai", "real", true, []byte(requests["responses"]))
-	if err != nil {
-		t.Fatal(err)
-	}
 	raw := `data: {"id":"resp","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_A","type":"function","function":{"name":"lookup","arguments":"{\"q\":"}},{"index":1,"id":"call_B","type":"function","function":{"name":"lookup","arguments":"{\"q\":"}}]}}]}
 
 data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"2}"}},{"index":0,"function":{"arguments":"1}"}}]}}]}
@@ -153,39 +155,20 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 data: [DONE]
 
 `
-	var dst recording
-	if err := x.Reply(t.Context(), &dst, strings.NewReader(raw)); err != nil {
-		t.Fatal(err)
-	}
+	codexReply := exchange(t, "responses", "openai", true, raw)
 	args := map[string]string{}
-	for line := range strings.SplitSeq(dst.String(), "\n") {
-		data, ok := strings.CutPrefix(line, "data: ")
-		if !ok {
-			continue
-		}
-		event := gjson.Parse(data)
+	for _, event := range events(t, codexReply) {
 		if event.Get("type").String() == "response.function_call_arguments.delta" {
 			args[event.Get("item_id").String()] += event.Get("delta").String()
 		}
 	}
 	if args["fc_call_A"] != `{"q":1}` || args["fc_call_B"] != `{"q":2}` {
-		t.Fatalf("并行工具的参数发生混用 %s", dst.String())
+		t.Fatalf("并行工具的参数发生混用 %s", codexReply)
 	}
-	x, err = Convert("gemini", "openai", "real", true, []byte(requests["gemini"]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dst.Reset()
-	if err := x.Reply(t.Context(), &dst, strings.NewReader(raw)); err != nil {
-		t.Fatal(err)
-	}
+	geminiReply := exchange(t, "gemini", "openai", true, raw)
 	calls := map[string]int64{}
-	for line := range strings.SplitSeq(dst.String(), "\n") {
-		data, ok := strings.CutPrefix(line, "data: ")
-		if !ok {
-			continue
-		}
-		for _, part := range gjson.Get(data, "candidates.0.content.parts").Array() {
+	for _, event := range events(t, geminiReply) {
+		for _, part := range event.Get("candidates.0.content.parts").Array() {
 			call := part.Get("functionCall")
 			if call.Get("name").String() == "lookup" {
 				calls[call.Get("id").String()] = call.Get("args.q").Int()
@@ -193,7 +176,7 @@ data: [DONE]
 		}
 	}
 	if calls["call_A"] != 1 || calls["call_B"] != 2 {
-		t.Fatalf("同名函数的 ID 与参数不一致 %s", dst.String())
+		t.Fatalf("同名函数的 ID 与参数不一致 %s", geminiReply)
 	}
 }
 
@@ -214,16 +197,9 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
 
 `,
 	} {
-		x, err := Convert("gemini", to, "real", true, []byte(requests["gemini"]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var dst recording
-		if err := x.Reply(t.Context(), &dst, strings.NewReader(raw)); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Count(dst.String(), `"finishReason":"STOP"`) != 1 || !strings.Contains(dst.String(), "你好") {
-			t.Errorf("%s 纯文本事件结束异常 %s", to, dst.String())
+		output := exchange(t, "gemini", to, true, raw)
+		if strings.Count(output, `"finishReason":"STOP"`) != 1 || !strings.Contains(output, "你好") {
+			t.Errorf("%s 纯文本事件结束异常 %s", to, output)
 		}
 	}
 }

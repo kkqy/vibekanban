@@ -402,23 +402,20 @@ export async function openStudio(root, page, id, tab, data) {
   }
   s.configure = (id) => configureNode(s, id)
 
-  async function commit(old, ids, dynamic) {
-    if (snap(s.g) === old) return
-    s.undo.push(old)
-    s.redo = []
-    if (dynamic) s.layout = await describe(s, s.g)
-    for (const c of s.g.composites) boundaries(s.g, s.layout, c)
-    s.ids = ids
-    s.edge = null
-    s.issues = []
-    draw(false, dynamic)
-  }
-  s.change = async (mutator, ids = s.ids, dynamic = true) => {
+  s.change = async (mutator, ids = s.ids, dynamic = true, layout) => {
     if (readonly) return
     const old = snap(s.g)
     try {
       mutator(s.g)
-      await commit(old, ids, dynamic)
+      if (snap(s.g) === old) return
+      if (dynamic) s.layout = layout ?? (await describe(s, s.g))
+      for (const c of s.g.composites) boundaries(s.g, s.layout, c)
+      s.undo.push(old)
+      s.redo = []
+      s.ids = ids
+      s.edge = null
+      s.issues = []
+      draw(false, dynamic)
     } catch (err) {
       s.g = JSON.parse(old)
       throw err
@@ -450,14 +447,18 @@ export async function openStudio(root, page, id, tab, data) {
     const edges = s.g.edges.filter(
       (e) => (e.from[0] !== id || intact('out', e.from[1])) && (e.to[0] !== id || intact('in', e.to[1]))
     )
-    for (const key in updated.inputs) if (!intact('in', key)) delete updated.inputs[key]
+    const removed = Object.keys(updated.inputs || {}).filter((key) => !intact('in', key))
+    for (const key of removed) delete updated.inputs[key]
     const dropped = s.g.edges.length - edges.length
+    // 清理输入或连线可能改变默认规则和旧版会话引脚，只有图仍匹配时才复用布局。
     await s.change(
       (g) => {
         g.nodes = next.nodes
         g.edges = edges
       },
-      [id]
+      [id],
+      true,
+      dropped || removed.length ? undefined : layout
     )
     if (dropped) toast('已断开 ' + dropped + ' 条引脚变更的连线，可撤销')
   }
@@ -471,35 +472,39 @@ export async function openStudio(root, page, id, tab, data) {
     draw(false, true)
   }
 
-  async function validate() {
-    const d = await post(projectPath('validate'), { graph: s.g })
-    s.issues = d.diagnostics || []
+  function showIssues(diagnostics) {
+    s.issues = diagnostics || []
     header(s)
     s.canvas.states()
     inspect(s)
-    if (!d.valid) {
-      s.focus(s.issues[0]?.nodeId)
+    if (s.issues.length) {
+      s.focus(s.issues[0].nodeId)
       toast('有 ' + s.issues.length + ' 处需要修改', true)
     }
-    return d.valid
   }
   async function save() {
     if (readonly) return
-    if (!(await validate())) return
     const submitted = snap(s.g)
-    const h = await post('blueprints/' + s.bid + '/versions', { graph: JSON.parse(submitted) })
+    let h
+    try {
+      h = await post('blueprints/' + s.bid + '/versions', { graph: s.g })
+    } catch (err) {
+      if (err.status !== 422 || err.code !== 'invalid_graph') throw err
+      showIssues(err.diagnostics)
+      return
+    }
     s.saved = submitted
     s.baseCatalog = s.catalog
     s.head = h
     s.version = h.savedVersion
     drafts.delete(id)
-    header(s)
+    showIssues([])
     toast(
       h.savedVersion === h.activeVersion
         ? '蓝图 v' + h.savedVersion + ' 已生效'
         : '已保存 v' + h.savedVersion + '，全部执行结束后自动生效'
     )
-    changed()
+    changed(S.project.id)
   }
   const actions = {
     ...inspectActions(s),
@@ -565,7 +570,9 @@ export async function openStudio(root, page, id, tab, data) {
     'disconnect-missing': () =>
       s.change((g) => disconnectMissing(g, operationChanges(g, s.baseCatalog, s.catalog))),
     validate: async () => {
-      if (await validate()) toast('蓝图检查通过')
+      const result = await post(projectPath('validate'), { graph: s.g })
+      showIssues(result.diagnostics)
+      if (result.valid) toast('蓝图检查通过')
     },
     save,
   }
@@ -605,6 +612,10 @@ export async function openStudio(root, page, id, tab, data) {
 
   s.canvas = setupCanvas(s)
   s.theme = () => s.canvas.draw()
+  s.refreshLogs = (steps) => {
+    const output = $('#step-output')
+    if (output && steps.has(Number(output.dataset.id))) inspect(s)
+  }
   s.refresh = async (extra, step) => {
     const h = byID(S.blueprints, s.bid)
     if (h) s.head = h

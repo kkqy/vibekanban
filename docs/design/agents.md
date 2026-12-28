@@ -15,6 +15,10 @@
 
 [保存供应商](../../internal/board/suppliers.go)时先验证名称、地址、协议和已有引用。可用 `apiKey` 写入独立密钥文件，未指定引用名时自动生成。保存后按记录 ID 重新读取供应商和密钥，再发起 [GET 模型目录](../../internal/agent/discovery.go)。查询期间不占用数据库事务。密钥缺失时返回 `missingKey`，获取失败时随保存结果返回 `refreshError`。手动刷新只接受路径中的 ID，失败时保留原目录。切换统一地址会清空旧地址的自动目录。
 
+普通页面用 `GET /api/v1/suppliers?summary=true` 读取摘要。摘要省略顶层的手工模型 `models` 和有效目录 `catalog`，保留各客户端的实际协议、地址和默认模型。服务端在查询时剔除模型参数，只有按协议自动选择默认模型时才另读模型标识，按发现目录、手工配置的顺序复用客户端选择规则。旧版记录保留原有 `clients`。
+
+在代理配置、任务操作、交互回答或蓝图中编辑代理值时，[代理表单](../../web/fields.js)用 `GET /api/v1/suppliers/{supplierId}` 读取当前供应商详情。切换供应商后按新选择更新候选，保留已填写的模型。供应商管理页仍用 `GET /api/v1/suppliers` 读取完整列表，支持跨供应商按模型标识搜索、统计数量和编辑手工参数。以上读取均使用本地数据，不刷新上游目录。
+
 | 主要协议 | 默认目录 | 认证与分页 |
 | --- | --- | --- |
 | [OpenAI Responses 和 Chat Completions](https://developers.openai.com/api/reference/resources/models/methods/list/) | `/v1/models` | Bearer。已有路径前缀时保留路径，读取 `data`，按 `after` 续页 |

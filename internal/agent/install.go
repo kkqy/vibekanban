@@ -17,33 +17,6 @@ import (
 	"strings"
 )
 
-var clients = []struct {
-	id, name, pkg, key string
-}{
-	{"codex", "Codex", "@openai/codex", "CODEX_API_KEY"},
-	{"claude", "Claude Code", "@anthropic-ai/claude-code", "ANTHROPIC_API_KEY"},
-	{"gemini", "Gemini CLI", "@google/gemini-cli", "GEMINI_API_KEY"},
-	{"opencode", "OpenCode", "opencode-ai", "OPENAI_API_KEY"},
-}
-
-func ClientPackage(id string) string {
-	for _, c := range clients {
-		if c.id == id {
-			return c.pkg
-		}
-	}
-	return ""
-}
-
-func ClientKey(id string) string {
-	for _, c := range clients {
-		if c.id == id {
-			return c.key
-		}
-	}
-	return ""
-}
-
 // 每个托管客户端占用独立前缀。显式路径仍由启动方案决定。
 type Installer struct{ Dir string }
 
@@ -114,19 +87,19 @@ func clientCommand(ctx context.Context, executable, node string, args ...string)
 }
 
 var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
-var printedVersion = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`)
+var printedVersion = regexp.MustCompile(`\bv?[0-9]+\.[0-9]+\.[0-9]+\b`)
 var npmErrorCode = regexp.MustCompile(`(?i)npm (?:error|err!) code ([A-Z0-9_]+)`)
 
-func probeVersion(ctx context.Context, executable, node, dir string) (string, error) {
+func probeVersion(ctx context.Context, executable, node, dir string, env []string) (string, error) {
 	probe := clientCommand(ctx, executable, node, "--version")
 	probe.Dir = dir
-	probe.Env = nodeEnv(ChildEnv(), node)
+	probe.Env = env
 	CancelWithChildren(probe)
 	out, err := probe.Output()
 	if err != nil {
 		return "", err
 	}
-	version := printedVersion.FindString(string(out))
+	version := strings.TrimPrefix(printedVersion.FindString(string(out)), "v")
 	if version == "" {
 		return "", errors.New("未识别到版本号")
 	}
@@ -140,13 +113,13 @@ type ClientVersions struct {
 	Problem  string   `json:"problem,omitempty"`
 }
 
-// 只有用户主动检查版本时才访问 npm 仓库、运行客户端的版本命令。
+// 只有用户主动检查版本时才查询 npm 仓库中的可选版本。
 func Versions(ctx context.Context, a Agent) (ClientVersions, error) {
 	v := ClientVersions{Versions: []string{}}
 	if a.Managed != nil {
 		v.Current = a.Managed.Version
 	} else if a.Executable != "" {
-		current, err := probeVersion(ctx, a.Executable, "", "")
+		current, err := probeVersion(ctx, a.Executable, "", "", ChildEnv())
 		if err != nil {
 			v.Problem = "无法读取本机版本：" + err.Error()
 		}
@@ -245,7 +218,7 @@ func (in Installer) Install(ctx context.Context, id, version string, log func(st
 	if result == nil || version != "" && result.Version != version {
 		return errors.New("安装结果与所选客户端或版本不符")
 	}
-	if _, err := probeVersion(ctx, result.Executable, n.node, stage); err != nil {
+	if _, err := probeVersion(ctx, result.Executable, n.node, stage, cmd.Env); err != nil {
 		return fmt.Errorf("无法启动新客户端：%w", err)
 	}
 	if err := ctx.Err(); err != nil {

@@ -7,8 +7,23 @@ const { palette } = await import('../../web/blueprint/palette.js')
 const { operationChanges, disconnectMissing } = await import('../../web/blueprint/document.js')
 const { waitingLabel } = await import('../../web/blueprint/cards.js')
 
+function library(...entries) {
+  return entries.map(([kind, preset], order) => ({
+    kind,
+    name: '节点 · ' + kind,
+    menu: { group: '示例', style: 'function', order, preset },
+  }))
+}
+
 test('从枚举、对象数组拖线时生成对应的分支、模板参数和可排序字段', () => {
   state.project = { commands: [] }
+  state.nodes = library(
+    ['switch', { keyType: 'enum:status' }],
+    ['array.sort', { itemType: 'task' }],
+    ['text.format', { args: [], template: [] }],
+    ['operation.emit'],
+    ['constant']
+  )
   state.builtins = [
     { kind: 'enum', id: 'status', name: '状态', members: [{ id: 'todo', value: 'todo', name: '未完成' }] },
   ]
@@ -36,6 +51,32 @@ test('从枚举、对象数组拖线时生成对应的分支、模板参数和�
   const all = list()
   assert.ok(all.some((o) => o.kind === 'operation.emit' && o.config.operationId === 'schedule'))
   assert.ok(all.some((o) => o.kind === 'constant' && o.config.type === 'struct:batch[]'))
+  assert.deepEqual(state.nodes.find((o) => o.kind === 'array.sort').menu.preset, { itemType: 'task' })
+  assert.deepEqual(all.find((o) => o.kind === 'text.format').config.args, [])
+})
+
+test('目录决定静态菜单顺序和初值，同种节点仍可按事件、变量和项目展开', () => {
+  state.project = { commands: [{ id: 'build' }], defaultProfileId: 'reviewer' }
+  state.catalog = { operations: [], types: [] }
+  state.builtins = []
+  state.nodes = library(
+    ['example', { count: 3 }],
+    ['event.task'],
+    ['variable.get'],
+    ['variable.set'],
+    ['project.command'],
+    ['agent.profile']
+  ).reverse()
+  const variables = [{ id: 'a', name: '甲', type: 'text' }, { id: 'b', name: '乙', type: 'bool' }]
+  const items = palette({ g: { variables } })
+  assert.deepEqual(items[0], {
+    kind: 'example', name: '节点 · example', group: '示例', style: 'function', config: { count: 3 },
+  })
+  const events = items.filter((o) => o.kind === 'event.task')
+  assert.equal(new Set(events.map((e) => e.config.event)).size, 6)
+  assert.deepEqual(items.filter((o) => o.variableId).map((o) => o.name), ['读取甲', '设置甲', '读取乙', '设置乙'])
+  assert.equal(items.find((o) => o.kind === 'project.command').config.commandId, 'build')
+  assert.equal(items.find((o) => o.kind === 'agent.profile').config.profileId, 'reviewer')
 })
 
 test('删除复合操作参数时一起移除展开引脚、连线和原有默认值', () => {
@@ -87,6 +128,10 @@ test('会话连线只提供引用，不能添加会话常量、输入表单或�
   const { typeChoices, summary } = await import('../../web/fields.js')
   const { compatible } = await import('../../web/blueprint/document.js')
   state.project = { commands: [] }
+  state.nodes = library(
+    ['session.continue'], ['session.agent'], ['task.session.get'], ['task.session.set'], ['task.session.remove'],
+    ['constant'], ['ui.input'], ['convert']
+  )
   state.builtins = []
   state.catalog = { operations: [], types: [
     { kind: 'struct', id: 'context', name: '当前讨论', fields: [{ id: 'current', name: '本轮', type: 'session' }] },

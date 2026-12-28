@@ -16,32 +16,25 @@ import (
 )
 
 func TestSettingsMigrationAndPrivateKeys(t *testing.T) {
+	dataDir := t.TempDir()
+	projects, imports := t.TempDir(), t.TempDir()
+	t.Setenv("VK_PROJECTS_DIR", projects)
+	t.Setenv("VK_IMPORT_DIR", imports)
 	t.Setenv("VK_CONCURRENCY", "7")
 	t.Setenv("VK_TIMEOUT", "9m")
 	t.Setenv("VK_DEFAULT_AGENT", "claude")
 	t.Setenv("TEAM_TOKEN", "")
-	cfg := config{Config: board.Config{DataDir: t.TempDir()}}
-	start := func() apiClient {
-		b, err := board.Open(t.Context(), cfg.Config, agent.Runner{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return apiClient{t, newHandler(cfg, b), b}
+	c := openAPIClient(t, dataDir)
+	initial := board.Settings{ProjectsDir: projects, ImportDir: imports, Concurrency: 7, Timeout: "9m", DefaultAgent: "claude"}
+	if got := request[board.Settings](c, "GET", "settings", nil, 200); got != initial {
+		t.Fatal(got)
 	}
-	c := start()
-	s := request[board.Settings](c, "GET", "settings", nil, 200)
-	if s.Concurrency != 7 || s.Timeout != "9m" || s.DefaultAgent != "claude" {
-		t.Fatal(s)
-	}
-	s.Concurrency = 2
-	s.Timeout = "45m"
-	s.DefaultAgent = "gemini"
-	s.ProjectsDir = t.TempDir()
-	s.ImportDir = t.TempDir()
+	s := board.Settings{ProjectsDir: t.TempDir(), ImportDir: t.TempDir(), Concurrency: 2, Timeout: "45m", DefaultAgent: "gemini"}
 	request[board.Settings](c, "PUT", "settings", s, 200)
-	s.Timeout = "0s"
-	request[any](c, "PUT", "settings", s, 422)
-	if request[board.Settings](c, "GET", "settings", nil, 200).Timeout != "45m" {
+	invalid := s
+	invalid.Timeout = "0s"
+	request[any](c, "PUT", "settings", invalid, 422)
+	if request[board.Settings](c, "GET", "settings", nil, 200) != s {
 		t.Fatal("无效时限覆盖了已有设置")
 	}
 	dirs := request[board.DirectoryList](c, "GET", "project-directories", nil, 200)
@@ -66,22 +59,21 @@ func TestSettingsMigrationAndPrivateKeys(t *testing.T) {
 	if err := c.board.Close(); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(cfg.DataDir, "credentials.json")
+	file := filepath.Join(dataDir, "credentials.json")
 	st, err := os.Stat(file)
 	if err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0600 {
 		t.Fatalf("密钥文件权限不正确 %v %v", st, err)
 	}
 	for _, name := range []string{"settings.json", "board.db"} {
-		raw, err := os.ReadFile(filepath.Join(cfg.DataDir, name))
+		raw, err := os.ReadFile(filepath.Join(dataDir, name))
 		if err != nil || bytes.Contains(raw, []byte(value)) {
 			t.Fatalf("不应在 %s 保存密钥 %v", name, err)
 		}
 	}
 	t.Setenv("VK_CONCURRENCY", "1")
-	c = start()
+	c = openAPIClient(t, dataDir)
 	defer c.board.Close()
-	loaded := request[board.Settings](c, "GET", "settings", nil, 200)
-	if loaded.Concurrency != 2 || loaded.Timeout != "45m" || loaded.ImportDir != s.ImportDir || loaded.DefaultAgent != "gemini" {
+	if loaded := request[board.Settings](c, "GET", "settings", nil, 200); loaded != s {
 		t.Fatal(loaded)
 	}
 	if request[[]board.SupplierInfo](c, "GET", "suppliers", nil, 200)[0].MissingKey {
@@ -131,7 +123,6 @@ SCRIPT
 `)
 	t.Setenv("PATH", bin)
 	t.Setenv("VK_CLI", "codex,claude")
-	t.Setenv("VK_DEFAULT_AGENT", "")
 	c := newAPIClient(t)
 	wait := func(status string) {
 		t.Helper()

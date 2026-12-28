@@ -100,7 +100,7 @@ func (s *Supplier) FetchModels(ctx context.Context, keys Keys) ([]Model, error) 
 	// 每次刷新先试常规路径，用户明确指定 /v1 时不再追加版本。
 	openAI := protocol == "openai" || protocol == "responses"
 	fallback := false
-	list := serviceURL(s.BaseURL, protocol, "opencode", false) + "/models"
+	list := serviceURL(s.BaseURL, protocol, "", false) + "/models"
 	address := list
 	seen := map[string]bool{}
 	var models []Model
@@ -111,19 +111,7 @@ func (s *Supplier) FetchModels(ctx context.Context, keys Keys) ([]Model, error) 
 			return nil, errors.New("请检查供应商接口地址")
 		}
 		req.Header.Set("Accept", "application/json")
-		if protocol == "anthropic" {
-			req.Header.Set("anthropic-version", "2023-06-01")
-		}
-		if key != "" {
-			switch {
-			case protocol == "gemini":
-				req.Header.Set("x-goog-api-key", key)
-			case protocol == "anthropic" && s.Auth != "bearer":
-				req.Header.Set("x-api-key", key)
-			default:
-				req.Header.Set("Authorization", "Bearer "+key)
-			}
-		}
+		setSupplierHeaders(req.Header, protocol, s.Auth, key)
 		res, err := client.Do(req)
 		if err != nil {
 			return nil, errors.New("获取模型失败，请检查网络和供应商地址")
@@ -136,7 +124,7 @@ func (s *Supplier) FetchModels(ctx context.Context, keys Keys) ([]Model, error) 
 			case http.StatusNotFound, http.StatusMethodNotAllowed:
 				if openAI && !fallback && !strings.HasSuffix(s.BaseURL, "/v1") && address == list {
 					fallback = true
-					list = serviceURL(s.BaseURL, protocol, "opencode", true) + "/models"
+					list = serviceURL(s.BaseURL, protocol, "", true) + "/models"
 					address = list
 					continue
 				}

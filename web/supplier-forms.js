@@ -1,5 +1,6 @@
 import {
   state as S, $, esc, input, select, option, check, modalForm, request, post, toast, byID,
+  changed, navigateOrRefresh,
 } from './ui.js'
 
 export const protocols = {
@@ -112,7 +113,7 @@ export async function supplierEditor(s = {}, preferred) {
           $('#supplier-search').value = ''
           $('#supplier-filter').value = ''
         }
-        location.hash = 'suppliers/' + saved.id
+        navigateOrRefresh('suppliers/' + saved.id)
         if (saved.refreshError) toast('供应商已保存。' + saved.refreshError, true)
         else if (saved.missingKey) toast('已保存。请先配置 ' + saved.keyEnv + '，再刷新模型。')
         else toast('已保存供应商，可选模型 ' + (saved.catalog?.length || 0) + ' 个')
@@ -166,6 +167,7 @@ export async function supplierEditor(s = {}, preferred) {
 export async function saveModels(s, models, defaultModel) {
   await request('suppliers/' + s.id + '/models', 'PUT', { models, defaultModel })
   $('#modal').close()
+  changed()
   toast('已更新模型配置')
 }
 
@@ -232,6 +234,7 @@ export function applySupplier(s) {
       if (targets.profiles.length && data.get('choice') !== 'keep') targets.model = data.get('model') || ''
       await post('suppliers/' + s.id + '/apply', targets)
       $('#modal').close()
+      changed()
       toast('已应用到 ' + targets.clients.length + ' 个客户端、' + targets.profiles.length + ' 份代理配置')
     }
   )

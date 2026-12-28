@@ -56,8 +56,8 @@ func formValues(q queryer, p Project, c bp.Catalog, fields []bp.Field, args obje
 
 func (b *Board) Trigger(opID string, tid int64, args object) (Dispatch, error) {
 	var out Dispatch
-	err := b.update(func(tx *sql.Tx) error {
-		var pid string
+	var pid string
+	err := b.updateProject(&pid, func(tx *sql.Tx) error {
 		if err := tx.QueryRow("SELECT project_id FROM operations WHERE id=?", opID).Scan(&pid); err != nil {
 			return err
 		}
