@@ -19,6 +19,8 @@ for (const path of [
   '/vendor/graph.js',
   '/vendor/markdown.js',
   '/manage.js',
+  '/clients.js',
+  '/settings.js',
   '/manage-forms.js',
   '/project-setup.js',
 ]) {
@@ -27,6 +29,11 @@ for (const path of [
   assert.match(response.headers.get('content-type'), /javascript/)
   assert.ok((await response.text()).length > 0)
 }
+
+const settings = await api('settings')
+assert.ok(settings.concurrency >= 1 && settings.projectsDir && settings.importDir)
+assert.ok((await api('settings/keys')).every((key) => key.name && !('value' in key)))
+assert.ok((await api('providers')).every((client) => client.package && 'installation' in client))
 
 const { id } = await api('projects', { name: '发行检查', mode: 'blank' })
 const project = 'projects/' + id + '/'

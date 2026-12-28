@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -16,17 +15,20 @@ import (
 
 var variable = regexp.MustCompile(`\$\{([a-zA-Z_][a-zA-Z_0-9]*)(:-[^}]*)?\}|\{env:([a-zA-Z_][a-zA-Z_0-9]*)\}`)
 
-// 在启动时填入服务端环境变量，更新密钥无需重新导入。
+func (s Server) WithKeys(keys Keys) Server {
+	s.keys = keys
+	return s
+}
+
+// 启动时解析后台密钥和服务端环境变量，更新密钥无需重新导入。
 func (s Server) resolve() (Server, error) {
 	var missing string
 	expand := func(value string) string {
 		return variable.ReplaceAllStringFunc(value, func(match string) string {
 			m := variable.FindStringSubmatch(match)
 			name := m[1] + m[3]
-			if clientVariable(name) {
-				if value, ok := os.LookupEnv(name); ok && value != "" {
-					return value
-				}
+			if value := s.keys.Lookup(name); value != "" {
+				return value
 			}
 			if m[2] == "" {
 				missing = name
@@ -46,7 +48,7 @@ func (s Server) resolve() (Server, error) {
 		}
 	}
 	if missing != "" {
-		return s, fmt.Errorf("请配置环境变量 %s", missing)
+		return s, fmt.Errorf("请配置密钥或环境变量 %s", missing)
 	}
 	return s, nil
 }

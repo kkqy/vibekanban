@@ -21,15 +21,21 @@ import (
 
 func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result, error) {
 	var args []string
-	env := ChildEnv()
+	env := nodeEnv(ChildEnv(), req.Node)
 	command := cmp.Or(req.Launch.Executable, req.Agent)
 	config := req.Launch.Config
 	s := req.Supplier
 	key := ""
 	if s.KeyEnv != "" {
-		key = os.Getenv(s.KeyEnv)
+		key = req.Keys.Lookup(s.KeyEnv)
 		if key == "" {
-			return Result{}, fmt.Errorf("供应商「%s」需要环境变量 %s", s.Name, s.KeyEnv)
+			return Result{}, fmt.Errorf("供应商「%s」需要配置密钥 %s", s.Name, s.KeyEnv)
+		}
+	}
+	if s.ID == "" {
+		name := ClientKey(req.Agent)
+		if value := req.Keys[name]; value != "" {
+			env = append(withoutVars(env, name), name+"="+value)
 		}
 	}
 	model := req.Model
@@ -86,7 +92,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 				env = append(env, "GEMINI_API_KEY="+key)
 				auth = "gemini-api-key"
 			}
-		} else if os.Getenv("GEMINI_API_KEY") != "" {
+		} else if req.Keys.Lookup("GEMINI_API_KEY") != "" {
 			auth = "gemini-api-key"
 		}
 		if len(servers) > 0 || s.ID != "" {
@@ -104,7 +110,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			env = append(env, "OPENCODE_CONFIG="+config)
 		}
 		// OpenCode 2 默认复用后台服务。独立进程才能读取每次任务各自的配置。
-		check := exec.CommandContext(ctx, command, "--version")
+		check := clientCommand(ctx, command, req.Node, "--version")
 		check.Dir = req.Dir
 		check.Env = env
 		version, _ := check.Output()
@@ -191,7 +197,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		case "opencode":
 			if openCodeV2 {
 				// OpenCode 2 的 run --session 在找不到会话时会自动创建。先确认存在，丢弃导出内容。
-				check := exec.CommandContext(ctx, command, "session", "export", "--standalone", "--sanitize", req.SessionID)
+				check := clientCommand(ctx, command, req.Node, "session", "export", "--standalone", "--sanitize", req.SessionID)
 				check.Dir, check.Env = req.Dir, env
 				CancelWithChildren(check)
 				if err := check.Run(); err != nil {
@@ -201,7 +207,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			args = append(args, "--session", req.SessionID)
 		}
 	}
-	cmd := exec.CommandContext(ctx, command, args...)
+	cmd := clientCommand(ctx, command, req.Node, args...)
 	cmd.Dir = req.Dir
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(req.Prompt)

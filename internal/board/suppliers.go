@@ -27,7 +27,7 @@ func scanSupplier(row scanner) (agent.Supplier, error) {
 func (b *Board) Suppliers() ([]SupplierInfo, error) {
 	return collect(b.db, `SELECT body FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row scanner) (SupplierInfo, error) {
 		s, err := scanSupplier(row)
-		return SupplierInfo{s, s.MissingKey()}, err
+		return SupplierInfo{s, s.MissingKey(*b.keys.Load())}, err
 	})
 }
 
@@ -89,7 +89,7 @@ func (b *Board) SaveSupplier(id string, s agent.Supplier) (SupplierInfo, error) 
 		}
 		return tx.QueryRow("UPDATE suppliers SET body=? WHERE id=? RETURNING id", encode(s), id).Scan(&s.ID)
 	})
-	return SupplierInfo{s, s.MissingKey()}, err
+	return SupplierInfo{s, s.MissingKey(*b.keys.Load())}, err
 }
 
 func (b *Board) RemoveSupplier(id string) error {

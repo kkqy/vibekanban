@@ -26,9 +26,9 @@ func (b *Board) Tools(ctx context.Context, pid, id string) ([]agent.Tool, error)
 	if err != nil || ext.Kind != "mcp" {
 		return nil, errors.New("未找到 MCP 服务")
 	}
-	ctx, cancel := context.WithTimeout(ctx, b.config.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, b.settings.Load().limit)
 	defer cancel()
-	return ext.Server.Tools(ctx, p.Path)
+	return ext.Server.WithKeys(*b.keys.Load()).Tools(ctx, p.Path)
 }
 
 func (b *Board) newSession(w *work, requested object) (session, error) {
@@ -149,6 +149,7 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 	}
 	w.session = &s
 	req := agent.Request{
+		Keys:  *b.keys.Load(),
 		Agent: bp.Text(s.Value["provider"]), Model: bp.Text(s.Value["model"]), Dir: s.Dir,
 		Supplier: s.Supplier, Launch: s.Launch, SessionID: s.NativeID,
 		SessionDir: filepath.Join(b.config.DataDir, "sessions", s.ID),
@@ -164,8 +165,9 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 	if req.Model != "" {
 		requested["effectiveModel"] = req.Model
 	}
-	if s.NativeID != "" {
-		req.Launch.Executable = cmp.Or(s.Executable, req.Launch.Executable)
+	req.Launch.Executable = cmp.Or(s.Executable, req.Launch.Executable)
+	if strings.HasPrefix(s.Executable, filepath.Join(b.installer.Dir, req.Agent)+string(filepath.Separator)) {
+		req.Node = b.installer.NodePath()
 	}
 	selected := []agent.Summary{}
 	for _, key := range []string{"mcp", "skill"} {
@@ -237,7 +239,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	var args object
 	var command ProjectCommand
 	var dir string
-	timeout := b.config.Timeout
+	timeout := b.settings.Load().limit
 	switch n.Kind {
 	case "agent.call", "session.continue":
 		seconds := numberID(w.inputs.Values["timeout"])
@@ -278,7 +280,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 		if err != nil || ext.Kind != "mcp" {
 			return fail(errors.New("未找到所选 MCP 服务"))
 		}
-		server = ext.Server
+		server = ext.Server.WithKeys(*b.keys.Load())
 		args, err = toolArguments(n, w.inputs.Values)
 		if err != nil {
 			return fail(err)

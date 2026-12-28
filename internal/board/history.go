@@ -62,7 +62,7 @@ func (b *Board) Board(pid string, archived bool) (object, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return object{"project": p, "cards": list, "activeAgents": b.ActiveAgents(), "concurrency": b.config.Concurrency}, nil
+	return object{"project": p, "cards": list, "activeAgents": b.ActiveAgents(), "concurrency": b.Concurrency()}, nil
 }
 
 func (b *Board) TaskDetail(id int64) (object, error) {

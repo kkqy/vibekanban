@@ -78,8 +78,9 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"version": version, "projectsDir": cfg.ProjectsDir, "importDir": cfg.ImportDir,
-			"extensions": extensions, "agents": providers, "concurrency": b.Concurrency(), "activeAgents": b.ActiveAgents(), "timeout": cfg.Timeout.String()}, nil
+		settings := b.Settings()
+		return map[string]any{"version": version, "projectsDir": settings.ProjectsDir, "importDir": settings.ImportDir,
+			"extensions": extensions, "agents": providers, "concurrency": settings.Concurrency, "activeAgents": b.ActiveAgents(), "timeout": settings.Timeout}, nil
 	})
 	api("GET /api/tasks/{id}/files", func(r *http.Request) (any, error) {
 		t, err := b.Legacy(taskID(r))
@@ -137,7 +138,7 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		var items []agent.Extension
 		var problems []string
 		if in.Scan {
-			items, problems = agent.Discover(cfg.ImportDir)
+			items, problems = agent.Discover(b.Settings().ImportDir)
 		}
 		for _, f := range in.Files {
 			parsed, err := agent.ParseFile(f)

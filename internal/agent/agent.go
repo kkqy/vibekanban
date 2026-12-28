@@ -10,13 +10,14 @@ import (
 
 // Agent 是看板可选的执行器。命令存在只表示已安装，登录状态由各自的 CLI 管理。
 type Agent struct {
-	ID                string    `json:"id"`
-	Name              string    `json:"name"`
-	Available         bool      `json:"available"`
-	Executable        string    `json:"executable,omitempty"`
-	Problem           string    `json:"problem,omitempty"`
-	DefaultSupplierID string    `json:"defaultSupplierId,omitempty"`
-	Launches          LaunchSet `json:"-"`
+	ID                string     `json:"id"`
+	Name              string     `json:"name"`
+	Available         bool       `json:"available"`
+	Executable        string     `json:"executable,omitempty"`
+	Managed           *Installed `json:"managed,omitempty"`
+	Problem           string     `json:"problem,omitempty"`
+	DefaultSupplierID string     `json:"defaultSupplierId,omitempty"`
+	Launches          LaunchSet  `json:"-"`
 }
 
 type Runner struct {
@@ -24,16 +25,10 @@ type Runner struct {
 }
 
 func (r Runner) Agents() []Agent {
-	items := []Agent{
-		{ID: "codex", Name: "Codex"},
-		{ID: "claude", Name: "Claude Code"},
-		{ID: "gemini", Name: "Gemini CLI"},
-		{ID: "opencode", Name: "OpenCode"},
-	}
-	for i, a := range items {
-		path, err := exec.LookPath(a.ID)
-		items[i].Executable = path
-		items[i].Available = err == nil
+	items := make([]Agent, len(clients))
+	for i, c := range clients {
+		path, err := exec.LookPath(c.id)
+		items[i] = Agent{ID: c.id, Name: c.name, Executable: path, Available: err == nil}
 	}
 	return items
 }
@@ -45,6 +40,8 @@ type Result struct {
 }
 
 type Request struct {
+	Keys       Keys   `json:"-"`
+	Node       string `json:"-"`
 	SessionID  string
 	SessionDir string
 	Supplier   Connection
@@ -72,7 +69,7 @@ func (r Runner) Run(ctx context.Context, req Request) (Result, error) {
 			}
 			fmt.Fprintf(&prompt, "：\n%s\n", ext.Content)
 		} else {
-			srv, err := ext.Server.resolve()
+			srv, err := ext.Server.WithKeys(req.Keys).resolve()
 			if err != nil {
 				return Result{}, fmt.Errorf("MCP %s：%w", ext.Name, err)
 			}

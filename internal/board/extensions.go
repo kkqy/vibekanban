@@ -81,7 +81,7 @@ func (b *Board) TestMCP(ctx context.Context, id string) ([]string, error) {
 	if err != nil || ext.Kind != "mcp" {
 		return nil, errors.New("未找到 MCP 服务")
 	}
-	return ext.Server.Test(ctx, filepath.Join(b.config.DataDir, ".tmp"))
+	return ext.Server.WithKeys(*b.keys.Load()).Test(ctx, filepath.Join(b.config.DataDir, ".tmp"))
 }
 
 func (b *Board) RemoveExtension(id string) error {

@@ -9,12 +9,59 @@ security:
   - {}
   - {"basicAuth": []}
 paths:
+  /settings:
+    get:
+      summary: 读取生效的运行设置
+      operationId: getSettings
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    put:
+      summary: 保存完整运行设置，新增勾选的客户端缺失时开始后台安装
+      operationId: saveSettings
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /settings/keys:
+    get:
+      summary: 读取密钥名称与配置状态，不返回原值
+      operationId: listKeyStatus
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/KeyStatus"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /settings/keys/{name}:
+    parameters:
+      - {"name": "name", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z_0-9]*$"}}
+    put:
+      summary: 保存或替换一个密钥
+      operationId: saveKey
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["value"], "properties": {"value": {"type": "string", "writeOnly": true, "minLength": 1}}}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/KeyStatus"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: 清除已保存的密钥，恢复读取同名环境变量
+      operationId: clearKey
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/KeyStatus"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /project-directories:
     get:
       summary: 浏览服务端目录，不返回普通文件
       operationId: listProjectDirectories
       parameters:
-        - {"name": "path", "in": "query", "schema": {"type": "string"}, "description": "省略时从默认项目位置或最近的已有上级目录开始。相对路径以 VK_PROJECTS_DIR 为起点。"}
+        - {"name": "path", "in": "query", "schema": {"type": "string"}, "description": "省略时从默认项目位置或最近的已有上级目录开始。相对路径以 系统设置中的默认项目目录 为起点。"}
       responses:
         "200":
           description: 当前目录、上级目录和直接子目录的绝对路径
@@ -507,6 +554,40 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /providers/{providerId}/versions:
+    parameters:
+      - {"name": "providerId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProviderId"}}
+    post:
+      summary: 检查客户端当前版本和 npm 发布的正式版本
+      operationId: checkClientVersions
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ClientVersions"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /providers/{providerId}/install:
+    parameters:
+      - {"name": "providerId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProviderId"}}
+    post:
+      summary: 提交客户端安装、更新、重装或卸载，进度由客户端列表返回
+      operationId: startClientInstallation
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InstallRequest"}}}}
+      responses:
+        "202": {"description": "已受理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Installation"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /providers/{providerId}/install/cancel:
+    parameters:
+      - {"name": "providerId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/ProviderId"}}
+    post:
+      summary: 取消排队或执行中的安装、更新、重装
+      operationId: cancelClientInstallation
+      responses:
+        "202": {"description": "已受理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemovedItem"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /providers/{providerId}/launches:
     put:
       summary: 替换一个外部客户端的启动方案列表和当前选择
@@ -540,7 +621,7 @@ paths:
         default: {"$ref": "#/components/responses/Error"}
   /suppliers:
     get:
-      summary: 列出统一供应商和环境变量配置状态
+      summary: 列出统一供应商和密钥配置状态
       operationId: listSuppliers
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Supplier"}}}}}
@@ -773,7 +854,7 @@ components:
       properties:
         mode: {"type": "string", "enum": ["blank", "existing", "clone"], "description": "默认新建空白项目。为兼容旧请求，未指定模式且传入 path 时默认打开已有目录。"}
         name: {"type": "string", "description": "空白项目必填，另两种方式可从目录或仓库名推导。"}
-        path: {"type": "string", "description": "已有目录或新建的完整目标目录。相对路径从 VK_PROJECTS_DIR 开始。"}
+        path: {"type": "string", "description": "已有目录或新建的完整目标目录。相对路径从 系统设置中的默认项目目录 开始。"}
         parent: {"type": "string", "description": "生成新目录时的上级目录。指定 path 时忽略。"}
         initGit: {"type": "boolean", "description": "空白项目创建后是否初始化 Git 仓库。"}
         repository: {"type": "string", "description": "HTTP(S)、SSH、file:// 或服务端本地绝对路径。链接中不传凭据、查询参数或片段，SSH 可指定用户名。"}
@@ -912,6 +993,57 @@ components:
         task: {"$ref": "#/components/schemas/Task"}
         events: {"type": "array", "items": {"$ref": "#/components/schemas/Dispatch"}}
       additionalProperties: false
+    RuntimeSettings:
+      type: object
+      required: ["projectsDir", "importDir", "defaultAgent", "concurrency", "timeout", "preinstall"]
+      properties:
+        projectsDir: {"type": "string", "minLength": 1, "description": "服务端默认项目目录"}
+        importDir: {"type": "string", "minLength": 1, "description": "服务端扩展扫描目录"}
+        defaultAgent: {"oneOf": [{"const": ""}, {"$ref": "#/components/schemas/ProviderId"}], "description": "新项目默认客户端，空字符串表示自动选择"}
+        concurrency: {"type": "integer", "minimum": 1}
+        timeout: {"type": "string", "description": "单次调用的正时长，例如 30m、2h"}
+        preinstall: {"type": "array", "items": {"$ref": "#/components/schemas/ProviderId"}, "uniqueItems": true}
+      additionalProperties: false
+    KeyStatus:
+      type: object
+      required: ["name", "saved", "environment"]
+      properties:
+        name: {"type": "string"}
+        saved: {"type": "boolean", "description": "后台已保存，优先于环境变量"}
+        environment: {"type": "boolean", "description": "存在同名的非空环境变量"}
+      additionalProperties: false
+    ClientVersions:
+      type: object
+      required: ["current", "latest", "versions"]
+      properties:
+        current: {"type": "string", "description": "优先列出看板安装的版本，未知时为空"}
+        latest: {"type": "string"}
+        versions: {"type": "array", "items": {"type": "string"}, "description": "按版本号降序排列的正式版"}
+        problem: {"type": "string"}
+      additionalProperties: false
+    InstallRequest:
+      type: object
+      required: ["action"]
+      properties:
+        action: {"type": "string", "enum": ["install", "update", "reinstall", "uninstall"]}
+        version: {"type": "string", "pattern": "^([0-9]+[.][0-9]+[.][0-9]+)?$", "description": "安装和更新时，省略或留空使用最新版。重装使用当前版本。"}
+    Installation:
+      allOf:
+        - {"$ref": "#/components/schemas/InstallRequest"}
+        - type: object
+          required: ["status", "logs"]
+          properties:
+            status: {"type": "string", "enum": ["queued", "running", "completed", "failed", "canceled"]}
+            logs: {"type": "array", "items": {"type": "string"}, "maxItems": 80}
+            problem: {"type": "string"}
+    ManagedClient:
+      type: object
+      required: ["version", "executable"]
+      properties:
+        version: {"type": "string"}
+        executable: {"type": "string"}
+        node: {"type": "string", "description": "独立 Node.js 解释器路径，使用系统环境时省略"}
+      additionalProperties: false
     ProviderId:
       type: string
       enum: ["codex", "claude", "gemini", "opencode"]
@@ -945,7 +1077,7 @@ components:
       required: ["name", "clients"]
       properties:
         name: {"type": "string", "minLength": 1}
-        keyEnv: {"type": "string", "description": "读取密钥的环境变量名。留空表示没有单独提供密钥。"}
+        keyEnv: {"type": "string", "description": "后台密钥名称或服务端环境变量名。留空表示没有单独提供密钥。"}
         clients:
           type: object
           minProperties: 1
@@ -958,7 +1090,7 @@ components:
       properties:
         id: {"type": "string"}
         name: {"type": "string", "minLength": 1}
-        keyEnv: {"type": "string", "description": "读取密钥的环境变量名。留空表示没有单独提供密钥。"}
+        keyEnv: {"type": "string", "description": "后台密钥名称或服务端环境变量名。留空表示没有单独提供密钥。"}
         clients:
           type: object
           minProperties: 1
@@ -1032,6 +1164,10 @@ components:
     Provider:
       type: object
       required:
+        - package
+        - keyName
+        - managed
+        - installation
         - id
         - name
         - available
@@ -1051,6 +1187,10 @@ components:
       properties:
         id: {"$ref": "#/components/schemas/ProviderId"}
         executable: {"type": "string", "description": "检测到的程序路径，找不到时为空"}
+        package: {"type": "string", "description": "固定的 npm 包名"}
+        keyName: {"type": "string", "description": "客户端原生密钥名称"}
+        managed: {"oneOf": [{"$ref": "#/components/schemas/ManagedClient"}, {"type": "null"}]}
+        installation: {"oneOf": [{"$ref": "#/components/schemas/Installation"}, {"type": "null"}]}
         problem: {"type": "string", "description": "所选方案的程序或配置路径错误"}
         launches: {"$ref": "#/components/schemas/LaunchSet"}
         protocols: {"type": "array", "items": {"$ref": "#/components/schemas/SupplierProtocol"}}

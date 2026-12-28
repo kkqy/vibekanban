@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kkqy/vibekanban/internal/agent"
@@ -31,9 +32,14 @@ type Runner interface {
 
 type Board struct {
 	config           Config
+	settings         atomic.Pointer[Settings]
+	keys             atomic.Pointer[agent.Keys]
 	db               *sql.DB
 	legacy           bool
 	runner           Runner
+	installer        agent.Installer
+	installJobs      map[string]*Installation
+	installSlot      chan struct{}
 	ctx              context.Context
 	cancel           context.CancelFunc
 	wg               sync.WaitGroup
@@ -66,8 +72,9 @@ var ErrMissing = errors.New("未找到对应的记录")
 var ErrConflict = errors.New("该操作已经结束或当前状态不允许此操作")
 
 func Open(parent context.Context, cfg Config, runner Runner) (*Board, error) {
-	if cfg.Concurrency < 1 || cfg.Timeout <= 0 {
-		return nil, errors.New("并发数和调用时限必须大于零")
+	settings, keys, err := loadSettings(cfg)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Join(cfg.DataDir, ".tmp"), 0755); err != nil {
 		return nil, err
@@ -80,9 +87,13 @@ func Open(parent context.Context, cfg Config, runner Runner) (*Board, error) {
 	ctx, cancel := context.WithCancel(parent)
 	b := &Board{
 		config: cfg, db: db, runner: runner, ctx: ctx, cancel: cancel,
+		installer:   agent.Installer{Dir: filepath.Join(cfg.DataDir, "cli")},
+		installJobs: map[string]*Installation{}, installSlot: make(chan struct{}, 1),
 		changed: make(chan struct{}), wake: make(chan struct{}, 1),
 		active: map[int64]runningCall{}, creatingProjects: map[string]string{},
 	}
+	b.settings.Store(&settings)
+	b.keys.Store(&keys)
 	if err = b.migrate(); err == nil {
 		err = b.update(b.recoverRuns)
 	}
@@ -92,6 +103,7 @@ func Open(parent context.Context, cfg Config, runner Runner) (*Board, error) {
 		return nil, err
 	}
 	b.wg.Go(b.schedule)
+	b.preinstall(settings.Preinstall, nil)
 	return b, nil
 }
 
@@ -182,4 +194,4 @@ func (b *Board) ActiveAgents() int {
 	return count
 }
 
-func (b *Board) Concurrency() int { return b.config.Concurrency }
+func (b *Board) Concurrency() int { return b.settings.Load().Concurrency }

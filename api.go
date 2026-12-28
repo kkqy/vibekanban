@@ -69,6 +69,15 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 			json.NewEncoder(w).Encode(result)
 		})
 	}
+	route("GET /settings", 200, func(r *http.Request) (any, error) { return b.Settings(), nil })
+	route("PUT /settings", 200, body(func(r *http.Request, s board.Settings) (any, error) { return b.SaveSettings(s) }))
+	route("GET /settings/keys", 200, func(r *http.Request) (any, error) { return b.Keys() })
+	route("PUT /settings/keys/{name}", 200, body(func(r *http.Request, in struct{ Value string }) (any, error) {
+		return b.SetKey(r.PathValue("name"), in.Value, false)
+	}))
+	route("DELETE /settings/keys/{name}", 200, func(r *http.Request) (any, error) {
+		return b.SetKey(r.PathValue("name"), "", true)
+	})
 	route("GET /projects", 200, func(r *http.Request) (any, error) { return b.Projects() })
 	route("GET /project-directories", 200, func(r *http.Request) (any, error) {
 		return b.ProjectDirectories(r.URL.Query().Get("path"))
@@ -250,6 +259,8 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 			items = append(items, bp.Values{
 				"id": p.ID, "name": p.Name, "available": p.Available, "models": models,
 				"executable": p.Executable, "problem": p.Problem, "launches": p.Launches,
+				"managed": p.Managed, "installation": b.Installation(p.ID), "keyName": agent.ClientKey(p.ID),
+				"package":   agent.ClientPackage(p.ID),
 				"protocols": agent.Protocols(p.ID), "defaultSupplierId": p.DefaultSupplierID,
 				"customModel": true, "sessions": true, "tools": true, "skills": true,
 				"structured": "validated", "progress": true, "usage": false,
@@ -260,6 +271,16 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	route("PUT /providers/{providerId}/launches", 200, body(func(r *http.Request, set agent.LaunchSet) (any, error) {
 		return b.SaveLaunches(r.PathValue("providerId"), set)
 	}))
+	route("POST /providers/{providerId}/versions", 200, func(r *http.Request) (any, error) {
+		return b.ClientVersions(r.Context(), r.PathValue("providerId"))
+	})
+	route("POST /providers/{providerId}/install", 202, body(func(r *http.Request, v struct{ Action, Version string }) (any, error) {
+		return b.StartInstallation(r.PathValue("providerId"), v.Action, v.Version)
+	}))
+	route("POST /providers/{providerId}/install/cancel", 202, func(r *http.Request) (any, error) {
+		id := r.PathValue("providerId")
+		return bp.Values{"id": id}, b.CancelInstallation(id)
+	})
 	route("GET /extensions", 200, func(r *http.Request) (any, error) { return b.Extensions() })
 	route("POST /extensions", 201, body(func(r *http.Request, v agent.Extension) (any, error) { return b.SaveExtension("", v) }))
 	route("GET /extensions/{extensionId}", 200, func(r *http.Request) (any, error) { return b.Extension(r.PathValue("extensionId")) })

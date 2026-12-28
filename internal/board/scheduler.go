@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,7 +67,7 @@ func (b *Board) schedule() {
 	}
 }
 
-// 同一会话只允许一轮对话在执行。等待时让出全局名额，轮到自己时直接接过上一轮的名额。
+// 同一会话只允许一轮对话在执行。等待时让出全局名额，由调度器重新分配。
 func (b *Board) waitForSession(w *work, id string) {
 	b.mu.Lock()
 	call := b.active[w.step.ID]
@@ -91,22 +92,7 @@ func (b *Board) waitForSession(w *work, id string) {
 func (b *Board) release(id int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	done := b.active[id]
 	delete(b.active, id)
-	if done.session != "" && done.wait == nil {
-		var next int64
-		for step, call := range b.active {
-			if call.session == done.session && call.wait != nil && (next == 0 || step < next) {
-				next = step
-			}
-		}
-		if next != 0 {
-			call := b.active[next]
-			close(call.wait)
-			call.wait = nil
-			b.active[next] = call
-		}
-	}
 	b.notify()
 }
 
@@ -119,11 +105,32 @@ func (b *Board) claim() (*work, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	remaining := b.config.Concurrency
-	for _, call := range b.active {
-		if call.agent && call.wait == nil {
+	remaining := b.Concurrency()
+	busySessions := map[string]bool{}
+	var waiting []int64
+	for id, call := range b.active {
+		if call.wait != nil {
+			waiting = append(waiting, id)
+		} else if call.agent {
 			remaining--
+			busySessions[call.session] = true
 		}
+	}
+	// 续接在取参后才知道要等哪个会话。按步骤顺序恢复，同时遵守当前并发上限。
+	slices.Sort(waiting)
+	for _, id := range waiting {
+		if remaining <= 0 {
+			break
+		}
+		call := b.active[id]
+		if busySessions[call.session] {
+			continue
+		}
+		busySessions[call.session] = true
+		remaining--
+		close(call.wait)
+		call.wait = nil
+		b.active[id] = call
 	}
 	var after int64
 	for {
@@ -314,7 +321,7 @@ func (b *Board) perform(w *work) {
 			}
 		case "git.status", "git.diff", "git.log":
 			external = true
-			ctx, cancel := context.WithTimeout(w.ctx, b.config.Timeout)
+			ctx, cancel := context.WithTimeout(w.ctx, b.settings.Load().limit)
 			var err error
 			out, err = queryGit(ctx, w.project.Path, w.node.Kind, w.inputs.Values)
 			cancel()

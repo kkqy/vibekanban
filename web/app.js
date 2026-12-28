@@ -40,6 +40,7 @@ import {
   importForm,
 } from './forms.js'
 import { renderManager, manageActions } from './manage.js'
+import { renderSettings, settingsActions } from './settings.js'
 import { catalogPage, catalogActions } from './catalog.js'
 import { renderDetail } from './detail.js'
 
@@ -64,8 +65,12 @@ setTheme(document.documentElement.dataset.theme)
 
 function connected(value) {
   online = value
-  $('#connection').classList.toggle('online', value)
-  $('#connection-text').textContent = value ? '已连接' : '正在重连'
+  const status = value ? '已连接' : '正在重连'
+  const el = $('#connection')
+  el.classList.toggle('online', value)
+  el.setAttribute('aria-label', status + '，查看运行状态')
+  el.title = status + '，查看运行状态'
+  $('#connection-text').textContent = status
 }
 
 function nav() {
@@ -90,7 +95,10 @@ function nav() {
     nav.innerHTML = html
     nav.dataset.page = active + '-' + S.requests.length
   }
-  document.title = (pages[active]?.[0] || '看板') + ' · VibeKanban'
+  const settings = $('#settings-link')
+  if (active === 'settings') settings.setAttribute('aria-current', 'page')
+  else settings.removeAttribute('aria-current')
+  document.title = (active === 'settings' ? '系统设置' : pages[active]?.[0] || '看板') + ' · VibeKanban'
 }
 
 async function load() {
@@ -118,7 +126,7 @@ async function load() {
       request('providers'),
       request('suppliers'),
       request('requests'),
-      more ? request(more) : null,
+      page === 'settings' ? Promise.all([request('settings'), request('settings/keys')]) : more ? request(more) : null,
       S.loaded ? S.nodes : request('nodes'),
       S.loaded ? S.builtins : request('types'),
     ])
@@ -170,7 +178,7 @@ async function load() {
       const { openStudio } = await import('./blueprint/studio.js')
       editor = await openStudio(main, page, id, tab, extra)
     }
-  } else if (!project && !['agents', 'extensions', 'requests'].includes(S.page)) {
+  } else if (!project && !['agents', 'extensions', 'requests', 'settings'].includes(S.page)) {
     main.innerHTML = onboarding()
   } else
     switch (S.page) {
@@ -205,6 +213,9 @@ async function load() {
         break
       case 'requests':
         main.innerHTML = requestsPage()
+        break
+      case 'settings':
+        renderSettings(main, ...extra)
         break
       case 'event':
         main.innerHTML = eventPage(extra)
@@ -266,6 +277,7 @@ function closeTask() {
 }
 const actions = {
   ...catalogActions,
+  ...settingsActions,
   theme: () => {
     const mode = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
     localStorage.setItem('vk-theme', mode)

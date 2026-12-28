@@ -84,10 +84,10 @@ export function supplierEditor(item, preferred) {
     input('name', '供应商名称', item?.name, 'required autofocus placeholder="如，团队网关"') +
       input(
         'keyEnv',
-        '密钥环境变量名',
+        '密钥名称',
         item?.keyEnv,
         'placeholder="TEAM_API_KEY" autocomplete="off" spellcheck="false"',
-        '只填看板运行环境中的变量名，密钥由服务端读取。无需密钥时留空。'
+        '填写系统设置中的密钥名称或服务端环境变量名。无需密钥时留空。'
       ) +
       '<div class="field"><b>适用客户端</b><small>勾选后分别填写接口。模型列表可留空，OpenCode 至少需要一个模型。</small></div>' +
       '<div class="endpoints">' +
@@ -179,7 +179,7 @@ function serverInputs(server = {}) {
     area('args', '启动参数', (server.args || []).join('\n'), multiline + ' placeholder="每行一个参数"') +
     input('dir', '工作目录', server.dir, 'placeholder="可选，填写服务端目录" spellcheck="false"') +
     area('env', '环境变量', pairs(server.env), multiline + ' placeholder="API_KEY=${TEAM_API_KEY}"') +
-    '</fieldset><small>请求头和环境变量每行一组 名称=值，支持 ${变量名} 引用。保留 •••••• 即可沿用原值。</small>'
+    '</fieldset><small>请求头和环境变量每行一组 名称=值，支持用 ${名称} 引用系统设置中的密钥或环境变量。保留 •••••• 即可沿用原值。</small>'
   )
 }
 

@@ -1,47 +1,28 @@
-# 先在本文件同级创建可写的 ./data 和 ./projects。可选项取消注释后，从环境或 .env 取值。
+# 在本文件同级创建可写的 ./data 和 ./projects。可选项取消注释后，从环境或 .env 取值。
+# 启动后在右上角「系统设置」配置目录、默认客户端、并发、时限、自动安装和密钥。
 services:
   vibekanban:
-    # VK_IMAGE_TAG 指定 GHCR 镜像版本，默认为默认分支的最新构建。
+    # VK_IMAGE_TAG 指定 GHCR 镜像版本，默认使用主分支最新构建。
     image: ghcr.io/kkqy/vibekanban:${VK_IMAGE_TAG:-latest}
-    # 使用宿主机网络，保留客户端地址以区分本机和远程请求，无需映射端口。
+    # 使用宿主机网络，保留来源地址以区分本机和远程请求，无需映射端口。
     network_mode: host
-    # VK_UID、VK_GID 指定容器进程的用户和组，与本机目录所有者不同时再设置。
+    # VK_UID 和 VK_GID 指定容器用户和组。目录所有者与默认值不同时启用。
     # user: "${VK_UID:-1000}:${VK_GID:-1000}"
     volumes:
-      # 存放数据库、旧项目和任务工作区、按需安装的 CLI 及登录信息。
+      # 保存数据库、运行设置、密钥、托管客户端和登录信息。
       - ./data:/app/data
-      # 存放新建和克隆的项目，也可在这里放入已有普通目录或 Git 仓库。
+      # 新建和克隆项目的默认位置，也可以放入已有目录或 Git 仓库。
       - ./projects:/app/projects
-      # 只读挂载待导入的配置和技能，请同时启用 VK_IMPORT_DIR。
+      # 只读挂载已有配置和技能。启用后将「扩展导入目录」设为 /app/imports。
       # - ./imports:/app/imports:ro
     environment:
-      # 监听地址，默认仅本机访问。开放远程时设置为 0.0.0.0:8080 并配置下面两项。
+      # 监听地址。开放远程访问时设置为 0.0.0.0:8080，并启用下面两项。
       VK_ADDR: "${VK_ADDR:-127.0.0.1:8080}"
       # 远程访问用户名。
       # VK_USERNAME: "${VK_USERNAME}"
       # 远程访问密码。任一凭据为空时拒绝远程请求。
       # VK_PASSWORD: "${VK_PASSWORD}"
-      # 首次启动时按需安装的命令行代理，用逗号分隔，如 codex,claude,gemini,opencode。
-      # VK_CLI: "${VK_CLI}"
-      # 新项目的默认代理，可选 codex、claude、gemini、opencode，留空自动选择。
-      # VK_DEFAULT_AGENT: "${VK_DEFAULT_AGENT}"
-      # 所有项目的 Agent 调用共用的并发上限，等待回答或汇合不占用。
-      # VK_CONCURRENCY: "${VK_CONCURRENCY:-3}"
-      # 单次 Agent 或独立 MCP 调用的时限，不含排队、等待回答和汇合。
-      # VK_TIMEOUT: "${VK_TIMEOUT:-30m}"
-      # 数据库和运行数据所在目录，若修改需与上方映射对应。
+      # 数据目录。如修改，需要调整上面的绑定挂载。
       # VK_DATA_DIR: "${VK_DATA_DIR:-/app/data}"
-      # 默认项目位置，也是相对路径的起始目录，与项目映射对应。
-      # VK_PROJECTS_DIR: "${VK_PROJECTS_DIR:-/app/projects}"
-      # 扩展扫描目录，默认扫描容器用户的主目录。
-      # VK_IMPORT_DIR: "${VK_IMPORT_DIR:-/app/imports}"
-      # 代理中心的供应商密钥示例。可复制并改名，界面填写与容器内一致的变量名。
-      # TEAM_API_KEY: "${TEAM_API_KEY}"
-      # Codex CLI 的非交互执行密钥。
-      # CODEX_API_KEY: "${CODEX_API_KEY}"
-      # Claude Code 的 Anthropic API 密钥。
-      # ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
-      # Gemini CLI 的 Google API 密钥。
-      # GEMINI_API_KEY: "${GEMINI_API_KEY}"
-      # OpenCode 等 CLI 使用的 OpenAI 提供商密钥。
-      # OPENAI_API_KEY: "${OPENAI_API_KEY}"
+      # 可选的初始预装清单，如 codex,claude,gemini,opencode。保存运行设置后以后台为准。
+      # VK_CLI: "${VK_CLI}"

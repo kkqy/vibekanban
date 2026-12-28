@@ -21,22 +21,31 @@ import {
 import { projectPicker, requestButton } from './board.js'
 import { jsonPanel } from './detail.js'
 
-const install = {
-  codex: 'npm install -g @openai/codex\ncodex login',
-  claude: 'npm install -g @anthropic-ai/claude-code\nclaude auth login',
-  gemini: 'npm install -g @google/gemini-cli\ngemini',
-  opencode: 'npm install -g opencode-ai\nopencode auth login',
-}
-
 export function setupAgent(id) {
   const a = byID(state.providers, id)
+  const supplier = byID(state.suppliers, a.defaultSupplierId)
+  const key = supplier ? supplier.keyEnv : a.keyName
+  const login = {codex:' login', claude:' auth login', gemini:'', opencode:' auth login'}[id]
+  const managed = a.managed && a.executable === a.managed.executable
+  const windows = a.executable?.includes('\\')
+  const quote = (path) => "'" + path.replaceAll("'", windows ? "''" : "'\\''") + "'"
+  let command = quote(a.executable || id)
+  if (windows) {
+    if (managed && a.executable.endsWith('.js')) command = quote(a.managed.node || 'node') + ' ' + command
+    command = '& ' + command
+  } else if (managed && a.managed.node) {
+    command = 'PATH=' + quote(a.managed.node.slice(0, -5)) + ':"$PATH" ' + command
+  }
   showModal(
     esc(a.name),
     `<div class="modal-body guide">
-    <p>在运行看板的环境中安装客户端。使用原生账号时按下方命令登录，使用自定义接口时在「供应商」配置。Docker 部署需要在容器内安装。</p>
-    <pre>${esc(install[id])}</pre>
-    <p>回到代理中心的客户端页面重新检测，或在启动方案中指定程序路径。检测只检查程序和配置路径，不验证登录状态。</p>
-    <p>每次调用会启动新的客户端进程。上下文和压缩策略由客户端管理，看板不回放历史对话。</p>
+    <h3>使用密钥</h3>
+    <p>${supplier ? '默认供应商为「' + esc(supplier.name) + '」。' : ''}${key ? '可在系统设置中保存密钥，也可以使用服务端环境变量。' : '当前供应商未指定密钥名称，可在供应商设置中修改。'}</p>
+    ${key ? `<div>${button('key-edit', '设置 ' + esc(key), '', 'btn compact', `data-name="${esc(key)}"`)}</div>` : ''}
+    <h3>使用客户端账号</h3>
+    ${a.executable ? `<p>在看板运行环境中以同一用户执行以下命令${windows ? '（PowerShell）' : ''}。Docker 部署请在容器内执行。</p>
+    <pre>${esc(command + login)}</pre>` : '<p>请先安装客户端，或在启动方案中指定程序路径。</p>'}
+    <p>检测到程序不代表已登录。会话与上下文压缩由客户端管理。</p>
   </div><footer>${button('close', '知道了', '', 'btn primary')}</footer>`
   )
 }

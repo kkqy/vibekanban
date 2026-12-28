@@ -37,6 +37,7 @@ type Extension struct {
 }
 
 type Server struct {
+	keys      Keys
 	Name      string            `json:"name,omitempty"`
 	Transport string            `json:"transport"`
 	Command   string            `json:"command,omitempty"`

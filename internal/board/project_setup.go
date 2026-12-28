@@ -25,7 +25,7 @@ type DirectoryList struct {
 
 func (b *Board) projectPath(path string) string {
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(b.config.ProjectsDir, path)
+		path = filepath.Join(b.settings.Load().ProjectsDir, path)
 	}
 	return filepath.Clean(path)
 }

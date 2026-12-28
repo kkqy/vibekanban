@@ -36,6 +36,7 @@ func loadLaunches(q queryer, a *agent.Agent, selection string) error {
 func (b *Board) provider(q queryer, id, launchID string) (agent.Agent, error) {
 	for _, a := range b.runner.Agents() {
 		if a.ID == id {
+			b.installer.Detect(&a)
 			err := loadLaunches(q, &a, launchID)
 			return a, err
 		}
@@ -46,6 +47,7 @@ func (b *Board) provider(q queryer, id, launchID string) (agent.Agent, error) {
 func (b *Board) Providers() ([]agent.Agent, error) {
 	list := b.runner.Agents()
 	for i := range list {
+		b.installer.Detect(&list[i])
 		if err := loadLaunches(b.db, &list[i], ""); err != nil {
 			return nil, err
 		}
@@ -54,10 +56,11 @@ func (b *Board) Providers() ([]agent.Agent, error) {
 }
 
 func (b *Board) defaultAgent(q queryer) (string, error) {
-	if b.config.DefaultAgent != "" {
-		return b.config.DefaultAgent, nil
+	if id := b.settings.Load().DefaultAgent; id != "" {
+		return id, nil
 	}
 	for _, a := range b.runner.Agents() {
+		b.installer.Detect(&a)
 		if err := loadLaunches(q, &a, ""); err != nil {
 			return "", err
 		}

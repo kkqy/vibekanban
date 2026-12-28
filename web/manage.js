@@ -21,6 +21,7 @@ import {
   modalForm,
 } from './ui.js'
 import { projectPicker } from './board.js'
+import { clientInstall, clientActions } from './clients.js'
 import { agentSelection, launchOptions, supplierOptions } from './fields.js'
 import { supplierEditor, extensionEditor, skillPreview, protocols, transports } from './manage-forms.js'
 
@@ -78,7 +79,7 @@ function clientCard(a) {
   const attrs = `data-agent="${a.id}"`
   return `<section class="panel agent-panel" aria-label="${esc(a.name)}">
     <div class="row spread"><div class="row">${agentMark(a.id)}<h2>${esc(a.name)}</h2></div>${clientState(a)}</div>
-    <div class="client-path">${esc(a.problem || a.executable || '请安装客户端或在启动方案中指定程序路径')}</div>
+    ${clientInstall(a)}
     <div class="client-setting"><label for="supplier-${a.id}">默认供应商</label>
       <select data-supplier="${a.id}" id="supplier-${a.id}" aria-label="${esc(a.name)} 默认供应商">
         ${option('', '使用客户端原生配置', a.defaultSupplierId)}${supplierOptions(a.id, a.defaultSupplierId)}</select>
@@ -88,12 +89,12 @@ function clientCard(a) {
       ${button('launch-edit', a.launches.items.length ? '管理方案' : '新建方案', a.launches.items.length ? 'settings' : 'plus', 'btn', attrs)}</div>
     <div class="row spread"><small class="${supplier?.missingKey ? 'danger-text' : ''}">${
       supplier?.missingKey
-        ? '缺少环境变量 ' + esc(supplier.keyEnv)
+        ? button('key-edit', '配置缺少的密钥 ' + esc(supplier.keyEnv), '', 'text-btn', `data-name="${esc(supplier.keyEnv)}"`)
         : model
           ? '默认模型 · ' + esc(model)
           : '使用客户端默认模型'
     }</small>
-      ${button('setup', '安装与登录', '', 'text-btn', attrs)}</div>
+      ${button('setup', '登录与密钥', '', 'text-btn', attrs)}</div>
   </section>`
 }
 
@@ -103,7 +104,7 @@ function supplierCard(s) {
   return `<section class="panel agent-panel" aria-label="${esc(s.name)}">
     <div class="row"><span class="ext-icon">${icon('layers', 21)}</span><div class="agent-name">
       <h2>${esc(s.name)}</h2><small>${esc(s.keyEnv || '未设置密钥')}</small></div>
-      ${s.missingKey ? badge('failed', '缺少密钥') : s.keyEnv ? badge('done', '已配置密钥') : ''}</div>
+      ${s.missingKey ? button('key-edit', '配置密钥', '', 'text-btn', `data-name="${esc(s.keyEnv)}"`) : s.keyEnv ? badge('done', '已配置密钥') : ''}</div>
     <div class="connections">${S.providers
       .filter((a) => s.clients[a.id])
       .map((a) => {
@@ -207,6 +208,7 @@ export function renderManager(main, first) {
   const filter = first ? '' : $('#manage-client')?.value || ''
   const selection = first ? [] : picked()
   const active = document.activeElement
+  const openLogs = $$('.install-log[open]').map((el) => el.dataset.agent)
   const actions = {
     profiles: button('profile-new', '新建代理配置', 'plus', 'btn primary'),
     clients: button('reload', '重新检测', 'refresh'),
@@ -299,6 +301,11 @@ export function renderManager(main, first) {
     if (extensions) updateBatch()
   }
   renderItems()
+  if (tab === 'clients') {
+    for (const log of $$('.install-log')) log.open = openLogs.includes(log.dataset.agent)
+    if (!first && active?.closest('.client-install'))
+      $$('[data-do][data-agent]').find((el) => el.dataset.do === active.dataset.do && el.dataset.agent === active.dataset.agent)?.focus({preventScroll:true})
+  }
   if (search) {
     search.oninput = scope.onchange = renderItems
     if (!first && active?.id === 'manage-search') {
@@ -342,6 +349,7 @@ async function activate(ids, client, enabled) {
 }
 
 export const manageActions = {
+  ...clientActions,
   'manage-reset': () => {
     $('#manage-search').value = ''
     $('#manage-client').value = ''

@@ -130,7 +130,7 @@ func (b *Board) migrateLegacy(tx *sql.Tx) error {
 	for i, t := range tasks {
 		dir, name := t.Workspace, t.Project
 		if name != "" {
-			dir = b.config.ProjectsDir
+			dir = b.settings.Load().ProjectsDir
 			if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 				dir = filepath.Join(dir, name)
 			}

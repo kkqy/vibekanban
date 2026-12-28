@@ -3,17 +3,13 @@ package main
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"syscall"
-	"time"
 
 	"github.com/kkqy/vibekanban/internal/agent"
 	"github.com/kkqy/vibekanban/internal/board"
@@ -23,52 +19,22 @@ var version = "dev"
 
 type config struct {
 	board.Config
-	Addr      string
-	User      string
-	Password  string
-	ImportDir string
-	Runner    agent.Runner
+	Addr     string
+	User     string
+	Password string
+	Runner   agent.Runner
 }
 
 func readConfig() (config, error) {
 	var cfg config
 	cfg.Addr = cmp.Or(os.Getenv("VK_ADDR"), "127.0.0.1:8080")
 	cfg.User, cfg.Password = os.Getenv("VK_USERNAME"), os.Getenv("VK_PASSWORD")
-	cfg.DefaultAgent = os.Getenv("VK_DEFAULT_AGENT")
-	home, _ := os.UserHomeDir()
 	var err error
 	cfg.DataDir, err = filepath.Abs(cmp.Or(os.Getenv("VK_DATA_DIR"), "data"))
 	if err != nil {
 		return cfg, err
 	}
-	cfg.ProjectsDir, err = filepath.Abs(cmp.Or(os.Getenv("VK_PROJECTS_DIR"), "projects"))
-	if err != nil {
-		return cfg, err
-	}
-	cfg.ImportDir, err = filepath.Abs(cmp.Or(os.Getenv("VK_IMPORT_DIR"), home))
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Concurrency, err = strconv.Atoi(cmp.Or(os.Getenv("VK_CONCURRENCY"), "3"))
-	if err != nil || cfg.Concurrency < 1 {
-		return cfg, errors.New("VK_CONCURRENCY 应为正整数")
-	}
-	cfg.Timeout, err = time.ParseDuration(cmp.Or(os.Getenv("VK_TIMEOUT"), "30m"))
-	if err != nil || cfg.Timeout <= 0 {
-		return cfg, errors.New("VK_TIMEOUT 应为正时长，例如 30m 或 2h")
-	}
 	cfg.Runner.TempDir = filepath.Join(cfg.DataDir, ".tmp")
-	if cfg.DefaultAgent == "api" {
-		return cfg, errors.New("已移除内置代理，请取消 VK_DEFAULT_AGENT=api 或改为 codex、claude、gemini、opencode")
-	}
-	if cfg.DefaultAgent != "" {
-		for _, a := range cfg.Runner.Agents() {
-			if a.ID == cfg.DefaultAgent {
-				return cfg, nil
-			}
-		}
-		return cfg, fmt.Errorf("未知的 VK_DEFAULT_AGENT %q", cfg.DefaultAgent)
-	}
 	return cfg, nil
 }
 

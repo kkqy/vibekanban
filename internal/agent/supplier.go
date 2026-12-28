@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Supplier 只保存密钥的环境变量名。同一供应商可以为不同客户端提供不同的接口与模型。
+// Supplier 只保存密钥名称。同一供应商可以为不同客户端提供不同的接口与模型。
 type Supplier struct {
 	ID      string              `json:"id"`
 	Name    string              `json:"name"`
@@ -41,14 +41,31 @@ func Protocols(client string) []string {
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
+// Keys 只在单次启动或解析扩展时读取，不改写看板进程的环境。
+type Keys map[string]string
+
+func (k Keys) Lookup(name string) string {
+	if name == "" || !clientVariable(name) {
+		return ""
+	}
+	if value := k[name]; value != "" {
+		return value
+	}
+	return os.Getenv(name)
+}
+
+func ValidKeyName(name string) bool {
+	return envName.MatchString(name) && clientVariable(name)
+}
+
 func (s *Supplier) Validate() error {
 	s.Name = strings.TrimSpace(s.Name)
 	s.KeyEnv = strings.TrimSpace(s.KeyEnv)
 	if s.Name == "" || len(s.Clients) == 0 {
 		return errors.New("请填写供应商名称并选择至少一个客户端")
 	}
-	if s.KeyEnv != "" && (!envName.MatchString(s.KeyEnv) || !clientVariable(s.KeyEnv)) {
-		return errors.New("请填写客户端可用的环境变量名，例如 TEAM_API_KEY")
+	if s.KeyEnv != "" && !ValidKeyName(s.KeyEnv) {
+		return errors.New("请填写客户端可用的密钥名称，例如 TEAM_API_KEY")
 	}
 	for client, ep := range s.Clients {
 		if !slices.Contains(Protocols(client), ep.Protocol) {
@@ -57,7 +74,7 @@ func (s *Supplier) Validate() error {
 		ep.BaseURL = strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
 		u, err := url.Parse(ep.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return fmt.Errorf("请为 %s 填写 HTTP 或 HTTPS 接口根地址，凭据使用环境变量引用", client)
+			return fmt.Errorf("请为 %s 填写 HTTP 或 HTTPS 接口根地址，凭据使用密钥名称引用", client)
 		}
 		if ep.Auth != "" && !(client == "claude" && (ep.Auth == "bearer" || ep.Auth == "api-key")) {
 			return fmt.Errorf("%s 不支持所选认证方式", client)
@@ -77,8 +94,8 @@ func (s *Supplier) Validate() error {
 	return nil
 }
 
-func (s Supplier) MissingKey() bool {
-	return s.KeyEnv != "" && os.Getenv(s.KeyEnv) == ""
+func (s Supplier) MissingKey(keys Keys) bool {
+	return s.KeyEnv != "" && keys.Lookup(s.KeyEnv) == ""
 }
 
 // Connection 是单次启动所用的配置。密钥只在组装子进程环境时解析。

@@ -88,12 +88,24 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	if two.SessionID != "" || two.Model != "" || two.SessionDir == one.SessionDir || !strings.Contains(two.Prompt, "客户") || b.ActiveAgents() != 2 {
 		t.Fatal("不同任务同名会话应可独立执行", two.Request)
 	}
+	// 缩减并发后，续接也要等其他占用名额的调用结束。
+	settings := b.Settings()
+	settings.Concurrency = 1
+	must(b.SaveSettings(settings))
 	one.reply <- "已补充"
+	waitRun(t, b, resume, "completed")
+	b.mu.Lock()
+	for _, call := range b.active {
+		if call.runID == next && call.wait == nil {
+			t.Error("会话续接超出了新的并发上限")
+		}
+	}
+	b.mu.Unlock()
+	two.reply <- "客户"
 	three := runner.next(t)
 	if three.SessionID != one.SessionID || three.Prompt != "继续推进" {
 		t.Fatal("原会话排队或取消失败", three.Request)
 	}
-	two.reply <- "客户"
 	three.reply <- "完成"
 	for _, id := range []string{resume, next, other} {
 		waitRun(t, b, id, "completed")

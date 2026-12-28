@@ -8,6 +8,9 @@
 
 | 流程 | 请求顺序 | 客户端处理 |
 | --- | --- | --- |
+| 系统设置 | `GET /settings` 和 `PUT /settings` | 独立于项目。完整保存运行设置，后台通知不覆盖未提交的表单 |
+| 密钥 | `GET /settings/keys`，`PUT` 或 `DELETE /settings/keys/{name}` | 只显示名称、是否已保存和是否有同名环境变量。值只在写入请求中出现 |
+| 版本管理 | `POST /providers/{providerId}/versions`，`POST /providers/{providerId}/install` 或 `POST /providers/{providerId}/install/cancel` | 启动和取消操作返回 202。收到事件流通知后用 `GET /providers` 更新版本、任务状态和日志 |
 | 项目和看板 | `GET /projects` → `GET /projects/{projectId}/board`，按需读 `/catalog` | 按返回顺序分列，标题区显示项目说明或路径及固定操作。卡片上的进度和请求数单独展示 |
 | 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。详情的 `results[]` 包含每条成果的输出和步骤链接，`sessions[]` 列出按名称关联的会话 |
 | 定义 | `GET /projects/{projectId}/catalog`，`POST /projects/{projectId}/types` 或 `/operations`，按定义 ID 更新 | `listenerCount` 统计匹配的生效入口。新增操作后立即刷新节点面板，定义本身不触发 |
@@ -37,7 +40,7 @@
 | 打开已有项目 | `{"mode":"existing","path":"team/orders"}` |
 | 克隆 Git 仓库 | `{"mode":"clone","repository":"git@example.com:team/orders.git","branch":"dev"}` |
 
-预览只检查本地记录和文件系统。省略目标路径时，使用 `parent` 或 `VK_PROJECTS_DIR` 作为上级目录。自动编号时 `adjusted` 为真。出现 `conflict` 时保留手填值，用户可接受建议的 `name` 和 `path`，或在有 `existingId` 时直接切换。界面提交预览中确认的名称和路径，若提交时被占用，返回 409 并刷新建议。旧版的 `name, path` 仍登记已有目录，`managed: true` 对应空白项目。成功响应包含项目绝对路径。
+预览只检查本地记录和文件系统。省略目标路径时，使用 `parent` 或 系统设置中的默认项目目录 作为上级目录。自动编号时 `adjusted` 为真。出现 `conflict` 时保留手填值，用户可接受建议的 `name` 和 `path`，或在有 `existingId` 时直接切换。界面提交预览中确认的名称和路径，若提交时被占用，返回 409 并刷新建议。旧版的 `name, path` 仍登记已有目录，`managed: true` 对应空白项目。成功响应包含项目绝对路径。
 
 ### 联调请求
 
