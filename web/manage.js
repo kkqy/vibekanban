@@ -22,6 +22,7 @@ import {
 import { projectPicker } from './board.js'
 import { clientInstall, clientActions } from './clients.js'
 import { agentSelection, launchOptions, supplierOptions } from './fields.js'
+import { modelSummary } from './model-options.js'
 import { extensionEditor, skillPreview, transports } from './manage-forms.js'
 
 const tabs = [
@@ -39,7 +40,8 @@ function clientState(client) {
 
 function profileCard(profile) {
   const v = profile.value
-  const { client, supplier, endpoint, launch, model, needsModel } = agentSelection(v)
+  const { client, supplier, endpoint, launch, model, modelOptions, needsModel } = agentSelection(v)
+  const extra = modelSummary(v.provider, modelOptions)
   const current = S.project?.defaultProfileId === profile.id
   const attrs = `data-id="${esc(profile.id)}"`
   const count = (kind) => {
@@ -62,7 +64,8 @@ function profileCard(profile) {
     <dl class="agent-summary">
       <dt>供应商</dt><dd>${esc(supplier?.name || '原生配置')}${v.supplierId ? '' : '<small>跟随默认</small>'}${endpoint?.clientProtocol ? '<small>按次转接</small>' : ''}</dd>
       <dt>启动方案</dt><dd>${esc(launch?.name || '自动查找')}${v.launchId ? '' : '<small>跟随默认</small>'}</dd>
-      <dt>模型</dt><dd>${esc(model || (needsModel ? '使用前需指定模型' : '客户端默认'))}</dd>
+      <dt>主模型</dt><dd>${esc(model || (needsModel ? '使用前需指定模型' : '客户端默认'))}${!v.model && model ? '<small>跟随' + (launch?.model ? '启动方案' : '供应商') + '</small>' : ''}</dd>
+      ${extra ? `<dt>模型设置</dt><dd>${esc(extra)}</dd>` : ''}
       <dt>扩展</dt><dd>${count('mcp')} 个 MCP 服务 · ${count('skill')} 项技能</dd>
     </dl>
     <div class="row spread">${status}<div class="actions">
@@ -73,7 +76,8 @@ function profileCard(profile) {
 }
 
 function clientCard(a) {
-  const { supplier, model, needsModel } = agentSelection({ provider: a.id })
+  const { supplier, model, modelOptions, needsModel } = agentSelection({ provider: a.id })
+  const extra = modelSummary(a.id, modelOptions)
   const attrs = `data-agent="${a.id}"`
   return `<section class="panel agent-panel" aria-label="${esc(a.name)}">
     <div class="row spread"><div class="row">${agentMark(a.id)}<h2>${esc(a.name)}</h2></div>${clientState(a)}</div>
@@ -85,6 +89,7 @@ function clientCard(a) {
     <div class="client-setting"><label for="launch-${a.id}">启动方案</label>
       <select data-launch="${a.id}" id="launch-${a.id}" aria-label="${esc(a.name)} 启动方案" ${a.launches.items.length ? '' : 'disabled'}>${launchOptions(a.launches)}</select>
       ${button('launch-edit', a.launches.items.length ? '管理方案' : '新建方案', a.launches.items.length ? 'settings' : 'plus', 'btn', attrs)}</div>
+    ${extra ? `<small class="model-info">${esc(extra)}</small>` : ''}
     <div class="row spread"><small class="${supplier?.missingKey ? 'danger-text' : ''}">${
       supplier?.missingKey
         ? button('key-edit', '配置缺少的密钥 ' + esc(supplier.keyEnv), '', 'text-btn', `data-name="${esc(supplier.keyEnv)}"`)
@@ -185,7 +190,7 @@ export function renderManager(main, first) {
   }
   const hint = {
     profiles: '配置可跨项目使用，每个项目可以设置一份默认配置。',
-    clients: '默认设置对新对话生效，已有会话沿用原配置。代理配置可以单独指定供应商和启动方案。',
+    clients: '默认设置对新对话生效，已有会话沿用原配置。代理运行本机命令、修改文件时无需确认，可访问的范围取决于后台进程或容器的权限。',
     mcp: '点击客户端名称即可切换默认启用状态。只影响看板发起的调用。',
     skill: '启用后，看板会在调用对应客户端时附加技能指令。',
   }
@@ -251,8 +256,8 @@ export function renderManager(main, first) {
       if (!needle) return true
       const fields = [it.name, it.source, it.description, it.transport, it.keyEnv]
       if (tab === 'profiles') {
-        const { client, supplier, launch, model } = agentSelection(it.value)
-        fields.push(client?.name, supplier?.name, launch?.name, model)
+        const { client, supplier, launch, model, modelOptions } = agentSelection(it.value)
+        fields.push(client?.name, supplier?.name, launch?.name, model, ...Object.values(modelOptions))
       }
       return fields.join(' ').toLowerCase().includes(needle)
     })

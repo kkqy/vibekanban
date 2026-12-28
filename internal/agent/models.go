@@ -58,7 +58,7 @@ func (m *Model) complete() {
 }
 
 func validEffort(value string) bool {
-	return slices.Contains([]string{"", "minimal", "low", "medium", "high", "xhigh"}, value)
+	return slices.Contains([]string{"", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, value)
 }
 
 func (s *Supplier) validateModels() error {

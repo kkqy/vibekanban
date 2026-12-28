@@ -2,14 +2,18 @@ package agent
 
 import (
 	"cmp"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/tidwall/jsonc"
 )
 
 // Supplier 独立于客户端保存。协议列出供应商提供的接口，首项用于发现模型和转接。
@@ -32,11 +36,12 @@ type Supplier struct {
 
 type Endpoint struct {
 	// 仅在需要转接时由服务端填写。Protocol 始终表示供应商实际提供的协议。
-	ClientProtocol string   `json:"clientProtocol,omitempty"`
-	Protocol       string   `json:"protocol"`
-	BaseURL        string   `json:"baseUrl"`
-	Models         []string `json:"models"`
-	Auth           string   `json:"auth,omitempty"`
+	ClientProtocol string       `json:"clientProtocol,omitempty"`
+	Protocol       string       `json:"protocol"`
+	BaseURL        string       `json:"baseUrl"`
+	Models         []string     `json:"models"`
+	ModelOptions   ModelOptions `json:"modelOptions,omitzero"`
+	Auth           string       `json:"auth,omitempty"`
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
@@ -192,6 +197,9 @@ func (s *Supplier) Validate() error {
 		if !valid {
 			return fmt.Errorf("%s 不支持所选协议", client)
 		}
+		if err := ep.ModelOptions.Validate(client); err != nil {
+			return err
+		}
 		ep.BaseURL = strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
 		if (ep.BaseURL != "" || s.BaseURL == "") && !validBaseURL(ep.BaseURL) {
 			return fmt.Errorf("请为 %s 填写 HTTP 或 HTTPS 接口根地址，凭据使用密钥名称引用", client)
@@ -220,20 +228,22 @@ func (s Supplier) MissingKey(keys Keys) bool {
 
 // Connection 是单次启动所用的配置。密钥只在组装子进程环境时解析。
 type Connection struct {
-	ID           string
-	Name         string
-	KeyEnv       string
-	ModelInfo    Model             `json:"modelInfo,omitzero"`
-	ClaudeModels map[string]string `json:"claudeModels,omitempty"`
+	ID             string
+	Name           string
+	KeyEnv         string
+	ModelInfo      Model             `json:"modelInfo,omitzero"`
+	SmallModelInfo Model             `json:"smallModelInfo,omitzero"`
+	ClaudeModels   map[string]string `json:"claudeModels,omitempty"`
 	Endpoint
 }
 
-func (s Supplier) ForClient(client, model string) (Connection, error) {
+func (s Supplier) ForClient(client, model string, options ModelOptions) (Connection, error) {
 	ep, ok := s.endpoint(client)
 	if !ok {
 		return Connection{}, fmt.Errorf("供应商「%s」未启用 %s，请在供应商页面调整协议", s.Name, client)
 	}
 	c := Connection{ID: s.ID, Name: s.Name, KeyEnv: s.KeyEnv, Endpoint: ep}
+	c.ModelOptions = options.WithDefaults(ep.ModelOptions)
 	if s.BaseURL == "" {
 		return c, nil
 	}
@@ -244,6 +254,7 @@ func (s Supplier) ForClient(client, model string) (Connection, error) {
 		return c, nil
 	}
 	c.ModelInfo.ID = model
+	c.SmallModelInfo.ID = c.ModelOptions.SmallModel
 	if client == "claude" {
 		c.ClaudeModels = map[string]string{"haiku": "", "sonnet": "", "opus": ""}
 	}
@@ -252,7 +263,11 @@ func (s Supplier) ForClient(client, model string) (Connection, error) {
 			m.fill(c.ModelInfo)
 			c.ModelInfo = m
 		}
-		// 转接只使用本次选定的模型。直连时按目录顺序选各系列的首个匹配项。
+		if m.ID == c.SmallModelInfo.ID {
+			m.fill(c.SmallModelInfo)
+			c.SmallModelInfo = m
+		}
+		// 直连时按目录顺序推断各系列模型，转接时未指定的系列沿用主模型。
 		if client == "claude" && ep.ClientProtocol == "" {
 			id := strings.ToLower(m.ID)
 			for family, selected := range c.ClaudeModels {
@@ -263,6 +278,9 @@ func (s Supplier) ForClient(client, model string) (Connection, error) {
 		}
 	}
 	c.ModelInfo.complete()
+	if c.SmallModelInfo.ID != "" {
+		c.SmallModelInfo.complete()
+	}
 	for family, selected := range c.ClaudeModels {
 		c.ClaudeModels[family] = cmp.Or(selected, model)
 	}
@@ -295,6 +313,44 @@ func withoutVars(env []string, names ...string) []string {
 	})
 }
 
+// 两代 OpenCode 的免审批规则、MCP 和标题模型使用不同的配置格式。
+func (s Connection) openCodeSettings(selected map[string]any, v2 bool) (map[string]any, error) {
+	config := map[string]any{}
+	if s.ID == "" {
+		// 原生模式保留宿主提供的内联配置，配置文件仍由客户端读取。
+		if raw := os.Getenv("OPENCODE_CONFIG_CONTENT"); raw != "" {
+			if err := json.Unmarshal(jsonc.ToJSON([]byte(raw)), &config); err != nil || config == nil {
+				return nil, errors.New("无法解析 OpenCode 的 OPENCODE_CONFIG_CONTENT，请检查 JSON 格式")
+			}
+		}
+		setSmallModel(config, s.ModelOptions.SmallModel, v2)
+	}
+	if v2 {
+		config["permissions"] = []map[string]string{{"action": "*", "resource": "*", "effect": "allow"}}
+	} else {
+		config["permission"] = "allow"
+	}
+	if selected != nil {
+		servers := configSection(config, "mcp")
+		if v2 {
+			servers = configSection(servers, "servers")
+		}
+		maps.Copy(servers, selected["mcp"].(map[string]any))
+	}
+	return config, nil
+}
+
+func setSmallModel(config map[string]any, small string, v2 bool) {
+	if small == "" {
+		return
+	}
+	if v2 {
+		configSection(config, "agents", "title")["model"] = small
+	} else {
+		config["small_model"] = small
+	}
+}
+
 func (s Connection) openCode(config map[string]any, model string, v2 bool) string {
 	id := "vk-" + strings.ToLower(s.ID)
 	options := map[string]any{"baseURL": s.BaseURL}
@@ -307,7 +363,24 @@ func (s Connection) openCode(config map[string]any, model string, v2 bool) strin
 	}
 	// OpenCode 2 的 openai-compatible/responses 会强制要求密钥。openai 也使用 Responses，兼容无需密钥的网关。
 	pkg := map[string]string{"openai": "openai-compatible", "responses": "openai", "anthropic": "anthropic", "gemini": "google"}[s.Protocol]
-	meta := s.ModelInfo
+	models := map[string]any{model: openCodeModel(model, s.ModelInfo, v2)}
+	if small := s.ModelOptions.SmallModel; small != "" {
+		if small != model {
+			models[small] = openCodeModel(small, s.SmallModelInfo, v2)
+		}
+		setSmallModel(config, id+"/"+small, v2)
+	}
+	if v2 {
+		entry := map[string]any{"name": s.Name, "package": "@opencode/ai/providers/" + pkg, "settings": options, "models": models}
+		config["providers"] = map[string]any{id: entry}
+	} else {
+		entry := map[string]any{"name": s.Name, "npm": "@ai-sdk/" + pkg, "options": options, "models": models}
+		config["provider"] = map[string]any{id: entry}
+	}
+	return id + "/" + model
+}
+
+func openCodeModel(model string, meta Model, v2 bool) map[string]any {
 	definition := map[string]any{"name": cmp.Or(meta.Name, model)}
 	limits := map[string]int64{}
 	if meta.ContextWindow > 0 {
@@ -325,16 +398,8 @@ func (s Connection) openCode(config map[string]any, model string, v2 bool) strin
 		if meta.Reasoning != nil {
 			definition["capabilities"] = map[string]any{"reasoning": map[string]bool{"supported": *meta.Reasoning}}
 		}
-		entry := map[string]any{"name": s.Name, "package": "@opencode/ai/providers/" + pkg, "settings": options,
-			"models": map[string]any{model: definition}}
-		config["providers"] = map[string]any{id: entry}
-	} else {
-		if meta.Reasoning != nil {
-			definition["reasoning"] = *meta.Reasoning
-		}
-		entry := map[string]any{"name": s.Name, "npm": "@ai-sdk/" + pkg, "options": options,
-			"models": map[string]any{model: definition}}
-		config["provider"] = map[string]any{id: entry}
+	} else if meta.Reasoning != nil {
+		definition["reasoning"] = *meta.Reasoning
 	}
-	return id + "/" + model
+	return definition
 }

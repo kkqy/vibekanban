@@ -409,12 +409,23 @@ func assignValue(p *bp.Plan, v bp.Variable, current any, path []string, value an
 	// 初始值、分支副本和历史步骤可能共用原对象，只复制被更新的字段路径。
 	result := maps.Clone(current.(object))
 	parent := result
-	for _, key := range path[:len(path)-1] {
+	parentPath, field := path[:len(path)-1], path[len(path)-1]
+	for _, key := range parentPath {
 		child := maps.Clone(parent[key].(object))
 		parent[key] = child
 		parent = child
 	}
-	parent[path[len(path)-1]] = value
+	if field == "provider" {
+		parentType, _ := p.Catalog.FieldType(v.Type, parentPath, true)
+		if (parentType == "agent" || parentType == "struct:agent") && parent[field] != value {
+			// 专用选项和具名启动方案只属于原客户端，原生模式可跨客户端保留。
+			delete(parent, "modelOptions")
+			if id := bp.Text(parent["launchId"]); id != "" && id != "native" {
+				delete(parent, "launchId")
+			}
+		}
+	}
+	parent[field] = value
 	return result, nil
 }
 

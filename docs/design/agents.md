@@ -6,8 +6,8 @@
 
 看板负责选择外部客户端、准备本次输入、调度进程并记录执行结果。配置时可以查询模型目录。登录、推理请求、工具使用、上下文保留和压缩由客户端负责。
 
-- [供应商](../../internal/agent/supplier.go)保存统一地址、协议、密钥引用、默认模型、客户端例外和模型目录。`clients` 根据协议和例外生成，按客户端 ID 返回 `protocol, baseUrl, models, auth`。未保存统一地址的旧记录继续按原 `clients` 读取。`provider` 表示启动哪个客户端，`supplierId` 表示访问哪家服务。
-- [启动方案](../../internal/agent/launch.go)用 `id, name, executable, config, model` 描述一种启动方式。程序路径留空时优先使用看板安装的版本，找不到时按 `PATH` 查找。原生配置仅保存名称或路径，当前选择由客户端各自的 `activeId` 表示，空值恢复默认。
+- [供应商](../../internal/agent/supplier.go)保存统一地址、协议、密钥引用、默认模型、客户端例外和模型目录。`clients` 根据协议和例外生成，按客户端 ID 返回 `protocol, baseUrl, models, auth, modelOptions`。未保存统一地址的旧记录继续按原 `clients` 读取。`provider` 表示启动哪个客户端，`supplierId` 表示访问哪家服务。
+- [启动方案](../../internal/agent/launch.go)用 `id, name, executable, config, model, modelOptions` 描述一种启动方式。程序路径留空时优先使用看板安装的版本，找不到时按 `PATH` 查找。原生配置仅保存名称或路径，当前选择由客户端各自的 `activeId` 表示，空值恢复默认。
 - [方案存取](../../internal/board/launches.go)按客户端保存完整列表。`PUT /api/v1/providers/{providerId}/launches` 一次提交列表和当前选择。所有项目共享，代理配置可以固定使用其中一种。已开始的进程保留原参数。检测只检查程序是否可执行、配置路径是否存在且类型匹配。配置名称、登录、模型和工具可用性由客户端实际执行时确认。
 - [代理配置](../../internal/board/projects.go)维护用于工作的命名配置。保存新的配置及切换项目默认时只接受外部代理。旧配置保留 ID 和历史，替换其中的代理类型后原引用继续生效。旧固定值要由用户明确更换，执行时不会自动转给其他客户端。
 
@@ -27,7 +27,7 @@
 
 只访问已保存的地址，不跟随重定向。整次请求限时 15 秒，所有页面的响应体合计上限 4 MiB，错误只返回摘要。按 ID 去重，跳过已知的非对话模型。`catalog` 由服务端刷新，`models` 保存手动字段。读取时用[参数合并逻辑](../../internal/agent/models.go)依次采用手工配置、网关返回值和内置数据。未知值不写入客户端配置。修改手工参数不再请求目录。
 
-参考 [CC Switch 统一供应商](https://github.com/farion1231/cc-switch/blob/main/src/components/universal/UniversalProviderFormModal.tsx)和[模型元数据](https://github.com/farion1231/cc-switch/blob/main/src/lib/modelsDev.ts)。内置参数由 [models.dev](https://github.com/anomalyco/models.dev) 的公开数据生成，随程序分发[许可](../../web/vendor/models-dev.LICENSE.txt)。维护时从 [api.json](https://models.dev/api.json) 下载到 `.tmp/models-dev.json`，执行 `node tools/model-catalog.mjs .tmp/models-dev.json`。运行时不依赖该站点。
+统一供应商和模型元数据参考 [CC Switch](https://github.com/farion1231/cc-switch/blob/main/src/components/universal/UniversalProviderFormModal.tsx) 的[参数处理](https://github.com/farion1231/cc-switch/blob/main/src/lib/modelsDev.ts)，按客户端分别设置模型的做法参考 [AI Toolbox](https://github.com/coulsontl/ai-toolbox)。内置参数由 [models.dev](https://github.com/anomalyco/models.dev) 的公开数据生成，随程序分发[许可](../../web/vendor/models-dev.LICENSE.txt)。维护时从 [api.json](https://models.dev/api.json) 下载到 `.tmp/models-dev.json`，执行 `node tools/model-catalog.mjs .tmp/models-dev.json`。运行时不依赖该站点。
 
 `POST /api/v1/suppliers/{supplierId}/apply` 在一个事务内写入所选客户端的默认值和代理配置的引用。`model` 缺省保留原值，空字符串清空配置中的模型，其余值固定模型。任一目标不兼容时整批回滚。`PUT /api/v1/providers/{providerId}/supplier` 仍可单独切换客户端，置空恢复原生配置。
 
@@ -43,6 +43,8 @@
 
 [启动客户端](../../internal/agent/cli.go)时为本次调用创建[本机接口](../../internal/agent/relay.go)，监听 `127.0.0.1` 的随机端口。客户端只拿到本次地址和临时凭据，供应商密钥仅用于请求已选定的上游。转接只开放对应的生成接口，使用保存的地址、协议和选定模型，不跟随重定向，不记录 HTTP 正文。客户端退出或任务取消时关闭监听及未完成的请求。后续轮次仍由客户端根据原生会话标识加载上下文、调用工具和决定何时结束。
 
+转接默认使用主模型。Claude Code 请求体中的 `model` 匹配本次明确指定的系列、子代理或备用模型时，转发对应模型。Gemini CLI 从生成请求路径识别代码库调查模型，`inherit` 沿用主模型。客户端请求其他模型时仍使用主模型。上游的请求路径和请求体共用此次选择。
+
 [协议转换](../../internal/agent/wire/wire.go)只复用 [CLIProxyAPI v6.10.9 的内置转换器](https://github.com/router-for-me/CLIProxyAPI/tree/v6.10.9/sdk/translator/builtin)，[MIT 许可](../../web/vendor/CLIProxyAPI.LICENSE.txt)随程序分发。运行时不启动该项目的代理服务、账号管理或模型目录更新。普通请求返回 JSON，流式请求按 SSE 事件即时回写，单次请求内保留文本和工具参数的增量状态，处理结束事件与用量。Gemini 省略调用 ID 时，按函数名与调用顺序关联结果。
 
 跨协议优先支持文本和普通函数工具。协议之间没有对应字段的功能可能丢失，例如 Codex 的工具命名空间、供应商托管搜索、专有推理选项及缓存控制。转接不提供独立的计数、文件上传或服务端会话接口。依赖这些能力时应使用原生接口。上游还需支持所选模型的工具调用和请求的流式模式。
@@ -55,6 +57,7 @@
 {
   "provider": "codex",
   "model": "",
+  "modelOptions": {"reasoningEffort": "high"},
   "instructions": "先列出影响范围，再给出审查结论。",
   "mcpIds": ["mcp:docs"],
   "skillIds": ["skill:review"]
@@ -66,6 +69,7 @@
 | `agent` | 先取连线值，再取引脚默认。新节点跟随项目，可指定命名配置 | 来源、当时的名称与完整代理值 |
 | `supplierId`、`launchId` | 两者独立选择。省略或空字符串跟随该客户端当前默认值，`native` 固定原生配置或自动查找程序，其他 ID 固定引用对应记录 | 供应商 ID、名称、协议与地址，启动方案内容和实际程序路径 |
 | `model` | 节点 → 代理值 → 启动方案 → 供应商的客户端例外 → 供应商默认或按协议匹配的模型 → 客户端默认模型。代理变量写入 `""` 会清空其配置模型 | 节点指定、最终请求、实际报告模型分开。未报告不推断 |
+| [`modelOptions`](../../internal/agent/model_options.go) | 按客户端分别校验，每个字段依次取代理值、启动方案、供应商客户端例外中的首个非空值 | `effectiveModelOptions` 记录传给客户端的参数，包含自动补全的 Codex 推理强度和 Claude Code 系列模型 |
 | `instructions` | 取本次代理值提供的指令 | 当次输入 |
 | `mcpIds`、`skillIds` | 两项分别处理。未提供时按代理配置合并，`mcpOnly`、`skillOnly` 为真时忽略相应客户端默认。显式列表整体替换，`[]` 只清空对应一项 | 继承或覆盖、当时选中的名称、ID 和来源 |
 | `prompt` | 连线提供完整文本时直接使用，否则展开 `config.template` | 本次请求的提示词与实际引用字段 |
@@ -73,7 +77,9 @@
 | `timeout` | 单次调用的秒数。0 或省略沿用全局调用时限 | 实际调用时限 |
 | `session` | 只用于「继续会话」。按项目读取首轮绑定，本轮只接受提示词、具名输入输出和超时设置 | 内部会话引用与实际使用的配置 |
 
-每次新对话都重新取参。续接保留首轮确定的客户端、可执行程序、启动方案、供应商、请求模型、工作目录和扩展 ID。启动时读取配置文件、当前密钥和选定的扩展条目。常量跟随图版本，变量读取取实时值，赋值动作的输出取该步骤完整快照。详见[切换模型样例](examples/review-agent.json)。
+蓝图单独写入代理变量的 `provider` 时，仅在客户端改变后清空该代理的 `modelOptions` 并解除原客户端的具名启动方案。嵌套代理也遵循此规则。原生选择 `launchId: "native"`、供应商、主模型等通用设置保留。
+
+每次新对话都重新取参。续接保留首轮确定的客户端、可执行程序、启动方案、供应商、主模型、模型选项、工作目录和扩展 ID。「获取会话代理」只带出合并后的显式模型选项，自动推导的参数在新对话中重新计算。启动时读取配置文件、当前密钥和选定的扩展条目。常量跟随图版本，变量读取实时值，赋值动作的输出取该步骤完整快照。详见[切换模型样例](examples/review-agent.json)。
 
 ## 执行接口和调用记录
 
@@ -100,7 +106,14 @@
 
 ### 客户端原生配置
 
-新会话确定模型后，只将该模型的有效参数和必要的模型映射存入会话绑定。Codex 通过 `-c` 传入 `model_context_window` 和 `model_reasoning_effort`。Claude Code 按目录选择 Haiku、Sonnet、Opus，缺少的系列使用当前模型，按需设置 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 和 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`。Gemini CLI 使用 `--model`。OpenCode 1.x 在上下文和最大输出均已知时传入 `limit`，推理能力使用 `reasoning`。2.x 的[模型配置](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/config/provider.ts)可单独指定两项限制和 `capabilities.reasoning.supported`。
+各客户端用 `--model` 接收主模型。首轮和续接均按[免审批模式](../configuration.md#执行权限)启动，代理可以修改运行账户有权写入的工作目录外文件。Linux 和 macOS 上 Claude Code 要求以非 root 用户运行。
+
+| 客户端 | `modelOptions` 的落点 |
+| --- | --- |
+| Codex | `reasoningEffort` 优先于模型目录中的推理强度，经 `-c model_reasoning_effort=…` 传入。可选 `minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra`，具体支持范围取决于客户端和模型。供应商提供上下文窗口时还设置 `model_context_window` |
+| Claude Code | `haikuModel`、`sonnetModel`、`opusModel` 分别覆盖 `ANTHROPIC_DEFAULT_*_MODEL`。未填时，直连按目录匹配系列，缺少或转接时沿用主模型。`subagentModel` 设置 `CLAUDE_CODE_SUBAGENT_MODEL`，`fallbackModel` 通过 `--fallback-model` 传入。已知限制传给 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 和 `CLAUDE_CODE_MAX_OUTPUT_TOKENS` |
+| Gemini CLI | 指定供应商后，将 `investigatorModel` 合并到 `agents.overrides.codebase_investigator.modelConfig.model`。使用原生接入时忽略该字段，避免为此切换登录和历史目录 |
+| OpenCode | `smallModel` 在 1.x 设置 `small_model`，2.x 设置 `agents.title.model`。指定供应商时为主模型和轻量模型分别提供目录参数。1.x 要求上下文和最大输出同时存在才传 `limit`，推理能力使用 `reasoning`。2.x 的[模型配置](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/config/provider.ts)可单独指定两项限制和 `capabilities.reasoning.supported` |
 
 | 接入 | 启动方案、供应商与扩展 |
 | --- | --- |

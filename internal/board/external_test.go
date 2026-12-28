@@ -71,13 +71,20 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 		t.Fatal(err)
 	}
 	pr := must(profile(b.db, p.DefaultProfileID))
-	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: "base", Items: []agent.Launch{{ID: "base", Name: "通用", Model: "启动方案"}}}))
+	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: "base", Items: []agent.Launch{{
+		ID: "base", Name: "通用", Model: "启动方案",
+		ModelOptions: agent.ModelOptions{HaikuModel: "启动快", SonnetModel: "启动中"},
+	}}}))
 	supplier := must(b.SaveSupplier("", agent.Supplier{
 		Name: "团队", BaseURL: "https://team.example", Protocols: []string{"openai"},
 		Models: []agent.Model{{ID: "基础", ContextWindow: 32000}, {ID: "指定", ContextWindow: 100000}},
+		Overrides: map[string]agent.Endpoint{"claude": {
+			Protocol: "openai", ModelOptions: agent.ModelOptions{HaikuModel: "接入快", SonnetModel: "接入中", SubagentModel: "接入助手"},
+		}},
 	}))
 	pr.Value["supplierId"] = supplier.ID
 	pr.Value["model"] = "基础"
+	pr.Value["modelOptions"] = object{"haikuModel": "自选"}
 	pr.Value["mcpIds"] = []any{"mcp:first"}
 	pr.Value["skillIds"] = []any{"skill:first"}
 	must(b.SaveProfile(pr.ID, pr))
@@ -101,7 +108,8 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
  {"kind":"exec","from":["fresh","next"],"to":["missing","in"]}]}`)
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
 	first := runner.next(t)
-	if first.Model != "指定" || first.Supplier.ModelInfo.ContextWindow != 100000 || len(first.Extensions) != 2 {
+	options := agent.ModelOptions{HaikuModel: "自选", SonnetModel: "启动中", SubagentModel: "接入助手"}
+	if first.Model != "指定" || first.Supplier.ModelOptions != options || first.Supplier.ModelInfo.ContextWindow != 100000 || len(first.Extensions) != 2 {
 		t.Fatal(first.Request)
 	}
 	read, unsubscribe := b.Subscribe()
@@ -114,10 +122,12 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	}
 	must(b.SaveSupplierModels(supplier.ID, "", []agent.Model{{ID: "指定", ContextWindow: 200000}, {ID: "更新后", ContextWindow: 160000}}))
 	pr.Value["model"] = "更新后"
+	delete(pr.Value, "modelOptions")
 	must(b.SaveProfile(pr.ID, pr))
 	first.reply <- "第一轮回复"
 	second := runner.next(t)
 	if second.Prompt != "第二轮" || second.Model != "更新后" || second.Supplier.ModelInfo.ContextWindow != 160000 ||
+		second.Supplier.ModelOptions.HaikuModel != "启动快" ||
 		len(second.Extensions) != 1 || second.Extensions[0].Kind != "mcp" {
 		t.Fatal(second.Request)
 	}
@@ -129,6 +139,7 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	third.reply <- "第三轮回复"
 	resumed := runner.next(t)
 	if first.SessionID != "" || second.SessionID != "" || third.SessionID != "" || resumed.SessionID == "" ||
+		resumed.Supplier.ModelOptions != options ||
 		resumed.Supplier.ModelInfo.ContextWindow != 100000 || resumed.Supplier.ClientProtocol != "anthropic" ||
 		resumed.SessionDir != first.SessionDir || resumed.Model != first.Model || len(resumed.Extensions) != 2 || resumed.Prompt != "接着第一轮" {
 		t.Fatal("只应接续第一轮并使用当时的配置", resumed.Request)
@@ -136,7 +147,7 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	resumed.reply <- "已继续"
 	fresh := runner.next(t)
 	if fresh.SessionID != "" || fresh.SessionDir == first.SessionDir || fresh.Model != first.Model || len(fresh.Extensions) != 2 ||
-		fresh.Supplier.ModelInfo.ContextWindow != 200000 {
+		fresh.Supplier.ModelOptions != options || fresh.Supplier.ModelInfo.ContextWindow != 200000 {
 		t.Fatal("从会话提取代理后应开启独立对话", fresh.Request)
 	}
 	fresh.reply <- "已审查"
@@ -155,7 +166,10 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	if upstream["clientProtocol"] != "anthropic" || upstream["protocol"] != "openai" || upstream["baseUrl"] != "https://team.example/v1" {
 		t.Fatal("转接快照应保留实际供应商地址和转换方向", upstream)
 	}
-	if req["effectiveModel"] != "指定" || req["agent"].(object)["model"] != "基础" || req["prompt"] != "第一轮" || req["source"] != "project" {
+	effective := options
+	effective.OpusModel = "指定" // 转接时未指定的系列自动使用主模型，只应出现在生效设置中。
+	if req["effectiveModel"] != "指定" || bp.Decode[agent.ModelOptions](req["effectiveModelOptions"]) != effective ||
+		req["agent"].(object)["model"] != "基础" || req["prompt"] != "第一轮" || req["source"] != "project" {
 		t.Fatal(data)
 	}
 }
@@ -168,8 +182,8 @@ func TestSwitchLaunchDuringParallelCalls(t *testing.T) {
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"检查项目"}}}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
 	set := agent.LaunchSet{Items: []agent.Launch{
-		{ID: "dev", Name: "开发", Model: "model-1"},
-		{ID: "review", Name: "审查", Model: "model-2"},
+		{ID: "dev", Name: "开发", Model: "model-1", ModelOptions: agent.ModelOptions{SubagentModel: "dev-helper"}},
+		{ID: "review", Name: "审查", Model: "model-2", ModelOptions: agent.ModelOptions{FallbackModel: "backup"}},
 	}}
 	var pending []invocation
 	var runs []string
@@ -178,7 +192,7 @@ func TestSwitchLaunchDuringParallelCalls(t *testing.T) {
 		must(b.SaveLaunches("claude", set))
 		runs = append(runs, must(b.Trigger(op.ID, 0, nil)).RunIDs[0])
 		call := runner.next(t)
-		if call.Launch != item || call.Model != item.Model {
+		if call.Launch != item || call.Model != item.Model || call.Supplier.ModelOptions != item.ModelOptions {
 			t.Fatal(call.Request)
 		}
 		pending = append(pending, call)
@@ -193,7 +207,8 @@ func TestSwitchLaunchDuringParallelCalls(t *testing.T) {
 		step := must(b.RunDetail(id))["steps"].([]Step)[1]
 		record := bp.Decode[object](must(b.StepDetail(id, step.ID))["call"])
 		req := record["requested"].(object)
-		if bp.Decode[agent.Launch](req["launch"]) != set.Items[i] || req["effectiveModel"] != set.Items[i].Model {
+		if bp.Decode[agent.Launch](req["launch"]) != set.Items[i] || req["effectiveModel"] != set.Items[i].Model ||
+			bp.Decode[agent.ModelOptions](req["effectiveModelOptions"]) != set.Items[i].ModelOptions {
 			t.Fatal(req)
 		}
 	}

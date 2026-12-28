@@ -14,6 +14,7 @@ import {
   toast,
   uid,
 } from './ui.js'
+import { effortLabel, modelFields, modelOptions, readModelFields } from './model-options.js'
 import { routeLabel } from './supplier-forms.js'
 
 const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', agent: '代理', session: '会话' }
@@ -128,16 +129,72 @@ export function agentSelection(value) {
   const endpoint = supplier?.clients[value.provider]
   const model = value.model || launch?.model || endpoint?.models?.[0]
   const needsModel = !model && !!endpoint && (value.provider === 'opencode' || !!endpoint.clientProtocol)
-  return { client, supplier, endpoint, launch, model, needsModel }
+  const options = value.provider === 'gemini' && !endpoint
+    ? {}
+    : modelOptions(value.provider, value.modelOptions, launch?.modelOptions, endpoint?.modelOptions)
+  return { client, supplier, endpoint, launch, model, modelOptions: options, needsModel }
 }
 
-// 仅在编辑模型时生成候选。按启动方案、客户端、供应商排序，补充参数时保留位置。
-export function agentModels({ launch, endpoint, supplier }) {
+// 编辑时按当前主模型、启动方案、客户端和供应商排序，补充参数时保留位置。
+export function agentModels({ model, launch, endpoint, supplier }) {
   const models = new Map()
+  if (model) models.set(model, undefined)
   if (launch?.model) models.set(launch.model, undefined)
   for (const id of endpoint?.models || []) models.set(id, undefined)
   for (const m of supplier?.catalog || []) models.set(m.id, m)
   return models
+}
+
+// 每个编辑器只保留当前供应商目录。加载期间切换启动方案时，按最新选择更新提示。
+export function modelSuggestions() {
+  let catalogSupplier, current
+  return function show(host, selection) {
+    current = { host, selection }
+    const { supplier, endpoint, model, modelOptions, client, needsModel } = selection
+    if (catalogSupplier?.id !== supplier?.id) {
+      catalogSupplier = supplier
+      if (supplier && !supplier.catalog) {
+        request('suppliers/' + supplier.id).then((detail) => {
+          if (catalogSupplier !== supplier) return
+          catalogSupplier = detail
+          show(current.host, current.selection)
+        }, (err) => {
+          if (catalogSupplier === supplier) toast(err.message, true)
+        })
+      }
+    }
+    const catalog = agentModels({ ...selection, supplier: catalogSupplier })
+    host.querySelector('datalist').innerHTML = Array.from(catalog, ([id, m]) => option(id, m?.name || id)).join('')
+    const field = host.querySelector('input')
+    field.placeholder = model ? '留空使用 ' + model : needsModel ? '使用前需指定模型' : '留空使用客户端默认模型'
+    const info = host.querySelector('.model-info')
+    for (const control of host.querySelectorAll('input[data-model-option]')) {
+      const inherited = modelOptions[control.name]
+      control.placeholder = control.name === 'investigatorModel' && inherited === 'inherit'
+        ? '跟随主模型'
+        : inherited ? '跟随 ' + inherited : '自动'
+    }
+    const effort = host.querySelector('[name=reasoningEffort]')
+    field.oninput = () => {
+      const m = catalog.get(field.value.trim() || model)
+      const details = []
+      if (endpoint?.clientProtocol) details.push(routeLabel(endpoint))
+      if (m?.contextWindow) details.push('上下文 ' + m.contextWindow.toLocaleString('zh-CN'))
+      if (m?.maxOutputTokens) details.push('最大输出 ' + m.maxOutputTokens.toLocaleString('zh-CN'))
+      const inherited = modelOptions.reasoningEffort || m?.reasoningEffort
+      if (effort) {
+        const source = selection.launch?.modelOptions?.reasoningEffort ? '启动方案'
+          : modelOptions.reasoningEffort ? '供应商' : m?.reasoningEffort ? '模型目录' : '客户端'
+        effort.options[0].textContent = '跟随' + source + (inherited ? ' · ' + effortLabel(inherited) : '')
+      } else if (client?.id === 'codex' && inherited) details.push('推理强度 ' + effortLabel(inherited))
+      if (m?.reasoning) details.push('支持推理')
+      if (client?.id === 'gemini' && !supplier) details.push('当前调查模型由 Gemini CLI 原生设置管理')
+      if (client?.id === 'opencode') details.push(supplier ? '直接填写供应商模型 ID' : '原生模型使用 provider/model 格式')
+      info.hidden = !details.length
+      info.textContent = details.join(' · ')
+    }
+    field.oninput()
+  }
 }
 
 export const supplierOptions = (client, selected) =>
@@ -150,7 +207,6 @@ export const supplierOptions = (client, selected) =>
 export function agentFields(initial = {}, managed = false) {
   const el = box()
   const provider = initial.provider || S.providers.find((p) => p.available)?.id || 'codex'
-  const list = uid()
   const retired = provider === 'api'
   el.innerHTML =
     (retired ? '<p class="hint">原 API 代理已停用。请选择外部代理，并检查原模型名称是否适用。</p>' : '') +
@@ -162,8 +218,7 @@ export function agentFields(initial = {}, managed = false) {
       'required'
     ) +
     (managed ? '<div class="profile-links two-col"></div><small class="profile-note" hidden></small>' : '') +
-    input('model', '模型', initial.model, `placeholder="留空使用代理默认模型" list="${list}"`) +
-    `<datalist id="${list}"></datalist><small class="model-info" hidden></small>` +
+    '<div class="model-editor stack"></div>' +
     area(
       'instructions',
       '常用指令',
@@ -202,41 +257,15 @@ export function agentFields(initial = {}, managed = false) {
     }
     return settings
   }
-  // 表单只保留当前供应商的详情，切换启动方案或扩展时复用已取到的模型。
-  let catalogSupplier
+  const models = el.querySelector('.model-editor')
+  const suggest = modelSuggestions()
   function preview() {
     const settings = links()
     const selection = agentSelection({ provider: sel.value, ...settings })
-    const { supplier, endpoint, model, needsModel } = selection
-    if (catalogSupplier?.id !== supplier?.id) {
-      catalogSupplier = supplier
-      if (supplier && !supplier.catalog) {
-        request('suppliers/' + supplier.id).then((detail) => {
-          if (catalogSupplier !== supplier) return
-          catalogSupplier = detail
-          preview()
-        }, (err) => {
-          if (catalogSupplier === supplier) toast(err.message, true)
-        })
-      }
-    }
-    const catalog = agentModels({ ...selection, supplier: catalogSupplier })
-    el.querySelector('datalist').innerHTML = Array.from(catalog, ([id, m]) => option(id, m?.name || id)).join('')
-    const field = el.querySelector('input[name=model]')
-    field.placeholder = model ? '留空使用 ' + model : needsModel ? '使用前需指定模型' : '留空使用客户端默认模型'
-    const info = el.querySelector('.model-info')
-    field.oninput = () => {
-      const m = catalog.get(field.value.trim() || model)
-      const details = []
-      if (endpoint?.clientProtocol) details.push(routeLabel(endpoint))
-      if (m?.contextWindow) details.push('上下文 ' + m.contextWindow.toLocaleString('zh-CN'))
-      if (m?.maxOutputTokens) details.push('最大输出 ' + m.maxOutputTokens.toLocaleString('zh-CN'))
-      if (m?.reasoningEffort && sel.value === 'codex') details.push('推理强度 ' + m.reasoningEffort)
-      else if (m?.reasoning) details.push('支持推理')
-      info.hidden = !details.length
-      info.textContent = details.join(' · ')
-    }
-    field.oninput()
+    const { supplier } = selection
+    const investigator = models.querySelector('[name=investigatorModel]')
+    if (investigator) investigator.closest('.field').hidden = settings.supplierId === 'native'
+    suggest(models, selection)
     if (!managed) return
     const note = el.querySelector('.profile-note')
     note.hidden = !supplier?.missingKey
@@ -250,11 +279,17 @@ export function agentFields(initial = {}, managed = false) {
       hint.textContent = '客户端已启用 ' + auto.map((e) => e.name).join('、') + '，无需重复勾选。'
     }
   }
+  // 同一表单来回切换客户端时，模型和接入选择各自保留，只提交当前客户端的值。
+  const drafts = new Map([[provider, initial]])
+  let previous
   function clientChanged() {
+    if (previous) drafts.set(previous, { ...readModelFields(models), ...links() })
+    previous = sel.value
+    const saved = drafts.get(sel.value) || (retired ? { model: initial.model } : {})
     const a = byID(S.providers, sel.value)
+    models.innerHTML = modelFields(sel.value, saved)
     if (managed) {
       const defaults = agentSelection({ provider: sel.value })
-      const saved = sel.value === provider ? initial : {}
       const supplier =
         option('', '跟随默认 · ' + (defaults.supplier?.name || '原生配置'), saved.supplierId) +
         option('native', '固定使用原生配置', saved.supplierId) +
@@ -291,7 +326,7 @@ export function agentFields(initial = {}, managed = false) {
   el.read = () => ({
     provider: sel.value,
     ...links(),
-    model: el.querySelector('input[name=model]').value.trim(),
+    ...readModelFields(models),
     instructions: el.querySelector('textarea').value,
     mcpIds: choices.mcp.read(),
     skillIds: choices.skill.read(),

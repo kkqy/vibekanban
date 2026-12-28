@@ -147,6 +147,43 @@ esac
 	}
 }
 
+func TestOpenCodeKeepsNativeInlineSettings(t *testing.T) {
+	dir := t.TempDir()
+	exe := shellClient(t, dir, "client", `#!/bin/sh
+set -eu
+if [ "$1" = "--version" ]; then echo "2.6.7"; exit; fi
+test "$OPENCODE_CONFIG" = "$PWD/native.jsonc"
+printf '%s\n' "$OPENCODE_CONFIG_CONTENT"
+`)
+	t.Setenv("OPENCODE_CONFIG", filepath.Join(dir, "native.jsonc"))
+	t.Setenv("OPENCODE_CONFIG_CONTENT", `{
+		// 由宿主提供
+		"model":"native/main","providers":{"native":{"name":"team"}},
+		"agents":{"title":{"model":"native/old","temperature":0.3},"worker":{"model":"native/worker"}},
+		"mcp":{"servers":{"docs":{"type":"local","command":["native-tool"]}}}
+	}`)
+	req := Request{Agent: "opencode", Dir: dir, Launch: Launch{Executable: exe}}
+	for _, extra := range []bool{false, true} {
+		want := []string{"native/main", `"name":"team"`, "native/worker", "native-tool", `"temperature":0.3`, `"effect":"allow"`}
+		if extra {
+			req.Supplier.ModelOptions.SmallModel = "native/fast"
+			req.Extensions = []Extension{{Summary: Summary{Kind: "mcp"}, Server: Server{Name: "board", Transport: "stdio", Command: "board-tool"}}}
+			want = append(want, "native/fast", "board-tool")
+		} else {
+			want = append(want, "native/old")
+		}
+		out, err := (Runner{TempDir: dir}).Run(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range want {
+			if !strings.Contains(out.Text, field) {
+				t.Fatalf("合并后缺少 %q，收到 %s", field, out.Text)
+			}
+		}
+	}
+}
+
 func TestCLIUsesProjectAndPerCallExtensions(t *testing.T) {
 	bin, project, configs := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -165,7 +202,7 @@ case "$0" in
   */codex) printf '%s\n' "$@" > servers.txt ;;
   */claude) while [ "$1" != "--mcp-config" ]; do shift; done; cat "$2" > servers.txt ;;
   */gemini) cat "$GEMINI_CLI_HOME/.gemini/settings.json" > servers.txt ;;
-  */opencode) cat "$OPENCODE_CONFIG" > servers.txt ;;
+  */opencode) printf '%s\n' "$OPENCODE_CONFIG_CONTENT" > servers.txt ;;
 esac
 echo '{"ok":true}'
 `
@@ -219,8 +256,10 @@ set -e
 if [ "$1" = "--version" ]; then echo "$CLIENT_VERSION"; exit; fi
 printf '%s\n' "$@"
 case "$1" in
-  exec) test "$VK_SUPPLIER_KEY" = "$TEAM_KEY" ;;
+  exec) test "$VK_SUPPLIER_KEY" = "$TEAM_KEY"
+      case "$*" in *"model_reasoning_effort=high"*) exit 4 ;; *"model_reasoning_effort=low"*) ;; *) exit 5 ;; esac ;;
   -p) test -z "$CLAUDE_CODE_USE_VERTEX"; test "$CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" = 1; echo "$ANTHROPIC_BASE_URL"
+      test "$ANTHROPIC_DEFAULT_HAIKU_MODEL $ANTHROPIC_DEFAULT_SONNET_MODEL" = "explicit auto-sonnet"
       if [ "$CLAUDE_AUTH" = bearer ]; then
         test "$ANTHROPIC_AUTH_TOKEN" = "$TEAM_KEY" && test -z "$ANTHROPIC_API_KEY" || exit 2
       else
@@ -229,7 +268,8 @@ case "$1" in
   --approval-mode) if [ "$TEST_GATEWAY" = yes ]; then test -z "$GEMINI_API_KEY"; else test "$GEMINI_API_KEY" = "$TEAM_KEY"; fi
       test -z "$GOOGLE_GENAI_USE_VERTEXAI"
       echo "$GOOGLE_GEMINI_BASE_URL"; cat "$GEMINI_CLI_HOME/.gemini/settings.json" ;;
-  run) test "$VK_SUPPLIER_KEY" = "$TEAM_KEY"; echo "$OPENCODE_CONFIG_CONTENT" ;;
+  run) test "$VK_SUPPLIER_KEY" = "$TEAM_KEY"; echo "$OPENCODE_CONFIG_CONTENT"
+      case "$CLIENT_VERSION $*" in "1."*"--auto"*) exit 6 ;; esac ;;
 esac
 `
 	exe := shellClient(t, dir, "client", script)
@@ -250,8 +290,8 @@ esac
 		{"claude", "anthropic", "api-key", "", []string{"--mcp-config", "mcp__docs"}},
 		{"gemini", "gemini", "", "", []string{"gemini-api-key", `"useExternal":false`, "test-tool"}},
 		{"gemini", "gemini", "gateway", "", []string{`"selectedType":"gateway"`, `"useExternal":true`, "test-tool"}},
-		{"opencode", "openai", "", "1.3.0", []string{`"provider":`, "@ai-sdk/openai-compatible", "vk-team/base-model", "test-tool", "{env:VK_SUPPLIER_KEY}"}},
-		{"opencode", "responses", "", "opencode v2.6.7", []string{"--standalone", `"providers":`, `"package":"@opencode/ai/providers/openai"`, "vk-team/base-model", `"mcp":{"servers":`, "test-tool", "{env:VK_SUPPLIER_KEY}"}},
+		{"opencode", "openai", "", "1.3.0", []string{`"permission":"allow"`, `"provider":`, "@ai-sdk/openai-compatible", "vk-team/base-model", "test-tool", "{env:VK_SUPPLIER_KEY}"}},
+		{"opencode", "responses", "", "opencode v2.6.7", []string{"--standalone", "--auto", `"effect":"allow"`, `"providers":`, `"package":"@opencode/ai/providers/openai"`, "vk-team/base-model", `"mcp":{"servers":`, "test-tool", "{env:VK_SUPPLIER_KEY}"}},
 		{"opencode", "anthropic", "bearer", "opencode v2.6.7", []string{`"authToken":"{env:VK_SUPPLIER_KEY}"`, "@opencode/ai/providers/anthropic"}},
 		{"opencode", "anthropic", "bearer", "1.3.0", []string{`"authToken":"{env:VK_SUPPLIER_KEY}"`, "@ai-sdk/anthropic"}},
 	} {
@@ -259,9 +299,18 @@ esac
 			t.Setenv("CLIENT_VERSION", tc.version)
 			t.Setenv("CLAUDE_AUTH", tc.auth)
 			s := Connection{ID: "TEAM", Name: "团队", KeyEnv: "TEAM_KEY", Endpoint: Endpoint{Protocol: tc.protocol, Auth: tc.auth, BaseURL: "https://team.example/v1", Models: []string{"base-model", "other"}}}
-			if tc.client == "gemini" && tc.auth == "gateway" {
-				s.Auth, s.KeyEnv = "", ""
-				t.Setenv("TEST_GATEWAY", "yes")
+			switch tc.client {
+			case "codex":
+				s.ModelInfo.ReasoningEffort = "high"
+				s.ModelOptions.ReasoningEffort = "low"
+			case "claude":
+				s.ClaudeModels = map[string]string{"haiku": "auto-haiku", "sonnet": "auto-sonnet"}
+				s.ModelOptions.HaikuModel = "explicit"
+			case "gemini":
+				if tc.auth == "gateway" {
+					s.Auth, s.KeyEnv = "", ""
+					t.Setenv("TEST_GATEWAY", "yes")
+				}
 			}
 			req := Request{Agent: tc.client, Dir: dir, Supplier: s, Launch: Launch{Executable: exe}, Extensions: []Extension{srv}, Log: func(msg string) { t.Log(msg) }}
 			r := Runner{TempDir: temp}
@@ -304,8 +353,17 @@ esac
 `
 	exe := shellClient(t, dir, "read-config", script)
 	supplier := Supplier{ID: "TEAM", Name: "团队", BaseURL: "https://team.example/v1", Protocols: []string{"responses", "anthropic", "gemini"},
-		Catalog: []Model{{ID: "gpt-4o"}, {ID: "gpt-5.3-codex"}, {ID: "claude-haiku-a"}, {ID: "claude-sonnet-b", ContextWindow: 92000, MaxOutputTokens: 20000}, {ID: "gemini-2.5-pro"}},
-		Models:  []Model{{ID: "gpt-5.3-codex", ContextWindow: 192000, MaxOutputTokens: 32000, ReasoningEffort: "high"}}}
+		Catalog: []Model{
+			{ID: "gpt-4o"}, {ID: "gpt-5.3-codex"}, {ID: "claude-haiku-a"}, {ID: "gemini-2.5-pro"},
+			{ID: "claude-sonnet-b", ContextWindow: 92000, MaxOutputTokens: 20000},
+			{ID: "vendor/fast", ContextWindow: 64000, MaxOutputTokens: 1800},
+		},
+		Models: []Model{
+			{ID: "gpt-5.3-codex", ContextWindow: 192000, MaxOutputTokens: 32000, ReasoningEffort: "high"},
+			{ID: "vendor/fast", ContextWindow: 10000},
+		},
+		Overrides: map[string]Endpoint{"opencode": {Protocol: "responses", ModelOptions: ModelOptions{SmallModel: "vendor/fast"}}},
+	}
 	t.Setenv("OPENAI_API_KEY", "native-openai")
 	t.Setenv("VK_SUPPLIER_KEY", "prior-key")
 	for _, tc := range []struct {
@@ -315,12 +373,14 @@ esac
 		{"codex", "gpt-5.3-codex", "", []string{"--model gpt-5.3-codex", "model_context_window=192000", "model_reasoning_effort=high"}},
 		{"claude", "", "", []string{"--model claude-sonnet-b", "claude-haiku-a claude-sonnet-b claude-sonnet-b", "92000 20000"}},
 		{"gemini", "", "", []string{"--model gemini-2.5-pro", "https://team.example\n"}},
-		{"opencode", "gpt-5.3-codex", "1.3.0", []string{"--model vk-team/gpt-5.3-codex", `"context":192000`, `"output":32000`, `"reasoning":true`}},
-		{"opencode", "gpt-5.3-codex", "2.6.0", []string{"--model vk-team/gpt-5.3-codex", `"context":192000`, `"output":32000`, `"reasoning":{"supported":true}`}},
+		{"opencode", "gpt-5.3-codex", "1.3.0", []string{"--model vk-team/gpt-5.3-codex", `"context":192000`, `"output":32000`, `"reasoning":true`,
+			`"small_model":"vk-team/vendor/fast"`, `"vendor/fast":`, `"context":10000`, `"output":1800`}},
+		{"opencode", "gpt-5.3-codex", "2.6.0", []string{"--model vk-team/gpt-5.3-codex", `"context":192000`, `"output":32000`, `"reasoning":{"supported":true}`,
+			`"title":{"model":"vk-team/vendor/fast"`, `"modelID":"vendor/fast"`, `"context":10000`, `"output":1800`}},
 	} {
 		t.Run(tc.client+tc.version, func(t *testing.T) {
 			t.Setenv("CLIENT_VERSION", tc.version)
-			s, err := supplier.ForClient(tc.client, tc.model)
+			s, err := supplier.ForClient(tc.client, tc.model, ModelOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

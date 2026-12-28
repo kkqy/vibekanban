@@ -23,7 +23,7 @@ case "$body" in
 esac
 case "$1" in
   exec)
-    case "$*" in *"--json"*) ;; *) exit 2 ;; esac
+    case "$*" in *"--sandbox"*) exit 2 ;; *"--dangerously-bypass-approvals-and-sandbox"*"--json"*"model_reasoning_effort=low"*) ;; *) exit 2 ;; esac
     if [ "$round" = resume ]; then case "$*" in *"resume native -"*) ;; *) exit 3 ;; esac; fi
     echo '{"type":"thread.started","thread_id":"native"}'
     echo '{"type":"item.completed","item":{"type":"agent_message","text":"正在处理"}}'
@@ -34,9 +34,13 @@ case "$1" in
     case "$*" in *"--output-format json"*) ;; *) exit 4 ;; esac
     if [ "$round" = resume ]; then case "$*" in *"--resume native"*) ;; *) exit 5 ;; esac; fi
     if [ "$1" = -p ]; then
+      case "$*" in *"--dangerously-skip-permissions"*"--fallback-model alternate"*) ;; *) exit 8 ;; esac
+      test "$ANTHROPIC_DEFAULT_HAIKU_MODEL $ANTHROPIC_DEFAULT_SONNET_MODEL $ANTHROPIC_DEFAULT_OPUS_MODEL $CLAUDE_CODE_SUBAGENT_MODEL" = "fast regular large worker"
       echo '{"type":"result","session_id":"native","is_error":false,"result":"{\"ok\":true}"}'
     else
-      test -f "$GEMINI_CLI_HOME/.gemini/settings.json"
+      test "$2" = yolo
+      grep -q '"model":"investigate"' "$GEMINI_CLI_HOME/.gemini/settings.json"
+      grep -q '"temperature":0.3' "$GEMINI_CLI_HOME/.gemini/settings.json"
       if [ "$round" = first ]; then
         echo native > "$GEMINI_CLI_HOME/.gemini/history"
       else
@@ -45,7 +49,8 @@ case "$1" in
       echo '{"session_id":"native","response":"{\"ok\":true}"}'
     fi ;;
   run)
-    case "$*" in *"--format json"*) ;; *) exit 6 ;; esac
+    case "$*" in *"--format json"*"--auto"*) ;; *) exit 6 ;; esac
+    case "$OPENCODE_CONFIG_CONTENT" in *'"title":{"model":"native/fast"'*) ;; *) exit 9 ;; esac
     if [ "$round" = resume ]; then case "$*" in *"--session native"*) ;; *) exit 7 ;; esac; fi
     echo '{"type":"step_start","sessionID":"native"}'
     echo '{"type":"text","sessionID":"native","part":{"messageID":"before","text":"正在处理"}}'
@@ -61,8 +66,23 @@ esac
 			req := Request{Agent: client, Dir: root, SessionDir: filepath.Join(root, "session"), Prompt: "首轮",
 				Launch: Launch{Executable: exe}, Log: func(s string) { t.Log(s) },
 				Extensions: []Extension{{Summary: Summary{Kind: "skill", Name: "规范"}, Content: "技能正文"}}}
-			if client == "gemini" {
-				req.Supplier = Connection{ID: "test", Endpoint: Endpoint{BaseURL: "https://example.invalid"}}
+			switch client {
+			case "codex":
+				req.Supplier.ModelOptions.ReasoningEffort = "low"
+			case "claude":
+				req.Supplier.ModelOptions = ModelOptions{HaikuModel: "fast", SonnetModel: "regular", OpusModel: "large", SubagentModel: "worker", FallbackModel: "alternate"}
+			case "opencode":
+				req.Supplier.ModelOptions.SmallModel = "native/fast"
+			case "gemini":
+				req.Supplier = Connection{ID: "test", BaseURL: "https://example.invalid", ModelOptions: ModelOptions{InvestigatorModel: "investigate"}}
+				req.Launch.Config = root
+				if err := os.Mkdir(filepath.Join(root, ".gemini"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				native := `{"agents":{"overrides":{"codebase_investigator":{"modelConfig":{"model":"old","generateContentConfig":{"temperature":0.3}}}}}}`
+				if err := os.WriteFile(filepath.Join(root, ".gemini", "settings.json"), []byte(native), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			r := Runner{TempDir: root}
 			for range 2 {

@@ -10,6 +10,17 @@ import (
 	"github.com/kkqy/vibekanban/internal/agent"
 )
 
+func TestGeminiInvestigatorNeedsSupplier(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	s := must(b.SaveSupplier("", agent.Supplier{Name: "团队", BaseURL: "https://team.example", Protocols: []string{"openai"}}))
+	options := agent.ModelOptions{InvestigatorModel: "investigate"}
+	native := must(connection(b.db, "gemini", "native", "main", options))
+	relay := must(connection(b.db, "gemini", s.ID, "main", options))
+	if native.ModelOptions.InvestigatorModel != "" || relay.ModelOptions != options || relay.ClientProtocol != "gemini" {
+		t.Fatal(native, relay)
+	}
+}
+
 func TestSupplierDiscoveryPath(t *testing.T) {
 	for _, tc := range []struct{ name, base, normal, fallback string }{
 		{"自定义前缀", "/proxy", "/proxy", "/proxy/v1"},
@@ -47,7 +58,7 @@ func TestSupplierDiscoveryPath(t *testing.T) {
 			restarted := must(Open(t.Context(), b.dataDir, runner))
 			defer restarted.Close()
 			for _, client := range []string{"codex", "claude", "gemini", "opencode"} {
-				conn := must(connection(restarted.db, client, saved.ID, ""))
+				conn := must(connection(restarted.db, client, saved.ID, "", agent.ModelOptions{}))
 				want := tc.fallback
 				if client == "gemini" {
 					want = "/separate"

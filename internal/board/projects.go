@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
@@ -60,6 +61,21 @@ func profile(q queryer, id string) (Profile, error) {
 	return p, nil
 }
 
+// 代理值既可来自已保存的配置，也可由蓝图常量、连线或表单直接提供。
+func agentModelOptions(value object) (agent.ModelOptions, error) {
+	var options agent.ModelOptions
+	raw, ok := value["modelOptions"]
+	if !ok {
+		return options, nil
+	}
+	data, err := json.Marshal(raw)
+	if raw == nil || err != nil || json.Unmarshal(data, &options) != nil {
+		return options, errors.New("模型设置应为对象，选项值应为文本")
+	}
+	err = options.Validate(bp.Text(value["provider"]))
+	return options, err
+}
+
 func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
@@ -85,10 +101,19 @@ func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 			}
 		}
 	}
+	options, err := agentModelOptions(p.Value)
+	if err != nil {
+		return p, err
+	}
+	if options == (agent.ModelOptions{}) {
+		delete(p.Value, "modelOptions")
+	} else {
+		p.Value["modelOptions"] = bp.Decode[object](options)
+	}
 	p.ID = id
-	err := b.update(func(tx *sql.Tx) error {
+	err = b.update(func(tx *sql.Tx) error {
 		client := bp.Text(p.Value["provider"])
-		if _, err := connection(tx, client, bp.Text(p.Value["supplierId"]), bp.Text(p.Value["model"])); err != nil {
+		if _, err := connection(tx, client, bp.Text(p.Value["supplierId"]), bp.Text(p.Value["model"]), options); err != nil {
 			return err
 		}
 		for _, id := range bp.Decode[[]string](p.Value["mcpIds"]) {

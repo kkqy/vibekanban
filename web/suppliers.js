@@ -1,4 +1,5 @@
 import { icon } from './icons.js'
+import { modelSummary } from './model-options.js'
 import {
   state as S, $, esc, byID, badge, empty, button, iconButton, agentMark,
   request, post, toast, confirmAction, changed, navigateOrRefresh, option,
@@ -33,11 +34,13 @@ function summary(s) {
     <div class="supplier-targets row spread wrap">
       <div class="client-routes">${clients.map((a) => {
         const ep = s.clients[a.id]
+        const extra = modelSummary(a.id, ep.modelOptions)
         const model = ep.models[0] || (ep.clientProtocol || a.id === 'opencode' ? '使用前需指定模型' : '客户端默认模型')
         return `<span class="row" title="${esc(ep.baseUrl + ' · ' + model)}">
           ${agentMark(a.id)}<span>${esc(a.name)}${a.defaultSupplierId === s.id ? '<small>默认</small>' : ''}
           <small class="client-route">${routeLabel(ep)}</small>
-          <small class="client-model">${esc(model)}</small></span>
+          <small class="client-model">${esc(model)}</small>
+          ${extra ? `<small class="client-model" title="${esc(extra)}">${esc(extra)}</small>` : ''}</span>
         </span>`
       }).join('')}</div>
       ${button('supplier-apply', '应用到代理', 'check', 'btn primary')}

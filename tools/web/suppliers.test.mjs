@@ -5,6 +5,8 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 const { state } = await import('../../web/ui.js')
 const { agentSelection, agentModels, supplierOptions } = await import('../../web/fields.js')
 const { clientRoute, routeLabel } = await import('../../web/supplier-forms.js')
+const { modelFields, modelSummary } = await import('../../web/model-options.js')
+const { callAgent } = await import('../../web/blueprint/config.js')
 
 test('原生优先，转接方向由客户端指向供应商主要协议', () => {
   const codex = { id: 'codex', protocols: ['responses'] }
@@ -49,4 +51,48 @@ test('代理模型候选可以共享，客户端例外只影响本客户端的�
   assert.deepEqual([...agentModels(choose()).keys()], ['review'])
   assert.equal(choose().model, undefined)
   assert.equal(choose({ supplierId: 'team' }).model, 'code')
+})
+
+test('模型选项逐项继承，切换到原生时不再使用供应商和 Gemini 调查模型', () => {
+  const launch = { id: 'work', model: 'main', modelOptions: { sonnetModel: 'launch', subagentModel: 'worker' } }
+  state.providers = [
+    { id: 'claude', defaultSupplierId: 's', launches: { activeId: launch.id, items: [launch] } },
+    { id: 'gemini', defaultSupplierId: 's', launches: { items: [] } },
+  ]
+  state.suppliers = [{ id: 's', clients: {
+    claude: { models: ['base'], modelOptions: { haikuModel: 'fast', sonnetModel: 'default', subagentModel: 'other' } },
+    gemini: { models: ['flash'], modelOptions: { investigatorModel: 'inherit' } },
+  } }]
+  const agent = { provider: 'claude', modelOptions: { sonnetModel: '', subagentModel: 'agent', fallbackModel: 'backup' } }
+  assert.deepEqual(agentSelection(agent).modelOptions, {
+    haikuModel: 'fast', sonnetModel: 'launch', subagentModel: 'agent', fallbackModel: 'backup',
+  })
+  const fixed = agentSelection({ ...agent, supplierId: 'native', launchId: 'native' })
+  assert.equal(fixed.model, undefined)
+  assert.deepEqual(fixed.modelOptions, { subagentModel: 'agent', fallbackModel: 'backup' })
+  assert.equal(agentSelection({ provider: 'gemini' }).modelOptions.investigatorModel, 'inherit')
+  assert.deepEqual(agentSelection({ provider: 'gemini', supplierId: 'native', modelOptions: { investigatorModel: 'flash' } }).modelOptions, {})
+  const options = { smallModel: 'lab/mini', reasoningEffort: 'high' }
+  assert.equal(modelSummary('opencode', options), '轻量模型 lab/mini')
+  const codex = modelFields('codex', { modelOptions: options })
+  assert.match(codex, /value="high" selected\s*>高（high）/)
+  assert.match(codex, /value="max".*value="ultra"/)
+  assert.doesNotMatch(codex, /smallModel|lab\/mini|follow-main-model/)
+  assert.match(modelFields('gemini', {}), /name="investigatorModel".*data-do="follow-main-model"/)
+})
+
+test('蓝图主模型候选沿用代理引脚绑定，未知连线不误用项目默认值', () => {
+  state.project = { defaultProfileId: 'default' }
+  state.profiles = [
+    { id: 'default', value: { provider: 'codex', model: 'project' } },
+    { id: 'custom', value: { provider: 'claude', model: 'other' } },
+  ]
+  const agent = { id: 'agent', direction: 'in', rule: { default: { resolve: 'projectAgent' } } }
+  const source = { id: 'pick', kind: 'agent.profile', config: { profileId: 'custom' } }
+  const s = { layout: { call: { ports: [agent] } }, g: { nodes: [source], edges: [] } }
+  assert.equal(callAgent(s, 'call').model, 'project')
+  s.g.edges.push({ kind: 'data', from: ['pick', 'agent'], to: ['call', 'agent'] })
+  assert.equal(callAgent(s, 'call').model, 'other')
+  source.kind = 'session.agent'
+  assert.equal(callAgent(s, 'call'), null)
 })

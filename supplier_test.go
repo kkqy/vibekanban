@@ -65,7 +65,7 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 	if edited.Name != input["name"] || edited.RefreshError == "" || strings.Contains(edited.RefreshError, "fixture-token") || len(edited.Catalog) != 3 {
 		t.Fatal("保存后获取失败应说明结果并保留原目录", edited)
 	}
-	manual := bp.Values{"models": []bp.Values{{"id": model.ID, "contextWindow": 12345, "reasoning": false}, {"id": "local"}}}
+	manual := bp.Values{"models": []bp.Values{{"id": model.ID, "contextWindow": 12345, "reasoning": false}, {"id": "local", "reasoningEffort": "max"}}}
 	edited = request[board.SupplierInfo](c, "PUT", path+"/models", manual, 200)
 	if calls.Load() != 2 || edited.Clients["codex"].Models[0] != "gpt-4o" {
 		t.Fatal("修改手动参数不应刷新目录或更换默认模型")
@@ -80,7 +80,8 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 	}
 	result := request[board.SupplierInfo](c, "POST", path+"/models/refresh", bp.Values{"baseUrl": gateway.URL + "/wrong"}, 200)
 	m := result.Catalog[0]
-	if len(result.Catalog) != 2 || result.Catalog[1].ID != "local" || m.ContextWindow != 12345 || m.MaxOutputTokens != 32768 ||
+	if len(result.Catalog) != 2 || result.Catalog[1].ID != "local" || result.Catalog[1].ReasoningEffort != "max" ||
+		m.ContextWindow != 12345 || m.MaxOutputTokens != 32768 ||
 		m.Reasoning == nil || *m.Reasoning || m.ReasoningEffort != "" || result.Clients["opencode"].Models[0] != model.ID {
 		t.Fatal("手动配置被覆盖或目录未更新", result)
 	}
@@ -101,6 +102,28 @@ func checkSupplierViews(c apiClient) {
 	}
 	if summary := request[[]bp.Values](c, "GET", "suppliers?summary=true", nil, 200); !reflect.DeepEqual(summary, list) {
 		c.t.Fatal("摘要除模型目录外应与完整列表一致", summary, list)
+	}
+}
+
+func TestModelOptionsForClient(t *testing.T) {
+	c := newAPIClient(t)
+	v := bp.Values{"provider": "codex", "model": "", "instructions": "", "mcpIds": []string{}, "skillIds": []string{}}
+	params := bp.Values{"name": "开发", "value": v}
+	for _, invalid := range []any{"high", bp.Values{"reasoningEffort": 2}, bp.Values{"reasoningEffort": "invalid"}, bp.Values{"haikuModel": "other"}} {
+		v["modelOptions"] = invalid
+		request[any](c, "POST", "profiles", params, 422)
+	}
+	v["modelOptions"] = bp.Values{"reasoningEffort": " ultra "}
+	p := request[board.Profile](c, "POST", "profiles", params, 201)
+	if p.Value["modelOptions"].(bp.Values)["reasoningEffort"] != "ultra" {
+		t.Fatal(p)
+	}
+	v["provider"] = "claude"
+	request[any](c, "PUT", "profiles/"+p.ID, params, 422)
+	v["modelOptions"] = bp.Values{}
+	p = request[board.Profile](c, "PUT", "profiles/"+p.ID, params, 200)
+	if _, ok := p.Value["modelOptions"]; ok {
+		t.Fatal("清空后应与旧配置一致", p)
 	}
 }
 

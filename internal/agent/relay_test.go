@@ -100,13 +100,14 @@ func TestRelayGeminiUpstream(t *testing.T) {
 		fmt.Fprint(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"测试成功"}]},"finishReason":"STOP"}]}`)
 	}))
 	defer upstream.Close()
-	s := Connection{BaseURL: upstream.URL + "/v1beta", Protocol: "gemini", ClientProtocol: "anthropic"}
-	local, err := startRelay(t.Context(), s, "team/model", "test-key")
+	s := Connection{BaseURL: upstream.URL + "/v1beta", Protocol: "gemini", ClientProtocol: "anthropic",
+		ModelOptions: ModelOptions{FallbackModel: "team/model"}}
+	local, err := startRelay(t.Context(), s, "primary", "test-key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer local.close()
-	input := `{"messages":[{"role":"user","content":"测试"}],"max_tokens":40}`
+	input := `{"model":"team/model","messages":[{"role":"user","content":"测试"}],"max_tokens":40}`
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, local.baseURL+"/v1/messages", strings.NewReader(input))
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +130,12 @@ func TestRelayCancel(t *testing.T) {
 	done := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
-		io.Copy(io.Discard, r.Body)
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.UnmarshalRead(r.Body, &body); err != nil || body.Model != "vendor/name:fast" {
+			t.Errorf("缺少 Gemini 调查代理指定的模型 %v %v", body, err)
+		}
 		if r.URL.RequestURI() != "/v1/responses" || r.Header.Get("Authorization") != "" || r.Header.Get("Accept") != "text/event-stream" {
 			t.Error("无密钥网关应收到流式请求，不能携带本机凭据")
 		}
@@ -141,14 +147,15 @@ func TestRelayCancel(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	s := Connection{BaseURL: upstream.URL + "/v1", Protocol: "responses", ClientProtocol: "gemini"}
+	s := Connection{BaseURL: upstream.URL + "/v1", Protocol: "responses", ClientProtocol: "gemini",
+		ModelOptions: ModelOptions{InvestigatorModel: "vendor/name:fast"}}
 	local, err := startRelay(ctx, s, "selected", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer local.close()
 	input := `{"contents":[{"role":"user","parts":[{"text":"你好"}]}]}`
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, local.baseURL+"/v1beta/models/vendor/name:streamGenerateContent?alt=sse", strings.NewReader(input))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, local.baseURL+"/v1beta/models/vendor/name:fast:streamGenerateContent?alt=sse", strings.NewReader(input))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,6 +213,7 @@ esac
 	exe := shellClient(t, dir, "client", script)
 	t.Setenv("RELAY_UPSTREAM_KEY", "upstream-only")
 	s := Connection{ID: "team", KeyEnv: "RELAY_UPSTREAM_KEY", BaseURL: upstream.URL + "/custom", Protocol: "openai", ClientProtocol: "anthropic", Models: []string{"fallback"}}
+	s.ModelOptions = ModelOptions{SubagentModel: "task", SonnetModel: "regular"}
 	var logs strings.Builder
 	req := Request{Agent: "claude", Dir: dir, Launch: Launch{Executable: exe}, Supplier: s, Model: "chosen", Log: func(msg string) { logs.WriteString(msg) }}
 	result, err := (Runner{TempDir: dir}).Run(t.Context(), req)

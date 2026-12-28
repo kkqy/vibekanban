@@ -77,9 +77,11 @@ func (b *Board) SupplierSummaries() ([]SupplierInfo, error) {
 	})
 }
 
-func connection(q queryer, client, id, model string) (agent.Connection, error) {
+func connection(q queryer, client, id, model string, options agent.ModelOptions) (agent.Connection, error) {
 	if id == "" || id == "native" {
-		return agent.Connection{}, nil
+		// Gemini 原生配置保留登录和会话目录，不覆盖调查代理的模型。
+		options.InvestigatorModel = ""
+		return agent.Connection{ModelOptions: options}, nil
 	}
 	s, err := scanSupplier(q.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -88,7 +90,7 @@ func connection(q queryer, client, id, model string) (agent.Connection, error) {
 	if err != nil {
 		return agent.Connection{}, err
 	}
-	return s.ForClient(client, model)
+	return s.ForClient(client, model, options)
 }
 
 // 更改客户端范围前指出仍在使用该接入的配置。历史快照不依赖当前供应商表。

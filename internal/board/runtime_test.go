@@ -650,6 +650,30 @@ func TestAgentInputsKeepVersionAndAssignmentSnapshots(t *testing.T) {
 	}
 }
 
+func TestAssignAgentProvider(t *testing.T) {
+	p := &bp.Plan{Catalog: bp.Catalog{Types: []bp.TypeDef{{
+		ID: "team", Kind: "struct", Fields: []bp.Field{{ID: "member", Type: "agent"}, {ID: "provider", Type: "enum:provider"}},
+	}}}}
+	member := object{"provider": "codex", "model": "main", "supplierId": "gateway", "launchId": "work", "modelOptions": object{"reasoningEffort": "max"}}
+	team := object{"member": member, "provider": "codex", "modelOptions": "保留", "launchId": "team"}
+	v := bp.Variable{Type: "struct:team"}
+	changed := must(assignValue(p, v, team, []string{"member", "provider"}, "claude")).(object)["member"].(object)
+	if changed["provider"] != "claude" || changed["modelOptions"] != nil || changed["launchId"] != nil ||
+		changed["model"] != "main" || changed["supplierId"] != "gateway" {
+		t.Fatal(changed)
+	}
+	same := must(assignValue(p, v, team, []string{"member", "provider"}, "codex")).(object)["member"].(object)
+	custom := must(assignValue(p, v, team, []string{"provider"}, "claude")).(object)
+	if same["modelOptions"] == nil || same["launchId"] != "work" || custom["modelOptions"] != "保留" || custom["launchId"] != "team" {
+		t.Fatal(same, custom)
+	}
+	member["launchId"] = "native"
+	native := must(assignValue(p, bp.Variable{Type: "agent"}, member, []string{"provider"}, "gemini")).(object)
+	if native["launchId"] != "native" || native["modelOptions"] != nil || member["modelOptions"] == nil {
+		t.Fatal(native, member)
+	}
+}
+
 func TestParallelAgentPropertiesDistinguishMissingAndEmpty(t *testing.T) {
 	b, _ := openBoard(t, 2)
 	pr := sampleProject(t, b)

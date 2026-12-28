@@ -84,7 +84,11 @@ func (b *Board) newSession(w *work, requested object) (session, error) {
 	s.Executable = provider.Executable
 	supplierID := cmp.Or(bp.Text(value["supplierId"]), provider.DefaultSupplierID)
 	model := cmp.Or(bp.Text(in["model"]), bp.Text(value["model"]), s.Launch.Model)
-	s.Supplier, err = connection(b.db, id, supplierID, model)
+	options, err := agentModelOptions(value)
+	if err != nil {
+		return s, err
+	}
+	s.Supplier, err = connection(b.db, id, supplierID, model, options.WithDefaults(s.Launch.ModelOptions))
 	if err != nil {
 		return s, err
 	}
@@ -95,6 +99,11 @@ func (b *Board) newSession(w *work, requested object) (session, error) {
 		model = s.Supplier.Models[0]
 	}
 	s.Value["model"] = model
+	if s.Supplier.ModelOptions == (agent.ModelOptions{}) {
+		delete(s.Value, "modelOptions")
+	} else {
+		s.Value["modelOptions"] = s.Supplier.ModelOptions
+	}
 	defaults, err := collect(b.db, `SELECT id FROM extensions WHERE EXISTS
 		(SELECT 1 FROM json_each(body,'$.clients') WHERE value=?) ORDER BY id`, func(s scanner) (string, error) {
 		var extID string
@@ -167,6 +176,9 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 	}
 	if req.Model != "" {
 		requested["effectiveModel"] = req.Model
+	}
+	if options := req.Supplier.EffectiveModelOptions(req.Agent); options != (agent.ModelOptions{}) {
+		requested["effectiveModelOptions"] = options
 	}
 	req.Launch.Executable = cmp.Or(s.Executable, req.Launch.Executable)
 	if strings.HasPrefix(s.Executable, filepath.Join(b.installer.Dir, req.Agent)+string(filepath.Separator)) {

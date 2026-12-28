@@ -58,6 +58,14 @@ nav a {
 .stack p {
   overflow-wrap: anywhere;
 }
+.model-info, .model-fields small {
+  overflow-wrap: anywhere;
+}
+.model-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  align-items: start;
+  gap: 12px;
+}
 /* 新建项目与服务端目录选择 */
 .project-options {
   margin: 0;

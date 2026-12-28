@@ -1185,13 +1185,26 @@ components:
         contextWindow: {"type": "integer", "minimum": 0, "description": "上下文窗口，单位 Token，0 表示自动"}
         maxOutputTokens: {"type": "integer", "minimum": 0, "description": "最大输出，单位 Token，0 表示自动"}
         reasoning: {"type": "boolean", "description": "是否支持推理，缺省表示自动"}
-        reasoningEffort: {"type": "string", "enum": ["", "minimal", "low", "medium", "high", "xhigh"], "description": "Codex 推理强度，空表示自动"}
+        reasoningEffort: {"type": "string", "enum": ["", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], "description": "Codex 推理强度，空表示自动"}
       additionalProperties: false
     SupplierModels:
       type: object
       properties:
         defaultModel: {"type": "string", "description": "默认模型 ID，留空时按协议自动选择"}
         models: {"type": "array", "items": {"$ref": "#/components/schemas/SupplierModel"}, "description": "完整手工模型和参数覆盖列表，按 ID 与自动目录合并"}
+    ModelOptions:
+      type: object
+      description: 每项按代理值、启动方案、供应商客户端例外依次取首个非空值，均未指定时沿用自动选择。只填写对应客户端的选项。
+      properties:
+        reasoningEffort: {"type": "string", "enum": ["", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], "description": "Codex 推理强度"}
+        haikuModel: {"type": "string", "description": "Claude Code 的 Haiku 模型"}
+        sonnetModel: {"type": "string", "description": "Claude Code 的 Sonnet 模型"}
+        opusModel: {"type": "string", "description": "Claude Code 的 Opus 模型"}
+        subagentModel: {"type": "string", "description": "Claude Code 子代理模型"}
+        fallbackModel: {"type": "string", "description": "Claude Code 主模型过载时的备用模型"}
+        investigatorModel: {"type": "string", "description": "Gemini CLI 调查代理模型，仅绑定供应商时生效"}
+        smallModel: {"type": "string", "description": "OpenCode 1.x 的小模型或 2.x 的标题模型。原生配置用 provider/model，绑定供应商时填写该供应商的模型 ID"}
+      additionalProperties: false
     ClientEndpoint:
       type: object
       required: ["protocol"]
@@ -1200,6 +1213,7 @@ components:
         clientProtocol: {"type": "string", "enum": ["responses", "anthropic", "gemini"], "readOnly": true, "description": "仅在转接时返回的客户端原生协议，由服务端计算"}
         baseUrl: {"type": "string", "description": "客户端专用的供应商接口地址，在 overrides 中可留空继承统一地址。转接时按主要协议处理版本路径"}
         models: {"type": "array", "items": {"type": "string"}, "description": "首项是客户端专用的默认模型，留空继承供应商设置"}
+        modelOptions: {"$ref": "#/components/schemas/ModelOptions"}
         auth: {"type": "string", "enum": ["api-key", "bearer"], "description": "Anthropic 接口认证方式，默认 api-key。仅 Claude Code 直连可单独覆盖，转接使用供应商设置"}
       additionalProperties: false
     SupplierSettings:
@@ -1276,6 +1290,7 @@ components:
         executable: {"type": "string", "description": "可执行文件绝对路径，留空按 PATH 查找"}
         config: {"type": "string", "description": "Codex 配置名、Claude Code 或 OpenCode 配置文件路径、Gemini CLI 用户目录。路径使用后端绝对路径"}
         model: {"type": "string", "description": "调用和代理值均未指定模型时采用的模型"}
+        modelOptions: {"$ref": "#/components/schemas/ModelOptions"}
       additionalProperties: false
     LaunchSet:
       type: object
@@ -1294,6 +1309,7 @@ components:
       required: ["provider", "model", "instructions", "mcpIds", "skillIds"]
       properties:
         provider:
+          description: 蓝图单独改写此字段且切换客户端时，清空该代理的 modelOptions，解除非 native 的固定启动方案，保留供应商和主模型。
           oneOf:
             - {"$ref": "#/components/schemas/ProviderId"}
             - {"type": "string", "const": "api", "deprecated": true}
@@ -1302,6 +1318,7 @@ components:
         mcpOnly: {"type": "boolean", "default": false, "description": "仅使用明确选择的 MCP 服务"}
         skillOnly: {"type": "boolean", "default": false, "description": "仅使用明确选择的技能"}
         model: {"type": "string"}
+        modelOptions: {"$ref": "#/components/schemas/ModelOptions"}
         instructions: {"type": "string"}
         mcpIds: {"type": "array", "items": {"type": "string"}}
         skillIds: {"type": "array", "items": {"type": "string"}}
@@ -2140,6 +2157,7 @@ components:
         executable: {"type": "string"}
         nodeModel: {"type": "string"}
         effectiveModel: {"type": "string"}
+        effectiveModelOptions: {"$ref": "#/components/schemas/ModelOptions", "description": "实际传给客户端的设置，含自动补全的 Codex 推理强度和 Claude Code 各系列模型，续接时沿用首轮快照"}
         mcpMode: {"type": "string", "enum": ["inherit", "replace", "session"]}
         skillMode: {"type": "string", "enum": ["inherit", "replace", "session"]}
         extensions: {"type": "array", "items": {"$ref": "#/components/schemas/Extension"}}

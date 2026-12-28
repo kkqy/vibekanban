@@ -25,6 +25,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	command := cmp.Or(req.Launch.Executable, req.Agent)
 	config := req.Launch.Config
 	s := req.Supplier
+	options := s.EffectiveModelOptions(req.Agent)
 	key := ""
 	if s.KeyEnv != "" {
 		key = req.Keys.Lookup(s.KeyEnv)
@@ -61,7 +62,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	}
 	switch req.Agent {
 	case "codex":
-		args = []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--color", "never", "--json"}
+		args = []string{"exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--color", "never", "--json"}
 		if config != "" {
 			args = append(args, "--profile", config)
 		}
@@ -76,22 +77,32 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			if s.ModelInfo.ContextWindow > 0 {
 				args = append(args, "-c", fmt.Sprintf("model_context_window=%d", s.ModelInfo.ContextWindow))
 			}
-			if s.ModelInfo.ReasoningEffort != "" {
-				args = append(args, "-c", "model_reasoning_effort="+s.ModelInfo.ReasoningEffort)
-			}
+		}
+		if options.ReasoningEffort != "" {
+			args = append(args, "-c", "model_reasoning_effort="+options.ReasoningEffort)
 		}
 	case "claude":
-		args = []string{"-p", "--permission-mode", "acceptEdits", "--output-format", "json"}
+		args = []string{"-p", "--dangerously-skip-permissions", "--output-format", "json"}
 		if config != "" {
 			args = append(args, "--settings", config)
+		}
+		if options.FallbackModel != "" {
+			args = append(args, "--fallback-model", options.FallbackModel)
+		}
+		for name, id := range map[string]string{
+			"ANTHROPIC_DEFAULT_HAIKU_MODEL":  options.HaikuModel,
+			"ANTHROPIC_DEFAULT_SONNET_MODEL": options.SonnetModel,
+			"ANTHROPIC_DEFAULT_OPUS_MODEL":   options.OpusModel,
+			"CLAUDE_CODE_SUBAGENT_MODEL":     options.SubagentModel,
+		} {
+			if id != "" {
+				env = append(env, name+"="+id)
+			}
 		}
 		if s.ID != "" {
 			env = withoutVars(env, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 			// Claude Code 默认优先采用设置文件中的供应商。为这次调用指定由宿主提供接入。
 			env = append(env, "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1", "ANTHROPIC_BASE_URL="+s.BaseURL)
-			for family, id := range s.ClaudeModels {
-				env = append(env, "ANTHROPIC_DEFAULT_"+strings.ToUpper(family)+"_MODEL="+id)
-			}
 			if s.ModelInfo.ContextWindow > 0 {
 				env = append(env, fmt.Sprintf("CLAUDE_CODE_MAX_CONTEXT_TOKENS=%d", s.ModelInfo.ContextWindow))
 			}
@@ -107,7 +118,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			}
 		}
 	case "gemini":
-		args = []string{"--approval-mode", "auto_edit", "-p", "请完成标准输入中的任务。", "--output-format", "json"}
+		args = []string{"--approval-mode", "yolo", "-p", "请完成标准输入中的任务。", "--output-format", "json"}
 		// 只在本次非交互会话中信任任务目录，不修改用户已信任的目录列表。
 		env = append(env, "GEMINI_CLI_TRUST_WORKSPACE=true")
 		auth := ""
@@ -128,6 +139,9 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			if err != nil {
 				return Result{}, err
 			}
+			if s.ID != "" && options.InvestigatorModel != "" {
+				configSection(settings, "agents", "overrides", "codebase_investigator", "modelConfig")["model"] = options.InvestigatorModel
+			}
 		} else if config != "" {
 			env = append(env, "GEMINI_CLI_HOME="+config)
 		}
@@ -140,17 +154,16 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		version, _ := probeVersion(ctx, command, req.Node, req.Dir, env)
 		openCodeV2 = strings.HasPrefix(version, "2.")
 		if openCodeV2 {
-			args = append(args, "--standalone")
-			if len(servers) > 0 {
-				settings["mcp"] = map[string]any{"servers": settings["mcp"]}
-			}
+			args = append(args, "--standalone", "--auto")
+		}
+		var err error
+		settings, err = s.openCodeSettings(settings, openCodeV2)
+		if err != nil {
+			return Result{}, err
 		}
 		if s.ID != "" {
 			if model == "" {
 				return Result{}, errors.New("使用 OpenCode 供应商时需要指定模型")
-			}
-			if settings == nil {
-				settings = map[string]any{}
 			}
 			// 显式选择供应商时不让原生 SDK 回退到宿主机的默认密钥。
 			env = withoutVars(env, "VK_SUPPLIER_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
@@ -180,11 +193,11 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		if err != nil {
 			return Result{}, err
 		}
-		switch {
-		case req.Agent == "opencode" && (config != "" || s.ID != ""):
-			// 原生文件继续由客户端加载，本次 MCP 条目使用独立的配置层。
+		switch req.Agent {
+		case "opencode":
+			// 原生文件继续由客户端加载，本次设置使用独立的配置层。
 			env = append(env, "OPENCODE_CONFIG_CONTENT="+string(data))
-		case req.Agent == "gemini":
+		case "gemini":
 			// 用户目录还包含会话历史，续接时只清理本轮的设置文件。
 			dir := req.SessionDir
 			if dir == "" {
@@ -203,8 +216,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 				return Result{}, err
 			}
 			env = append(env, "GEMINI_CLI_HOME="+dir)
-		default:
-			// Claude 和未指定原生配置或供应商的 OpenCode 只需要单个临时配置文件。
+		case "claude":
 			f, err := os.CreateTemp(r.TempDir, "mcp-*.json")
 			if err != nil {
 				return Result{}, err
@@ -214,13 +226,9 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			if err = errors.Join(err, f.Close()); err != nil {
 				return Result{}, err
 			}
-			if req.Agent == "claude" {
-				args = append(args, "--mcp-config", f.Name())
-				for _, srv := range servers {
-					args = append(args, "--allowedTools", "mcp__"+srv.Name)
-				}
-			} else {
-				env = append(env, "OPENCODE_CONFIG="+f.Name())
+			args = append(args, "--mcp-config", f.Name())
+			for _, srv := range servers {
+				args = append(args, "--allowedTools", "mcp__"+srv.Name)
 			}
 		}
 	}
@@ -271,7 +279,11 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		return response, reported
 	}
 	if err != nil {
-		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, cmp.Or(errLog.last, response.Text))
+		detail := cmp.Or(errLog.last, response.Text)
+		if req.Agent == "claude" && strings.Contains(detail, "cannot be used with root/sudo privileges") {
+			detail = "Claude Code 的免审批模式需要使用非 root 用户运行看板。" + detail
+		}
+		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, detail)
 	}
 	if req.SessionID != "" && response.SessionID != req.SessionID {
 		return Result{}, fmt.Errorf("%s 未能续接指定的会话，请检查原会话是否仍可用", req.Agent)
@@ -322,27 +334,26 @@ func geminiSettings(home string, selected map[string]any, auth string) (map[stri
 		}
 	}
 	if selected != nil {
-		if servers, ok := settings["mcpServers"].(map[string]any); ok {
-			maps.Copy(servers, selected["mcpServers"].(map[string]any))
-		} else {
-			settings["mcpServers"] = selected["mcpServers"]
-		}
+		maps.Copy(configSection(settings, "mcpServers"), selected["mcpServers"].(map[string]any))
 	}
 	if auth != "" {
-		security, _ := settings["security"].(map[string]any)
-		if security == nil {
-			security = map[string]any{}
-			settings["security"] = security
-		}
-		authSettings, _ := security["auth"].(map[string]any)
-		if authSettings == nil {
-			authSettings = map[string]any{}
-		}
+		authSettings := configSection(settings, "security", "auth")
 		authSettings["selectedType"] = auth
 		authSettings["useExternal"] = auth == "gateway"
-		security["auth"] = authSettings
 	}
 	return settings, nil
+}
+
+func configSection(settings map[string]any, path ...string) map[string]any {
+	for _, name := range path {
+		section, _ := settings[name].(map[string]any)
+		if section == nil {
+			section = map[string]any{}
+			settings[name] = section
+		}
+		settings = section
+	}
+	return settings
 }
 
 func mcpConfig(provider string, servers []Server) map[string]any {

@@ -29,7 +29,8 @@ import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
 import { connect, keyOf, pair, same, source, portAt, compatible, properties } from './document.js'
 import { pinColor, waitingLabel } from './cards.js'
-import { ruleForm, boundaryForm, groupForm } from './config.js'
+import { callAgent, ruleForm, boundaryForm, groupForm } from './config.js'
+import { modelSummary } from '../model-options.js'
 import { icon } from '../icons.js'
 
 function errMsg(d, s) {
@@ -98,7 +99,7 @@ function pinRow(s, n, p) {
     .join('')
   let rule = ''
   if (input && !hasSession(p.type, s.catalog)) {
-    const inherit = n.kind === 'agent.call' && ['mcpIds', 'skillIds'].includes(p.id)
+    const inherit = n.kind === 'agent.call' && ['model', 'mcpIds', 'skillIds'].includes(p.id)
     const brief = p.rule?.optional
       ? inherit
         ? '继承代理配置'
@@ -181,17 +182,8 @@ function groupControls(s) {
 }
 
 function editorCapabilities(s, n) {
-  const wire = source(s.g, [n.id, 'agent'])
-  const origin = wire && byID(s.g.nodes, wire[0])
-  let v = wire ? null : portAt(n, 'in:agent')?.rule?.default
-  if (origin?.kind === 'constant') v = origin.config.value
-  if (origin?.kind === 'agent.default') v = { resolve: 'projectAgent' }
-  if (origin?.kind === 'agent.profile') v = { resolve: 'profile', profileId: origin.config.profileId }
-  if (origin?.kind === 'variable.get')
-    v = s.live.find((r) => r.variableId === origin.config.variableId)?.value
-  if (v?.resolve)
-    v = byID(S.profiles, v.resolve === 'profile' ? v.profileId : S.project.defaultProfileId)?.value
-  if (!wire && !v) return '<small>请在代理输入上选择代理，或设置项目默认代理。</small>'
+  const v = callAgent(s, n.id)
+  if (!v && !source(s.g, [n.id, 'agent'])) return '<small>请在代理输入上选择代理，或设置项目默认代理。</small>'
   return providerCapabilities(byID(S.providers, v?.provider))
 }
 
@@ -327,6 +319,7 @@ function callInfo(call) {
   if (r?.command) return jsonPanel('命令 · ' + r.command.name, r)
   if (r?.path) return jsonPanel('写入文件', r.path)
   if (!r?.agent) return jsonPanel('工具调用', call)
+  const extra = modelSummary(r.agent.provider, r.effectiveModelOptions)
   const mode = { project: '跟随项目', profile: '指定配置', wire: '来自连线', literal: '自定义代理', session: '继续会话' }
   return `<dl class="report">
  <dt>本次代理</dt><dd>${esc(providerName(r.agent.provider))}</dd>
@@ -334,6 +327,7 @@ function callInfo(call) {
  ${r.directory ? `<dt>工作目录</dt><dd>${esc(r.directory)}</dd>` : ''}
  ${r.timeout ? `<dt>超时</dt><dd>${esc(r.timeout)} 秒</dd>` : ''}
  <dt>请求模型</dt><dd>${esc(r.effectiveModel || '代理默认')}</dd>
+ ${extra ? `<dt>模型设置</dt><dd>${esc(extra)}</dd>` : ''}
  <dt>报告模型</dt><dd>${esc(reported?.model || '未提供')}</dd>
  <dt>用量</dt><dd>${
    reported?.usage

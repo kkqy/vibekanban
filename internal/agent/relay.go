@@ -77,21 +77,33 @@ func forward(w http.ResponseWriter, r *http.Request, s Connection, model, key st
 		return
 	}
 	var options struct {
-		Stream bool `json:"stream"`
+		Model  string `json:"model"`
+		Stream bool   `json:"stream"`
 	}
+	// 只识别本次方案明确指定的其他模型，客户端自行选择的陌生模型仍走主模型。
+	selected := s.ModelOptions
 	if s.ClientProtocol == "gemini" {
-		// Gemini 的模型名可能带有供应商前缀和斜线。这里只取操作名，不使用传入路径构造上游地址。
-		action := r.PathValue("action")
-		switch {
-		case strings.HasSuffix(action, ":streamGenerateContent"):
+		// 模型名可能包含斜线和冒号，最后一个冒号之后才是操作名。
+		id, action, _ := strings.CutLast(r.PathValue("action"), ":")
+		switch action {
+		case "streamGenerateContent":
 			options.Stream = true
-		case !strings.HasSuffix(action, ":generateContent"):
+		case "generateContent":
+		default:
 			relayError(w, http.StatusNotFound, "本机转接不支持此操作")
 			return
+		}
+		if other := selected.InvestigatorModel; other != "" && other != "inherit" && id == strings.TrimPrefix(other, "models/") {
+			model = other
 		}
 	} else if json.Unmarshal(body, &options) != nil {
 		relayError(w, http.StatusBadRequest, "无法解析客户端请求")
 		return
+	} else if s.ClientProtocol == "anthropic" && options.Model != "" {
+		switch options.Model {
+		case selected.HaikuModel, selected.SonnetModel, selected.OpusModel, selected.SubagentModel, selected.FallbackModel:
+			model = options.Model
+		}
 	}
 	exchange, err := wire.Convert(s.ClientProtocol, s.Protocol, model, options.Stream, body)
 	if err != nil {

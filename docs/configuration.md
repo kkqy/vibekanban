@@ -2,6 +2,8 @@
 
 [返回快速入门](../README.md)
 
+**外部代理按免审批模式启动。** 代理可以直接执行命令，也可能改动项目工作目录之外、运行账户有权写入的文件。部署前请查看[执行权限](#执行权限)。
+
 ## 启动配置
 
 本机使用默认值即可直接启动。监听地址、数据目录和远程账号在启动时读取。使用 [Compose 模板](../compose.yaml) 时，先取消对应行的注释，通过同目录的 `.env` 或终端环境设置，再执行 `docker compose up -d`。
@@ -84,6 +86,8 @@
 
 例如，网关只支持 OpenAI Chat Completions，就将它选为主要协议，其余选项留空。Codex 会显示「按次转接 · Responses → Chat」。若网关也提供 OpenAI Responses，勾选后 Codex 将原生直连。转接前必须能确定供应商模型。自动获取失败时，可手动添加模型，或在代理配置中填写实际模型标识。各协议支持的功能不同，依赖供应商专用工具或推理选项时请优先使用原生直连。
 
+转接默认使用主模型。Claude Code 请求已明确指定的系列模型、子代理模型或备用模型，或 Gemini CLI 请求已指定的代码库调查模型时，看板按该模型转发。请填写供应商实际支持的模型标识。客户端自行选择的其他模型仍按主模型转发。
+
 供应商记录只保存密钥名称。直连时看板将密钥交给客户端。转接时，客户端使用独立的临时凭据连接本机随机端口，看板使用供应商密钥向已保存的地址转发请求。转接服务不跟随重定向，不记录请求和响应正文，调用结束即关闭。客户端始终负责发起模型请求、选择工具和管理对话。外部账号的登录和授权仍在客户端或网关完成。
 
 #### 启动方案与模型优先级
@@ -95,13 +99,24 @@
 | [Gemini CLI](https://geminicli.com/docs/reference/configuration/) | `GEMINI_CLI_HOME` 指定的用户目录，包含 `.gemini` 子目录 | `/app/data/clients/gemini` |
 | [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/config.ts) | `OPENCODE_CONFIG` 指定的配置文件绝对路径 | `/app/data/clients/opencode.json` |
 
-模型按**本次调用指定的模型 → 代理配置中的模型 → 启动方案默认模型 → 供应商的客户端例外 → 供应商默认或自动匹配的模型 → 客户端默认值**取第一个非空值。OpenCode 和需要转接的调用必须在客户端启动前确定模型。MCP 服务和技能分别选择。未提供时继承代理配置，显式空列表清空看板附加的该类扩展。客户端仍可能加载自己的配置。
+主模型按**调用节点 → 代理配置 → 启动方案 → 供应商的客户端例外 → 供应商默认或自动匹配的模型 → 客户端默认值**取第一个非空值。使用 OpenCode 供应商或按次转接时，必须在启动前确定主模型。
+
+其他模型选项按**代理配置 → 启动方案 → 供应商的「按客户端调整」**逐项取首个非空值。例如，在代理配置中只填备用模型，仍会沿用启动方案中的子代理模型。
+
+| 客户端 | 可单独设置的选项 |
+| --- | --- |
+| Codex | 推理强度。留空时优先沿用所选模型的已知强度，实际支持的级别取决于模型 |
+| [Claude Code](https://code.claude.com/docs/en/model-config) | Haiku、Sonnet、Opus 三个系列可分别指定。子代理模型用于没有自行指定模型的子代理。主模型过载或不可用时，客户端可改用备用模型 |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/core/subagents.md) | 代码库调查模型仅在选择供应商后生效。填 `inherit` 跟随主模型。只影响客户端调用内置代码库调查代理的任务 |
+| OpenCode | 轻量模型在 1.x 用于轻量任务，在 2.x 用于生成会话标题。使用原生配置时填写含提供商前缀的模型名，选择看板供应商时填写实际模型标识 |
+
+MCP 服务和技能分别选择。未提供时继承代理配置，显式空列表清空看板附加的该类扩展。客户端仍可能加载自己的配置。
 
 每次调用启动一个新的进程。看板记录请求、可用的进度和原始回复，按具名输出检查 JSON 字段和类型。客户端负责模型调用、对话记录和上下文压缩。看板不回放历史记录，当前也不汇总令牌用量。
 
 ### 继续已有对话
 
-四种接入都支持显式续接。「调用 Agent」新建对话，「继续会话」使用连入的会话。后者保留首轮选定的客户端、启动方案、供应商、模型、工作目录和扩展选择。要用同一份配置重新开始，请将「获取会话代理」的输出连接到「调用 Agent」。
+四种接入都支持显式续接。「调用 Agent」新建对话，「继续会话」使用连入的会话。后者保留首轮选定的客户端、启动方案、供应商、主模型、模型选项、工作目录和扩展选择。要用同一份配置重新开始，请将「获取会话代理」的输出连接到「调用 Agent」。
 
 请保留看板数据目录和客户端自身的会话数据。容器默认把两者都放在挂载的 `./data` 下。使用外部配置目录时，也要让该目录在重启后仍可访问。若客户端只返回文本，首次调用仍会得到回复，无法提供续接所需的会话。原会话失效时，「继续会话」走失败分支。
 
@@ -115,7 +130,7 @@
 
 容器沿用基础镜像的默认用户。当前 [Node.js 镜像](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile)没有指定运行用户，[Docker 默认以 root 运行](https://docs.docker.com/engine/containers/run/#user)，挂载目录中的新文件可能归 root 所有。看板不会更改已有文件的所有者。
 
-如果旧部署曾在 Compose 中启用 `user`，请移除该行。新版镜像发布后，执行 `docker compose pull` 和 `docker compose up -d` 更新容器。
+使用 Claude Code 时，请用能读写挂载目录的非 root 用户运行看板。新版镜像发布后，执行 `docker compose pull` 和 `docker compose up -d` 更新容器。
 
 容器的主目录为 `/app/data/home`，托管客户端位于 `/app/data/cli`，与任务数据一同保存在 `./data`。旧版 `/app/data/cli/bin` 下的程序仍可通过 `PATH` 使用。可在后台管理密钥，也可自行在 Compose 的 `environment` 中传入同名环境变量。
 
@@ -194,11 +209,17 @@ MCP 支持本机标准输入输出、Streamable HTTP 和旧版 SSE。导入时�
 
 导入 [Codex MCP 配置](https://developers.openai.com/codex/mcp) 时，`env_vars` 中的本机变量会保留为变量引用。来自远端执行器的 `source = "remote"` 不会导入。
 
+## 执行权限
+
+新对话和续接都使用客户端的免审批模式。项目目录是命令执行的起点，代理也能读写运行账户有权限访问的其他文件。容器中还应留意挂载的宿主机目录。客户端自身和管理员设置的限制仍然生效。
+
 | 代理 | 执行方式与注意事项 |
 | --- | --- |
-| Codex | 使用 `codex exec` 的 `workspace-write`。导入的远程 MCP 请用 Streamable HTTP，Codex 不支持旧版 SSE |
-| Claude Code | 使用 `claude -p` 和 `acceptEdits`，允许调用该节点选中的 MCP 服务。需要额外批准的命令可能无法在非交互模式下完成 |
-| Gemini CLI | 以 `auto_edit` 模式运行。指定供应商或附加 MCP 时，在 `VK_DATA_DIR/sessions/<会话引用>` 内合并所选方案的设置和本次服务。调用结束删除临时设置，保留客户端会话文件。不会复制原目录的登录文件，使用客户端原生认证时请提供 `GEMINI_API_KEY` |
-| OpenCode | 使用 `opencode run`，在 2.x 中使用独立进程读取本次调用的配置。指定模型时使用相应提供商要求的名称 |
+| [Codex](https://developers.openai.com/codex/cli/reference/#codex-exec) | `codex exec --dangerously-bypass-approvals-and-sandbox`，关闭命令审批和客户端沙箱 |
+| [Claude Code](https://code.claude.com/docs/en/permission-modes) | `claude -p --dangerously-skip-permissions`。在 Linux 和 macOS 上以 root 或 sudo 身份运行会被客户端拒绝 |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/cli/src/config/config.ts#L740-L795) | `--approval-mode yolo` 自动批准工具调用。若管理员禁用此模式，启动会失败 |
+| OpenCode | 1.x 为本次调用设置 `permission: "allow"`，2.x 以 `--standalone --auto` 启动独立进程并允许全部操作 |
+
+Gemini CLI 指定供应商或附加 MCP 时，在 `VK_DATA_DIR/sessions/<会话引用>` 内合并所选方案的设置和本次服务。调用结束删除临时设置，保留客户端会话文件。不会复制原目录的登录文件，使用客户端原生认证时请提供 `GEMINI_API_KEY`。
 
 **请只让可信用户访问看板，使用可信的项目、技能和 MCP 配置。** 命令行代理和本机 MCP 服务可以在运行看板的机器上执行程序，并可能把任务内容传给配置的模型服务。启动方案、扩展配置和任务日志保存在数据目录，客户端登录信息由各程序管理。手动输入或导入的 MCP 明文密钥也会保存在数据库中，建议使用环境变量引用，不要把数据目录、导入目录或 `.env` 提交到仓库。

@@ -2,6 +2,7 @@ import {
   state as S, $, esc, input, select, option, check, modalForm, request, post, toast, byID,
   changed, navigateOrRefresh,
 } from './ui.js'
+import { effortField, modelFields, readModelFields } from './model-options.js'
 
 export const protocols = {
   responses: 'OpenAI Responses',
@@ -66,29 +67,31 @@ export async function supplierEditor(s = {}, preferred) {
     select('auth', 'Anthropic 认证方式', authOptions(auth)) +
     input('defaultModel', '默认模型', s.defaultModel, 'list="known-models" placeholder="留空时按协议自动选择" spellcheck="false"') +
     `<datalist id="known-models">${modelOptions(s)}</datalist>
-    <details class="supplier-options" ${legacy ? 'open' : ''}><summary>按客户端调整</summary>
-      <p class="hint">留空时使用统一地址和默认模型。转接时请填写供应商对应协议的接口根地址。</p>
+    <fieldset class="supplier-options"><legend>按客户端调整</legend>
+      <p class="hint">可分别设置模型和接口地址。留空使用统一设置。转接时填写供应商对应协议的接口根地址。</p>
       ${S.providers.map((p) => {
         const ep = overrides[p.id] || {}
-        return `<fieldset data-client="${p.id}"><legend>${esc(p.name)}</legend>
+        return `<details name="supplier-client" data-client="${p.id}" ${preferred === p.id ? 'open' : ''}>
+          <summary>${esc(p.name)}${overrides[p.id] ? ' · 已单独设置' : ''}</summary>
+          ${modelFields(p.id, { model: ep.models?.[0], modelOptions: ep.modelOptions }, '默认模型', 'known-models')}
           ${p.id === 'opencode' ? select('opencode-protocol', 'OpenCode 协议', '') : ''}
           ${p.id === 'claude' ? select('claude-auth', 'Claude Code 认证方式',
             option('', '跟随供应商') + authOptions(s.overrides?.claude?.auth)) : ''}
           ${input(p.id + '-address', p.name + ' 接口地址', ep.baseUrl, 'type="url" placeholder="使用统一地址" spellcheck="false"')}
-          ${input(p.id + '-model', p.name + ' 默认模型', ep.models?.[0], 'list="known-models" placeholder="使用供应商默认值" spellcheck="false"')}
-        </fieldset>`
-      }).join('')}</details>`,
+        </details>`
+      }).join('')}</fieldset>`,
     '保存并获取模型',
     async (data, node) => {
       const chosen = [data.get('primary'), ...data.getAll('protocols')]
       const clients = {}
       for (const p of S.providers) {
-        const model = data.get(p.id + '-model')?.trim()
+        const { model, modelOptions } = readModelFields(node.querySelector(`[data-client="${p.id}"]`))
         const address = data.get(p.id + '-address')?.trim()
         const { protocol } = clientRoute(p, chosen, data.get('opencode-protocol'))
         const clientAuth = p.id === 'claude' && data.get('claude-auth')
-        if (model || address || clientAuth || p.id === 'opencode' && protocol !== chosen[0]) {
-          clients[p.id] = { protocol, baseUrl: address, models: model ? [model] : [] }
+        if (model || modelOptions || address || clientAuth || p.id === 'opencode' && protocol !== chosen[0]) {
+          const models = model ? [model, ...(overrides[p.id]?.models?.slice(1) || [])] : []
+          clients[p.id] = { protocol, baseUrl: address, models, modelOptions }
           if (clientAuth) clients[p.id].auth = clientAuth
         }
       }
@@ -185,8 +188,7 @@ export function modelEditor(s, id) {
     `<small>单位为 Token。留空时优先使用供应商返回的参数，其次使用内置模型目录。</small>` +
     `<div class="two-col">${select('reasoning', '推理能力', option('', '自动', '') +
       option('true', '支持', String(override?.reasoning)) + option('false', '不支持', String(override?.reasoning)))}
-    ${select('reasoningEffort', 'Codex 推理强度', option('', '自动', '') +
-      ['minimal','low','medium','high','xhigh'].map((v) => option(v, v, override?.reasoningEffort)).join(''))}</div>` +
+    ${effortField(override?.reasoningEffort)}</div>` +
     check('default', '设为供应商默认模型', !!id && s.defaultModel === id),
     '保存模型',
     async (data) => {
@@ -223,7 +225,7 @@ export function applySupplier(s) {
     (profiles.length ? `<fieldset class="apply-targets"><legend>固定到代理配置</legend>
       ${profiles.map((p) => check('profiles', p.name + ' · ' + byID(clients, p.value.provider).name +
         (p.value.supplierId === s.id ? ' · 已使用' : ''), false, `value="${esc(p.id)}"`)).join('')}</fieldset>` +
-      select('choice', '所选代理配置的模型', option('keep', '保留原模型', 'keep') +
+      select('choice', '所选代理配置的主模型', option('keep', '保留原模型', 'keep') +
         option('auto', '跟随启动方案或供应商默认模型') +
         (s.catalog?.length ? option('pick', '统一指定模型') : '')) +
       select('model', '指定模型', modelOptions(s)) : '<small>还没有兼容的代理配置，可以先设置客户端默认供应商。</small>'),

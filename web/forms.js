@@ -25,7 +25,8 @@ import {
   navigateOrRefresh,
   actionLink,
 } from './ui.js'
-import { agentFields, launchOptions, profileOptions, parameterForm, summary } from './fields.js'
+import { agentFields, agentSelection, launchOptions, modelSuggestions, profileOptions, parameterForm, summary } from './fields.js'
+import { modelFields, readModelFields } from './model-options.js'
 
 function commandEditor(host, commands) {
   const presets = [
@@ -203,6 +204,7 @@ export function launchEditor(provider) {
   )
   const picker = form.elements.activeId
   const holder = form.querySelector('.launch-fields')
+  const suggest = modelSuggestions()
   function show(id) {
     launches.activeId = id
     picker.innerHTML = launchOptions(launches)
@@ -222,17 +224,13 @@ export function launchEditor(provider) {
         '使用看板运行环境中的绝对路径。Docker 部署时请填写容器内路径。'
       ) +
       input('config', configLabel, item.config, 'placeholder="留空跟随客户端"', configHelp) +
-      input(
-        'model',
-        '默认模型',
-        item.model,
-        'placeholder="留空跟随客户端"',
-        '仅在调用和代理配置都未指定模型时使用。'
-      ) +
+      '<small>调用和代理未指定的模型设置使用本方案。留空跟随所用供应商或客户端。</small>' +
+      `<div class="model-editor stack">${modelFields(provider.id, item, '默认模型')}</div>` +
       '<div class="row spread">' +
       button('launch-copy', '复制方案', 'copy', 'text-btn') +
       button('launch-remove', '删除方案', 'trash', 'btn compact red') +
       '</div>'
+    suggest(holder.querySelector('.model-editor'), agentSelection({ provider: provider.id, launchId: 'native' }))
     holder.querySelector('[data-do=launch-copy]').onclick = () => add(item)
     holder.querySelector('[data-do=launch-remove]').onclick = () => {
       launches.items = launches.items.filter((v) => v.id !== id)
@@ -243,13 +241,19 @@ export function launchEditor(provider) {
     const base = source ? source.name + ' 副本' : '方案'
     let n = 1
     while (launches.items.some((item) => item.name === base + ' ' + n)) n++
-    const item = { ...source, name: base + ' ' + n, id: uid() }
+    const item = { ...structuredClone(source), name: base + ' ' + n, id: uid() }
     launches.items.push(item)
     show(item.id)
     form.elements.name.select()
   }
   holder.oninput = ({ target }) => {
     const item = byID(launches.items, launches.activeId)
+    if (target.closest('.model-editor')) {
+      const { model, modelOptions } = readModelFields(holder)
+      item.model = model
+      item.modelOptions = modelOptions
+      return
+    }
     item[target.name] = target.value
     if (target.name === 'name') picker.selectedOptions[0].textContent = target.value || '未命名方案'
   }

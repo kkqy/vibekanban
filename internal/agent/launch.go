@@ -11,11 +11,12 @@ import (
 
 // 启动方案引用客户端原生配置，登录凭据和会话由客户端管理。
 type Launch struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Executable string `json:"executable,omitempty"`
-	Config     string `json:"config,omitempty"`
-	Model      string `json:"model,omitempty"`
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Executable   string       `json:"executable,omitempty"`
+	Config       string       `json:"config,omitempty"`
+	Model        string       `json:"model,omitempty"`
+	ModelOptions ModelOptions `json:"modelOptions,omitzero"`
 }
 
 type LaunchSet struct {
@@ -40,6 +41,9 @@ func (s LaunchSet) Validate(provider string) error {
 		v.Name = strings.TrimSpace(v.Name)
 		v.Config = strings.TrimSpace(v.Config)
 		v.Model = strings.TrimSpace(v.Model)
+		if err := v.ModelOptions.Validate(provider); err != nil {
+			return fmt.Errorf("启动方案「%s」%w", v.Name, err)
+		}
 		v.Executable = strings.TrimSpace(v.Executable)
 		if v.ID == "" || v.ID == "native" || ids[v.ID] || v.Name == "" || names[v.Name] {
 			return fmt.Errorf("第 %d 个启动方案需要唯一的名称和标识", i+1)

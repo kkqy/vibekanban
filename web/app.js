@@ -372,6 +372,11 @@ const actions = {
     returnToLogin()
   },
   reload: refresh,
+  'follow-main-model': (_, el) => {
+    const field = el.closest('.field').querySelector('[name=investigatorModel]')
+    field.value = 'inherit'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  },
   close: (_, el) => (el.closest('dialog') === drawer ? closeTask() : el.closest('dialog').close()),
   'project-new': () => projectEditor(),
   'project-edit': () => projectEditor(S.project),

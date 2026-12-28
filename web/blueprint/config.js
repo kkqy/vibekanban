@@ -18,7 +18,10 @@ import {
   actionLink,
   changed,
 } from '../ui.js'
-import { valueEditor, ruleEditor, fieldsEditor, typeChoices, typeName, extensionChoices, hasSession, summary } from '../fields.js'
+import {
+  valueEditor, ruleEditor, fieldsEditor, typeChoices, typeName, extensionChoices, hasSession,
+  summary, agentSelection, modelSuggestions,
+} from '../fields.js'
 import { properties, source, pair, setRule, mergeInputs, realIDs, same, portAt } from './document.js'
 import { jsonPanel } from '../detail.js'
 import {
@@ -539,6 +542,21 @@ export function configureNode(s, id) {
   place(form, '.node-config', config)
 }
 
+// 能从图和当前值确定的代理可用于提示能力和候选模型。其他连线由执行时提供。
+export function callAgent(s, id) {
+  const wire = source(s.g, [id, 'agent'])
+  const origin = wire && byID(s.g.nodes, wire[0])
+  let v = wire ? null : portAt(s.layout[id], 'in:agent')?.rule?.default
+  if (origin?.kind === 'constant') v = origin.config.value
+  if (origin?.kind === 'agent.default') v = { resolve: 'projectAgent' }
+  if (origin?.kind === 'agent.profile') v = { resolve: 'profile', profileId: origin.config.profileId }
+  if (origin?.kind === 'variable.get')
+    v = s.live.find((r) => r.variableId === origin.config.variableId)?.value
+  if (v?.resolve)
+    v = byID(S.profiles, v.resolve === 'profile' ? v.profileId : S.project.defaultProfileId)?.value
+  return v
+}
+
 export function ruleForm(s, id, port) {
   const node = byID(s.g.nodes, id)
   const path = node?.config?.path
@@ -562,16 +580,16 @@ export function ruleForm(s, id, port) {
     options[1].textContent = '单独指定列表'
   }
   if (node?.kind === 'agent.call' && port.id === 'model') {
-    const agent = portAt(s.layout[id], 'in:agent').rule.default
-    const provider =
-      agent?.provider || byID(S.profiles, agent?.profileId || S.project.defaultProfileId)?.value?.provider
-    const suggested = !source(s.g, [id, 'agent']) && byID(S.providers, provider)?.models
-    if (suggested?.length) {
-      rule.querySelector('input').setAttribute('list', 'suggested')
-      rule.insertAdjacentHTML(
-        'beforeend',
-        `<datalist id="suggested">${suggested.map((m) => option(m, m)).join('')}</datalist>`
-      )
+    const agent = callAgent(s, id)
+    const options = rule.querySelector('select').options
+    options[0].textContent = '继承代理主模型'
+    options[1].textContent = '单独指定主模型'
+    if (agent?.provider) {
+      const editor = rule.querySelector('.value-control')
+      const list = uid()
+      editor.querySelector('input').setAttribute('list', list)
+      editor.insertAdjacentHTML('beforeend', `<datalist id="${list}"></datalist><small class="model-info" hidden></small>`)
+      modelSuggestions()(editor, agentSelection(agent))
     }
   }
   place(form, '.slot', rule)
