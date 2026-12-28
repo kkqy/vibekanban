@@ -61,7 +61,7 @@ func TestInventoryReadsProjectAndDoesNotDevelopItsOwnCards(t *testing.T) {
 	}
 }
 
-func TestAgentCallSnapshotsProfilesAndRejectsUnsupportedResume(t *testing.T) {
+func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	if err := b.Import([]agent.Extension{
@@ -81,12 +81,19 @@ func TestAgentCallSnapshotsProfilesAndRejectsUnsupportedResume(t *testing.T) {
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"第一轮"},"model":{"default":"指定"}}},
  {"id":"b","kind":"agent.call","inputs":{"prompt":{"default":"第二轮"},"skillIds":{"default":[]}}},
  {"id":"c","kind":"agent.call","inputs":{"prompt":{"default":"第三轮"},"mcpIds":{"default":[]}}},
- {"id":"d","kind":"agent.call","inputs":{"agent":{"default":{"provider":"codex","instructions":"","model":"","mcpIds":[],"skillIds":[]}},"sessionId":{"default":"旧会话"}}}],
+ {"id":"d","kind":"session.continue","inputs":{"prompt":{"default":"接着第一轮"}}},
+ {"id":"copy","kind":"session.agent"},
+ {"id":"fresh","kind":"agent.call","inputs":{"prompt":{"default":"独立审查"}}},
+ {"id":"missing","kind":"session.continue"}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]},
  {"kind":"exec","from":["a","next"],"to":["b","in"]},
  {"kind":"exec","from":["b","next"],"to":["c","in"]},
  {"kind":"exec","from":["c","next"],"to":["d","in"]},
- {"kind":"data","from":["b","sessionId"],"to":["c","sessionId"]}]}`)
+ {"kind":"data","from":["a","session"],"to":["d","session"]},
+ {"kind":"exec","from":["d","next"],"to":["fresh","in"]},
+ {"kind":"data","from":["d","session"],"to":["copy","session"]},
+ {"kind":"data","from":["copy","value"],"to":["fresh","agent"]},
+ {"kind":"exec","from":["fresh","next"],"to":["missing","in"]}]}`)
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
 	first := runner.next(t)
 	if first.Model != "指定" || len(first.Extensions) != 2 {
@@ -105,9 +112,20 @@ func TestAgentCallSnapshotsProfilesAndRejectsUnsupportedResume(t *testing.T) {
 		t.Fatal(third.Request)
 	}
 	third.reply <- "第三轮回复"
+	resumed := runner.next(t)
+	if first.SessionID != "" || second.SessionID != "" || third.SessionID != "" || resumed.SessionID == "" ||
+		resumed.SessionDir != first.SessionDir || resumed.Model != first.Model || len(resumed.Extensions) != 2 || resumed.Prompt != "接着第一轮" {
+		t.Fatal("只应接续第一轮并使用当时的配置", resumed.Request)
+	}
+	resumed.reply <- "已继续"
+	fresh := runner.next(t)
+	if fresh.SessionID != "" || fresh.SessionDir == first.SessionDir || fresh.Model != first.Model || len(fresh.Extensions) != 2 {
+		t.Fatal("从会话提取代理后应开启独立对话", fresh.Request)
+	}
+	fresh.reply <- "已审查"
 	waitRun(t, b, id, "failed")
 	steps := must(b.RunDetail(id))["steps"].([]Step)
-	if len(steps) != 5 || steps[4].Error == nil || !strings.Contains(steps[4].Error.Message, "不支持会话续接") || len(runner) != 0 {
+	if len(steps) != 7 || steps[6].Error == nil || !strings.Contains(steps[6].Error.Message, "未提供会话") || len(runner) != 0 {
 		t.Fatal(steps)
 	}
 	data := bp.Decode[object](must(b.StepDetail(id, steps[1].ID))["call"])
@@ -289,8 +307,10 @@ func TestParallelProfilesKeepSupplierAndExtensionChoices(t *testing.T) {
 	op, _ := operationGraph(t, b, p.ID, "检查", `{"format":1,"nodes":[
 		{"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
 		{"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"检查"}}},
-		{"id":"b","kind":"agent.call","inputs":{"prompt":{"default":"复核"},"mcpIds":{"default":[]},"skillIds":{"default":[]}}}],
-		"edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]},{"kind":"exec","from":["a","next"],"to":["b","in"]}]}`)
+		{"id":"b","kind":"agent.call","inputs":{"prompt":{"default":"复核"},"mcpIds":{"default":[]},"skillIds":{"default":[]}}},
+		{"id":"resume","kind":"session.continue","inputs":{"prompt":{"default":"补充结论"}}}],
+		"edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]},{"kind":"exec","from":["a","next"],"to":["b","in"]},
+		{"kind":"exec","from":["b","next"],"to":["resume","in"]},{"kind":"data","from":["a","session"],"to":["resume","session"]}]}`)
 	one := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
 	a := runner.next(t)
 	if a.Supplier.ID != first.ID || a.Launch.ID != "work" || a.Model != "first-model" || len(a.Extensions) != 2 ||
@@ -320,6 +340,12 @@ func TestParallelProfilesKeepSupplierAndExtensionChoices(t *testing.T) {
 			t.Fatal(next.Request)
 		}
 		next.reply <- "已复核"
+		resumed := runner.next(t)
+		if resumed.SessionID == "" || resumed.Supplier.ID != r.s.ID || resumed.Supplier.KeyEnv != r.s.KeyEnv ||
+			resumed.Launch != r.call.Launch || resumed.Model != r.call.Model || len(resumed.Extensions) != len(r.call.Extensions) {
+			t.Fatal("续接时应沿用首轮选择", resumed.Request)
+		}
+		resumed.reply <- "已补充"
 		waitRun(t, b, r.id, "completed")
 		step := must(b.RunDetail(r.id))["steps"].([]Step)[1]
 		record := bp.Decode[object](must(b.StepDetail(r.id, step.ID))["call"])

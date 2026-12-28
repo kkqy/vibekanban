@@ -22,6 +22,7 @@ type work struct {
 	node    bp.Node
 	project Project
 	inputs  bp.Evaluation
+	session *session
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
@@ -57,17 +58,56 @@ func (b *Board) schedule() {
 				break
 			}
 			b.wg.Go(func() {
-				defer func() {
-					w.cancel()
-					b.mu.Lock()
-					delete(b.active, w.step.ID)
-					b.notify()
-					b.mu.Unlock()
-				}()
+				defer w.cancel()
+				defer b.release(w.step.ID)
 				b.perform(w)
 			})
 		}
 	}
+}
+
+// 同一会话只允许一轮对话在执行。等待时让出全局名额，轮到自己时直接接过上一轮的名额。
+func (b *Board) waitForSession(w *work, id string) {
+	b.mu.Lock()
+	call := b.active[w.step.ID]
+	call.session = id
+	for _, other := range b.active {
+		if other.session == id && other.wait == nil {
+			call.wait = make(chan struct{})
+			b.notify()
+			break
+		}
+	}
+	b.active[w.step.ID] = call
+	b.mu.Unlock()
+	if call.wait != nil {
+		select {
+		case <-call.wait:
+		case <-w.ctx.Done():
+		}
+	}
+}
+
+func (b *Board) release(id int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	done := b.active[id]
+	delete(b.active, id)
+	if done.session != "" && done.wait == nil {
+		var next int64
+		for step, call := range b.active {
+			if call.session == done.session && call.wait != nil && (next == 0 || step < next) {
+				next = step
+			}
+		}
+		if next != 0 {
+			call := b.active[next]
+			close(call.wait)
+			call.wait = nil
+			b.active[next] = call
+		}
+	}
+	b.notify()
 }
 
 // 单个调度循环认领步骤。名额已满时仍可越过排队中的代理推进普通动作。
@@ -81,7 +121,7 @@ func (b *Board) claim() (*work, error) {
 	defer tx.Rollback()
 	remaining := b.config.Concurrency
 	for _, call := range b.active {
-		if call.agent {
+		if call.agent && call.wait == nil {
 			remaining--
 		}
 	}
@@ -103,7 +143,7 @@ func (b *Board) claim() (*work, error) {
 			return nil, err
 		}
 		n := p.Nodes[s.NodeID]
-		agent := n.Kind == "agent.call"
+		agent := n.IsAgentCall()
 		if agent && remaining <= 0 {
 			after = s.ID
 			continue
@@ -174,6 +214,11 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 				}
 				v, err := profile(b.db, id)
 				return v.Value, err
+			case "session.agent":
+				s, err := readSession(b.db, p.ID, in)
+				return s.Value, err
+			case "task.session.get":
+				return taskSession(b.db, p.ID, in)
 			case "task.get":
 				t, err := task(b.db, numberID(in["id"]))
 				if err != nil || t.ProjectID != p.ID {
@@ -252,11 +297,16 @@ func (b *Board) perform(w *work) {
 	if !delayDone && evaluate {
 		w.inputs, d = b.resolve(w)
 	}
+	if d == nil && w.node.Kind == "session.continue" {
+		if id := sessionID(w.inputs.Values); id != "" {
+			b.waitForSession(w, id)
+		}
+	}
 	external := false
 	exit := "next"
 	if d == nil && w.ctx.Err() == nil {
 		switch w.node.Kind {
-		case "agent.call", "mcp.call", "file.write", "file.append", "project.command":
+		case "agent.call", "session.continue", "mcp.call", "file.write", "file.append", "project.command":
 			external = true
 			out, call, d = b.external(w)
 			if w.node.Kind == "project.command" && d == nil && out["code"] != 0 {
@@ -298,6 +348,14 @@ func (b *Board) perform(w *work) {
 			}
 		}
 		if d != nil || external {
+			if w.session != nil && out["session"] != nil {
+				ts := now()
+				_, err = tx.Exec(`INSERT INTO sessions(id,project_id,binding_json,created_at,updated_at) VALUES(?,?,?,?,?)
+					ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at`, w.session.ID, w.project.ID, encode(w.session), ts, ts)
+				if err != nil {
+					return err
+				}
+			}
 			if s.InputPort == "item" {
 				key := s.Context.Frames[0]
 				// 条件失败时从循环外走失败出口，无后继时保留帧供原位置重试。
@@ -329,6 +387,10 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 	origin := Origin{r.ID, s.ID}
 	out, exit := object{}, "next"
 	switch n.Kind {
+	case "task.session.set", "task.session.remove":
+		if err := changeTaskSession(tx, r, n.Kind, in, out); err != nil {
+			return err
+		}
 	case "event.task", "event.operation":
 		result, err := eventOutputs(tx, *r, p)
 		if err != nil {

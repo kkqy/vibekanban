@@ -1,5 +1,6 @@
 // 全部图标随应用一起分发，离线环境也可以使用。
 const paths = {
+  session: '<path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/>',
   board: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.6M3 12h.6M3 18h.6"/>',
   history: '<path d="M3 11a9 9 0 1 1 2.3 7M3 4v7h6M12 7v5l3.5 2"/>',

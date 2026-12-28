@@ -91,7 +91,19 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := object{"card": card, "runs": runs, "results": results}
+	sessions, err := collect(b.db, `SELECT t.name,s.id,json_extract(s.binding_json,'$.agent.provider'),s.updated_at
+		FROM task_sessions t JOIN sessions s ON t.session_id=s.id WHERE t.task_id=? ORDER BY t.name`, func(row scanner) (object, error) {
+		var name, ref, provider string
+		var ts int64
+		if err := row.Scan(&name, &ref, &provider, &ts); err != nil {
+			return nil, err
+		}
+		return object{"name": name, "id": ref, "provider": provider, "updatedAt": stamp(ts)}, nil
+	}, id)
+	if err != nil {
+		return nil, err
+	}
+	out := object{"card": card, "runs": runs, "results": results, "sessions": sessions}
 	legacy, err := b.legacyDetail(id)
 	if err != nil {
 		return nil, err
@@ -272,7 +284,7 @@ func (b *Board) RunDetail(id string) (object, error) {
 		kind := plan.Nodes[s.NodeID].Kind
 		if s.Phase == "waiting" {
 			branch["waitingFor"] = map[string]string{"ui.choose": "choice", "ui.input": "input", "join": "join", "delay": "delay", "wait": "condition", "ui.buttons": "buttons", "ui.confirm": "confirm", "debug.break": "breakpoint"}[kind]
-		} else if s.Phase == "ready" && kind == "agent.call" {
+		} else if (s.Phase == "ready" || s.Phase == "evaluating") && plan.Nodes[s.NodeID].IsAgentCall() {
 			branch["waitingFor"] = "agent"
 		}
 		branches = append(branches, branch)

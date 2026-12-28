@@ -18,7 +18,7 @@ import {
   actionLink,
   changed,
 } from '../ui.js'
-import { valueEditor, ruleEditor, fieldsEditor, typeChoices, typeName, extensionChoices } from '../fields.js'
+import { valueEditor, ruleEditor, fieldsEditor, typeChoices, typeName, extensionChoices, hasSession, summary } from '../fields.js'
 import { properties, source, pair, setRule, mergeInputs, realIDs, same, portAt } from './document.js'
 import { jsonPanel } from '../detail.js'
 import {
@@ -115,7 +115,7 @@ function bindings(schema) {
   if (schema?.type === 'array') return bindings(schema.items).map((t) => t + '[]')
   if (schema?.type === 'object')
     return S.catalog.types
-      .filter((t) => t.kind === 'struct' && t.fields.every((f) => f.id in (schema.properties || {})))
+      .filter((t) => t.kind === 'struct' && !hasSession('struct:' + t.id) && t.fields.every((f) => f.id in (schema.properties || {})))
       .map((t) => 'struct:' + t.id)
   if (schema?.enum)
     return S.catalog.types
@@ -305,7 +305,7 @@ function nodeConfig(n) {
       dynamic(select('profileId', '代理配置', list(S.profiles, c.profileId), 'required'))
       break
     case 'constant': {
-      el.innerHTML = select('dataType', '常量类型', typeChoices(c.type)) + '<div class="slot"></div>'
+      el.innerHTML = select('dataType', '常量类型', typeChoices(c.type, true, false)) + '<div class="slot"></div>'
       const sel = el.querySelector('select')
       let editor
       sel.onchange = () => {
@@ -318,10 +318,11 @@ function nodeConfig(n) {
       el.read = () => ({ type: sel.value, value: editor.read() })
       break
     }
-    case 'agent.call': {
+    case 'agent.call':
+    case 'session.continue': {
       const args = fieldsEditor(c.args, '具名输入')
       const prompt = promptEditor(c, args)
-      const outputs = fieldsEditor(c.outputs, '具名输出', false)
+      const outputs = fieldsEditor(c.outputs, '具名输出', false, false)
       el.append(args, prompt, outputs)
       el.insertAdjacentHTML(
         'beforeend',
@@ -337,7 +338,7 @@ function nodeConfig(n) {
       break
     }
     case 'ui.input': {
-      const fields = fieldsEditor(c.fields, '回答字段')
+      const fields = fieldsEditor(c.fields, '回答字段', true, false)
       el.append(fields)
       el.read = () => ({ fields: fields.read() })
       break
@@ -430,8 +431,8 @@ function nodeConfig(n) {
       break
     case 'convert':
       dynamic(
-        select('of', '输入类型', typeChoices(c.of)) +
-          select('type', '目标类型', typeChoices(c.type)) +
+        select('of', '输入类型', typeChoices(c.of, true, false)) +
+          select('type', '目标类型', typeChoices(c.type, true, false)) +
           '<small>结构体和数组转为文本时生成 JSON。将 JSON 文本转入结构体时使用字段标识。</small>'
       )
       break
@@ -553,7 +554,7 @@ export function ruleForm(s, id, port) {
   )
   const rule = ruleEditor(port.type, port.rule, '未收到连线值时', {
     extension: ext,
-    multiline: port.type === 'text' && !['model', 'sessionId', 'title', 'path'].includes(port.id),
+    multiline: port.type === 'text' && !['model', 'name', 'title', 'path'].includes(port.id),
   })
   if (inherit) {
     const options = rule.querySelector('select').options
@@ -598,7 +599,7 @@ export function variableForm(s, id) {
         name: data.get('name').trim(),
         type: sel.value,
         scope: data.get('scope'),
-        initial: editor.read(),
+        initial: hasSession(sel.value) ? (sel.value.endsWith('[]') ? [] : null) : editor.read(),
       }
       return s.change((g) => {
         if (v) Object.assign(v, entry)
@@ -609,6 +610,12 @@ export function variableForm(s, id) {
   const sel = form.elements.varType
   let editor
   sel.onchange = () => {
+    if (hasSession(sel.value)) {
+      const hint = document.createElement('small')
+      hint.textContent = '初始值为空。请在运行时连接会话输出给变量赋值。共享同一会话的调用会依次执行。'
+      place(form, '.slot', hint)
+      return
+    }
     editor = valueEditor(sel.value, v?.initial, '初始值', { multiline: true })
     place(form, '.slot', editor)
   }
@@ -640,6 +647,14 @@ export function liveForm(s, id) {
   const current = s.live.find((l) => l.variableId === id)
   if (!v || !current) return
   const base = 'blueprints/' + s.bid + '/variables/' + encodeURIComponent(id)
+  if (hasSession(v.type, s.catalog)) {
+    return modalForm(
+      '当前值 · ' + v.name,
+      `<p>${esc(summary(v.type, current.value, s.catalog))}</p><small>清空共享变量后，其他引用仍可继续使用原会话。</small>`,
+      '恢复初始值',
+      () => post(base + '/reset', {})
+    )
+  }
   const props = [{ path: [], name: '整个变量', type: v.type }, ...properties(v.type, true, s.catalog)]
   const form = modalForm(
     '当前值 · ' + v.name,

@@ -1,7 +1,7 @@
 import { state as S, esc, byID, statusNames } from '../ui.js'
 import { icon } from '../icons.js'
 import { mathNames, comparisons } from './options.js'
-import { summary, typeName } from '../fields.js'
+import { summary, typeName, hasSession } from '../fields.js'
 import { keyOf, portAt, source, pair, properties } from './document.js'
 
 // 连线和引脚使用同一组类型色。数组用方形端口，执行线用箭头。
@@ -11,6 +11,7 @@ export function pinColor(pin) {
   if (t.endsWith('[]')) return '#65baff'
   if (t === 'task') return '#59e3e0'
   if (t === 'agent') return '#c4a3ff'
+  if (t === 'session') return '#ff996f'
   if (t === 'bool') return '#ff849e'
   if (t === 'text') return '#f9a5e4'
   if (t.startsWith('enum:')) return '#ffc775'
@@ -89,6 +90,11 @@ const icons = {
   'board.list': 'board',
   'file.read': 'file',
   'agent.call': 'robot',
+  'session.continue': 'session',
+  'session.agent': 'robot',
+  'task.session.get': 'session',
+  'task.session.set': 'save',
+  'task.session.remove': 'close',
   'agent.profile': 'robot',
   'agent.default': 'robot',
   'mcp.call': 'plug',
@@ -131,7 +137,7 @@ function nodeState(s, n, singleExit) {
     const waiting = st.phase === 'waiting'
     const label = waiting
       ? waitingLabel(n.members ? s.layout[st.nodeId].kind : n.kind, st)
-      : st.phase === 'ready'
+      : st.phase === 'ready' || (st.phase === 'evaluating' && n.kind === 'session.continue')
         ? '排队中'
         : '工作中'
     return [waiting ? 'waiting' : 'live', label + (active.length > 1 ? ' × ' + active.length : '')]
@@ -234,8 +240,17 @@ function caption(s, n) {
       return conf.descending ? '降序' : '升序'
     case 'agent.call': {
       const src = source(s.g, [n.id, 'agent'])
-      return src ? s.layout[src[0]]?.name : summary('agent', portAt(n, 'in:agent')?.rule?.default)
+      const agent = src ? s.layout[src[0]]?.name : summary('agent', portAt(n, 'in:agent')?.rule?.default)
+      return '新对话 · ' + agent
     }
+    case 'session.continue':
+      return '沿用原会话的上下文'
+    case 'session.agent':
+      return '读取首轮代理配置'
+    case 'task.session.get':
+    case 'task.session.set':
+    case 'task.session.remove':
+      return portAt(n, 'in:name')?.rule?.default || '任务会话'
     case 'fork':
     case 'join':
     case 'foreach':
@@ -265,6 +280,7 @@ function caption(s, n) {
 
 function chip(s, n, pin, from) {
   const [id, key] = from || []
+  const wiredOnly = hasSession(pin.type, s.catalog)
   let value, preview
   if (from) {
     const node = s.view.nodes.get(id) || s.layout[id]
@@ -275,13 +291,15 @@ function chip(s, n, pin, from) {
       preview = `<span>${esc(value)}</span><span>·${esc(output.name)}</span>`
       value += ' · ' + output.name
     }
+  } else if (wiredOnly) {
+    value = s.readonly ? '未连接' : '连接'
   } else if (pin.rule?.optional) {
     value = n.kind === 'agent.call' && ['mcpIds', 'skillIds'].includes(pin.id) ? '继承代理' : '可省略'
   } else value = summary(pin.type, pin.rule?.default, s.catalog)
   const title = pin.name + ' · ' + typeName(pin.type, s.catalog) + (from ? ' · 来自 ' : ' · ') + value
   const action = from
     ? `data-do="locate" data-id="${esc(id)}"`
-    : `data-do="rule" data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
+    : `data-do="${wiredOnly ? 'link' : 'rule'}" data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
   return `<button type="button" class="bp-chip${from ? ' linked' : ''}" title="${esc(title)}" aria-label="${esc(title)}" ${s.readonly && !from ? 'disabled' : action}>${preview || esc(value)}</button>`
 }
 

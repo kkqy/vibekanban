@@ -13,7 +13,7 @@ import {
   blankGraph,
 } from '../ui.js'
 import { icon } from '../icons.js'
-import { typeName, summary, definition } from '../fields.js'
+import { typeName, summary, definition, hasSession } from '../fields.js'
 import { properties, compatible, connect } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
 import { sortable } from './options.js'
@@ -66,10 +66,12 @@ export function palette(s, bound) {
   for (const [event, name] of Object.entries(taskEvents)) add('事件入口', 'event.task', { event }, name)
   for (const kind of ['task.create', 'task.edit', 'task.archive', 'task.restore', 'task.delete', 'task.note'])
     add('任务管理', kind)
+  for (const kind of ['task.session.get', 'task.session.set', 'task.session.remove']) add('任务管理', kind)
   for (const k of ['ui.show', 'ui.diff', 'ui.confirm']) add('交互和调试', k)
-  add('交互和调试', 'ui.input', {
-    fields: [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }],
-  })
+  if (!hasSession(type))
+    add('交互和调试', 'ui.input', {
+      fields: [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }],
+    })
   add('交互和调试', 'ui.choose', { itemType, multiple: type.endsWith('[]') })
   add('交互和调试', 'ui.buttons', {
     buttons: [
@@ -98,13 +100,13 @@ export function palette(s, bound) {
   add('控制流程', 'foreach', { itemType })
   for (const k of ['for', 'while', 'break', 'continue', 'delay', 'wait', 'once', 'gate', 'end'])
     add('控制流程', k)
-  for (const kind of ['agent.call', 'mcp.call', 'agent.default', 'agent.profile'])
+  for (const kind of ['agent.call', 'session.continue', 'session.agent', 'mcp.call', 'agent.default', 'agent.profile'])
     add(
       '代理和工具',
       kind,
       kind === 'agent.profile'
         ? { profileId: S.project.defaultProfileId || S.profiles[0]?.id }
-        : kind === 'agent.call'
+        : kind === 'agent.call' || kind === 'session.continue'
           ? { args: [], outputs: [], template: [] }
           : {}
     )
@@ -163,13 +165,15 @@ export function palette(s, bound) {
     ...shapes,
     ...definitions.filter((t) => t.kind === 'enum').map((t) => 'enum:' + t.id),
   ]
-  for (const t of bound?.pin.type ? [type] : [...types, ...types.map((t) => t + '[]')])
+  for (const t of bound?.pin.type ? [type] : [...types, ...types.map((t) => t + '[]')]) {
+    if (hasSession(t)) continue
     add(
       t.endsWith('[]') ? '数组常量' : '常量',
       'constant',
       { type: t, value: defaultValue(t) },
       typeName(t) + '常量'
     )
+  }
   add('比较和选择', 'compare', { type, op: 'eq' })
   add('比较和选择', 'equals', { type })
   for (const k of ['and', 'or', 'not']) add('比较和选择', k)
@@ -178,10 +182,11 @@ export function palette(s, bound) {
   add('比较和选择', 'between', { type: type === 'int' ? 'int' : 'decimal' })
   add('比较和选择', 'pick', { type, keyType, cases })
   add('比较和选择', 'coalesce', { type, count: 2 })
-  add('比较和选择', 'convert', {
-    of: bound?.pin.direction === 'out' ? type : 'int',
-    type: bound?.pin.direction === 'in' ? type : 'text',
-  })
+  if (!hasSession(type))
+    add('比较和选择', 'convert', {
+      of: bound?.pin.direction === 'out' ? type : 'int',
+      type: bound?.pin.direction === 'in' ? type : 'text',
+    })
   const argument = bound?.pin.direction === 'out' && bound.pin.type
   add(
     '文本',

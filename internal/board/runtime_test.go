@@ -43,7 +43,8 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 	m := must(b.ChangeTask(pr.ID, 0, object{"title": "订单", "status": "done"}, false))
 	d := must(b.Trigger("review", m.Task.ID, object{}))
 	id := d.RunIDs[0]
-	runner.next(t).reply <- `{"points":["编码","分页"]}`
+	planner := runner.next(t)
+	planner.reply <- `{"points":["编码","分页"]}`
 	first, second := runner.next(t), runner.next(t)
 	if b.ActiveAgents() != 2 || first.Agent == second.Agent {
 		t.Fatal("审查和测试应使用各自的代理并行运行")
@@ -59,6 +60,9 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 		}
 	}
 	merge := runner.next(t)
+	if merge.SessionID == "" || merge.SessionDir != planner.SessionDir || first.SessionID != "" || second.SessionID != "" {
+		t.Fatal("应由原主会话汇总两个独立对话的结果")
+	}
 	for _, msg := range []string{"缺少表头", "缺少分页", "reject", "false"} {
 		if !strings.Contains(merge.Prompt, msg) {
 			t.Fatalf("汇合未读取实际结果 %s", merge.Prompt)

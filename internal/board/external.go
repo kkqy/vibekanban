@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -29,20 +31,22 @@ func (b *Board) Tools(ctx context.Context, pid, id string) ([]agent.Tool, error)
 	return ext.Server.Tools(ctx, p.Path)
 }
 
-func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
+func (b *Board) newSession(w *work, requested object) (session, error) {
 	in, n := w.inputs.Values, w.node
 	value, _ := in["agent"].(object)
 	id := bp.Text(value["provider"])
-	req := agent.Request{Agent: id, Dir: w.project.Path}
+	s := session{ID: uid()}
+	if bp.Text(in["sessionId"]) != "" {
+		return s, errors.New("旧版文本标识不能续接对话，请用「继续会话」连接会话输出")
+	}
 	if id == "" {
-		return req, errors.New("请为调用选择代理")
+		return s, errors.New("请为调用选择代理")
 	}
 	dir, err := workingDir(w.project.Path, bp.Text(in["directory"]))
 	if err != nil {
-		return req, err
+		return s, err
 	}
-	req.Dir = dir
-	requested["directory"] = dir
+	s.Dir = dir
 	requested["agent"] = value
 	source := "literal"
 	if w.inputs.Wired["agent"] {
@@ -67,36 +71,31 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 	}
 	requested["source"] = source
 	requested["nodeModel"] = bp.Text(in["model"])
-	req.Model = cmp.Or(bp.Text(in["model"]), bp.Text(value["model"]))
 	if id == "api" {
-		return req, errors.New("此配置使用了已移除的内置代理，请改用外部代理")
+		return s, errors.New("此配置使用了已移除的内置代理，请改用外部代理")
 	}
 	provider, err := b.provider(b.db, id, bp.Text(value["launchId"]))
 	if err != nil {
-		return req, err
+		return s, err
 	}
-	req.Launch = provider.Launches.Current()
-	if req.Launch.ID != "" {
-		requested["launch"] = req.Launch
+	if !provider.Available {
+		return s, errors.New(cmp.Or(provider.Problem, "未找到 "+provider.Name+" 的命令，请检查代理中心的启动方案"))
 	}
-	requested["executable"] = provider.Executable
+	s.Launch = provider.Launches.Current()
+	s.Executable = provider.Executable
 	supplierID := cmp.Or(bp.Text(value["supplierId"]), provider.DefaultSupplierID)
-	req.Supplier, err = connection(b.db, id, supplierID)
+	s.Supplier, err = connection(b.db, id, supplierID)
 	if err != nil {
-		return req, err
+		return s, err
 	}
-	req.Model = cmp.Or(req.Model, req.Launch.Model)
-	if req.Supplier.ID != "" {
-		s := req.Supplier
-		requested["supplier"] = object{"id": s.ID, "name": s.Name, "protocol": s.Protocol, "baseUrl": s.BaseURL}
-		if req.Model == "" && len(s.Models) > 0 {
-			req.Model = s.Models[0]
-		}
+	s.Value = maps.Clone(value)
+	s.Value["launchId"] = cmp.Or(s.Launch.ID, "native")
+	s.Value["supplierId"] = cmp.Or(s.Supplier.ID, "native")
+	model := cmp.Or(bp.Text(in["model"]), bp.Text(value["model"]), s.Launch.Model)
+	if model == "" && len(s.Supplier.Models) > 0 {
+		model = s.Supplier.Models[0]
 	}
-	if req.Model != "" {
-		requested["effectiveModel"] = req.Model
-	}
-	selected := []agent.Summary{}
+	s.Value["model"] = model
 	defaults, err := collect(b.db, `SELECT id FROM extensions WHERE EXISTS
 		(SELECT 1 FROM json_each(body,'$.clients') WHERE value=?) ORDER BY id`, func(s scanner) (string, error) {
 		var extID string
@@ -104,9 +103,8 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 		return extID, err
 	}, id)
 	if err != nil {
-		return req, err
+		return s, err
 	}
-	ids := map[string][]string{}
 	for _, key := range []string{"mcp", "skill"} {
 		list, provided := in[key+"Ids"]
 		if provided {
@@ -115,23 +113,63 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 			list = value[key+"Ids"]
 			requested[key+"Mode"] = "inherit"
 		}
-		ids[key] = bp.Decode[[]string](list)
+		ids := bp.Decode[[]string](list)
 		// 调用明确给出的列表具有最终决定权，包括空列表。
 		if !provided && value[key+"Only"] != true {
 			for _, extID := range defaults {
 				if strings.HasPrefix(extID, key+":") {
-					ids[key] = append(ids[key], extID)
+					ids = append(ids, extID)
 				}
 			}
 		}
-	}
-	for _, key := range []string{"mcp", "skill"} {
-		seen := map[string]bool{}
-		for _, extID := range ids[key] {
-			if seen[extID] {
-				continue
+		selected := []string{}
+		for _, extID := range ids {
+			if !slices.Contains(selected, extID) {
+				selected = append(selected, extID)
 			}
-			seen[extID] = true
+		}
+		s.Value[key+"Ids"], s.Value[key+"Only"] = selected, true
+	}
+	return s, nil
+}
+
+func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
+	var s session
+	var err error
+	if w.node.Kind == "session.continue" {
+		s, err = readSession(b.db, w.project.ID, w.inputs.Values)
+		requested["source"], requested["session"] = "session", w.inputs.Values["session"]
+		requested["agent"] = s.Value
+		requested["mcpMode"], requested["skillMode"] = "session", "session"
+	} else {
+		s, err = b.newSession(w, requested)
+	}
+	if err != nil {
+		return agent.Request{}, err
+	}
+	w.session = &s
+	req := agent.Request{
+		Agent: bp.Text(s.Value["provider"]), Model: bp.Text(s.Value["model"]), Dir: s.Dir,
+		Supplier: s.Supplier, Launch: s.Launch, SessionID: s.NativeID,
+		SessionDir: filepath.Join(b.config.DataDir, "sessions", s.ID),
+	}
+	requested["directory"], requested["executable"] = s.Dir, s.Executable
+	if s.Launch.ID != "" {
+		requested["launch"] = s.Launch
+	}
+	if s.Supplier.ID != "" {
+		ep := s.Supplier
+		requested["supplier"] = object{"id": ep.ID, "name": ep.Name, "protocol": ep.Protocol, "baseUrl": ep.BaseURL}
+	}
+	if req.Model != "" {
+		requested["effectiveModel"] = req.Model
+	}
+	if s.NativeID != "" {
+		req.Launch.Executable = cmp.Or(s.Executable, req.Launch.Executable)
+	}
+	selected := []agent.Summary{}
+	for _, key := range []string{"mcp", "skill"} {
+		for _, extID := range bp.Decode[[]string](s.Value[key+"Ids"]) {
 			ext, err := extension(b.db, extID)
 			if err != nil || ext.Kind != key {
 				requested["extensions"] = selected
@@ -142,14 +180,8 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 		}
 	}
 	requested["extensions"] = selected
-	if !provider.Available {
-		return req, errors.New(cmp.Or(provider.Problem, "未找到 "+provider.Name+" 的命令，请检查代理中心的启动方案"))
-	}
-	if bp.Text(in["sessionId"]) != "" {
-		return req, fmt.Errorf("当前 %s 接入暂不支持会话续接", id)
-	}
-	prompt := w.plan.Prompt(n, in)
-	if instructions := bp.Text(value["instructions"]); instructions != "" {
+	prompt := w.plan.Prompt(w.node, w.inputs.Values)
+	if instructions := bp.Text(s.Value["instructions"]); s.NativeID == "" && instructions != "" {
 		prompt = instructions + "\n\n" + prompt
 	}
 	req.Prompt = prompt
@@ -195,7 +227,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	requested := object{}
 	record := object{"requested": requested}
 	fail := func(err error) (object, object, *bp.Diagnostic) {
-		if len(requested) == 0 || n.Kind == "agent.call" && requested["extensions"] == nil {
+		if len(requested) == 0 || n.IsAgentCall() && requested["extensions"] == nil {
 			record = nil
 		}
 		return object{}, record, &bp.Diagnostic{Code: "call_failed", NodeID: n.ID, Message: err.Error()}
@@ -207,7 +239,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	var dir string
 	timeout := b.config.Timeout
 	switch n.Kind {
-	case "agent.call":
+	case "agent.call", "session.continue":
 		seconds := numberID(w.inputs.Values["timeout"])
 		if seconds < 0 {
 			return fail(errors.New("超时秒数不能小于零"))
@@ -260,7 +292,7 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	if err != nil {
 		return fail(err)
 	}
-	if n.Kind == "agent.call" {
+	if n.IsAgentCall() {
 		b.mu.Lock()
 		call := b.active[w.step.ID]
 		call.calling = true
@@ -307,14 +339,18 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 		out["value"] = val
 		return out, record, nil
 	}
-	raw, err := b.runner.Run(ctx, req)
+	result, err := b.runner.Run(ctx, req)
 	if err != nil {
 		reason := err.Error()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			reason = "调用超过时限 " + timeout.String()
 		}
-		return object{"raw": raw}, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
+		return object{"raw": result.Text}, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
 	}
-	out, d := w.plan.Outputs(n, raw)
+	out, d := w.plan.Outputs(n, result.Text)
+	if result.SessionID != "" {
+		w.session.NativeID = result.SessionID
+		out["session"] = object{"id": w.session.ID}
+	}
 	return out, record, d
 }

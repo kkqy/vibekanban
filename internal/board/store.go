@@ -26,7 +26,7 @@ type Config struct {
 
 type Runner interface {
 	Agents() []agent.Agent
-	Run(context.Context, agent.Request) (string, error)
+	Run(context.Context, agent.Request) (agent.Result, error)
 }
 
 type Board struct {
@@ -50,6 +50,8 @@ type runningCall struct {
 	agent   bool
 	calling bool
 	cancel  context.CancelFunc
+	session string
+	wait    chan struct{}
 }
 
 type queryer interface {

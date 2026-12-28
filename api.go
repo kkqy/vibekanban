@@ -251,7 +251,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 				"id": p.ID, "name": p.Name, "available": p.Available, "models": models,
 				"executable": p.Executable, "problem": p.Problem, "launches": p.Launches,
 				"protocols": agent.Protocols(p.ID), "defaultSupplierId": p.DefaultSupplierID,
-				"customModel": true, "sessions": false, "tools": true, "skills": true,
+				"customModel": true, "sessions": true, "tools": true, "skills": true,
 				"structured": "validated", "progress": true, "usage": false,
 			})
 		}

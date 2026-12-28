@@ -55,6 +55,8 @@ var Names = map[string]string{
 	"constant": "常量", "variable.get": "读取变量", "variable.set": "写入变量",
 	"project.name": "获取项目名称", "project.path": "获取项目路径", "project.description": "获取项目说明",
 	"agent.default": "获取项目默认代理", "agent.profile": "读取代理配置",
+	"session.continue": "继续会话", "session.agent": "获取会话代理",
+	"task.session.get": "获取任务会话", "task.session.set": "设置任务会话", "task.session.remove": "移除任务会话",
 	"file.read": "读取文件", "board.list": "获取任务看板", "task.get": "读取任务",
 	"field": "读取属性", "struct.make": "构造结构体", "equals": "相等", "and": "并且", "or": "或者", "not": "取反", "math": "算术运算", "convert": "转换类型",
 	"array.filter": "筛选数组", "array.at": "取数组项", "array.count": "数组计数",
@@ -236,6 +238,23 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		value("text")
 	case "agent.default", "agent.profile":
 		value("agent")
+	case "session.agent":
+		input("session", "会话", "session")
+		value("agent")
+	case "task.session.get", "task.session.set", "task.session.remove":
+		if n.Kind != "task.session.get" {
+			action()
+			success()
+		}
+		input("task", "目标任务", "task")
+		input("name", "会话名称", "text")
+		switch n.Kind {
+		case "task.session.get":
+			output("value", "会话", "session")
+		case "task.session.set":
+			input("session", "会话", "session")
+			output("session", "会话", "session")
+		}
 	case "task.history", "task.results":
 		input("task", "目标任务", "task")
 		if n.Kind == "task.history" {
@@ -426,6 +445,9 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		}
 		value(typ)
 	case "convert":
+		if c.HasSession(typ) || c.HasSession(n.Str("of")) {
+			return d, fmt.Errorf("会话只能通过连线传递，请使用「获取会话代理」读取代理")
+		}
 		input("value", "输入", n.Str("of"))
 		value(typ)
 	case "text.format":
@@ -627,25 +649,55 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		output("item", "当前项", item)
 		output("index", "下标", "int")
 
-	case "agent.call":
+	case "agent.call", "session.continue":
 		action()
 		success()
-		input("agent", "代理", "agent", Values{"resolve": "projectAgent"})
-		input("model", "模型", "text")
+		if n.Kind == "agent.call" {
+			input("agent", "代理", "agent", Values{"resolve": "projectAgent"})
+			input("model", "模型", "text")
+		} else {
+			input("session", "会话", "session")
+		}
 		input("prompt", "提示词", "text")
-		input("sessionId", "会话标识", "text")
-		input("mcpIds", "MCP 服务", "text[]")
-		input("skillIds", "技能", "text[]")
-		input("directory", "工作目录", "text")
+		if n.Kind == "agent.call" {
+			input("mcpIds", "MCP 服务", "text[]")
+			input("skillIds", "技能", "text[]")
+			input("directory", "工作目录", "text")
+			// 旧版本的文本引脚从未产生会话。只保留已被旧图引用的端点，历史版本仍可编译。
+			legacy := Endpoint{n.ID, "sessionId"}
+			_, oldInput := n.Inputs["sessionId"]
+			oldOutput := false
+			for _, edge := range g.Edges {
+				oldInput = oldInput || edge.To == legacy
+				oldOutput = oldOutput || edge.From == legacy
+			}
+			for _, group := range g.Composites {
+				for _, port := range group.Ports {
+					if slices.Contains(port.Targets, legacy) {
+						oldInput = oldInput || port.Direction == "in"
+						oldOutput = oldOutput || port.Direction == "out"
+					}
+				}
+			}
+			if oldInput {
+				input("sessionId", "旧会话标识", "text")
+			}
+			if oldOutput {
+				output("sessionId", "旧会话标识", "text")
+			}
+		}
 		input("timeout", "超时秒数", "int")
 		for _, f := range n.Fields("args") {
 			param(f)
 		}
+		output("session", "会话", "session")
 		for _, f := range n.Fields("outputs") {
+			if c.HasSession(f.Type) {
+				return d, fmt.Errorf("请使用节点的会话输出，回复字段不能生成会话")
+			}
 			output(f.ID, f.Name, f.Type)
 		}
 		output("raw", "原始回复", "text")
-		output("sessionId", "会话标识", "text")
 	case "mcp.call":
 		action()
 		success()
@@ -667,7 +719,11 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			input(key, name, typ)
 		}
 		out, _ := n.Config["outputSchema"].(Values)
-		value(cmp.Or(n.Str("outputType"), ToolType(out)))
+		outputType := cmp.Or(n.Str("outputType"), ToolType(out))
+		if c.HasSession(outputType) {
+			return d, fmt.Errorf("工具返回值不能生成会话")
+		}
+		value(outputType)
 		output("raw", "原始结果", "text")
 	case "ui.confirm", "ui.buttons", "debug.break":
 		action()

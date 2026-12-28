@@ -1,6 +1,6 @@
 # 存储、事务与升级
 
-[设计总览](../design.md) · [目标 DDL](schema.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
+[设计总览](../design.md) · [运行表](schema.sql) · [会话表](sessions.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
 
 ## 数据落点
 
@@ -13,6 +13,8 @@ ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、�
 | 项目与看板 | `projects`、`cards` | `projects.commands_json` 保存可选命令、参数、工作目录与超时。一个项目一组卡片。`completed_at` 和 `archived_at` 独立，卡片无代理排队字段 |
 | 代理和扩展 | `agent_profiles.value_json`、`extensions.body` | 项目指向默认配置。代理值可含供应商、启动方案引用及扩展继承开关。沿用现有扩展 ID，`clients` 保存默认启用范围，缺省为空 |
 | 项目级定义 | `type_defs.definition_json`、`operations.params_json` | 结构体字段、枚举成员及操作参数按显示顺序保存。内置操作用 `builtin_key` 找回模板 |
+| 会话 | `sessions.binding_json` | 按项目和内部 ID 读取客户端会话标识、首轮代理值、目录、可执行程序、启动方案和供应商配置。与首轮步骤输出一起提交，成功续接时更新使用时间。对话历史留在客户端 |
+| 任务会话 | `task_sessions` | 每个任务按名称关联会话，重设同名关联时替换引用。移除名称或删除任务只解除对应关联，变量和其他任务持有的引用仍可用 |
 | 蓝图头与版本 | `blueprints`、`blueprint_versions` | 头保存名称、启用、`active_version` 和 `saved_version`。每次保存追加图及当时用到的类型、操作签名和节点描述快照 |
 | 实时变量 | `variable_values` | 主键为蓝图和变量 ID。声明与初始值在图版本中，当前值独立。相同变量跨版本继承，换类型生成新 ID |
 | 发生的事件 | `trigger_events` | 每次用户触发或任务变更各有事件 ID。保存来源、操作或任务、参数与当时的前后值、发起执行和步骤 |
@@ -63,14 +65,14 @@ ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、�
 
 ## 迁移现有数据库
 
-[启动流程](../../internal/board/store.go)先进行[数据库迁移](../../internal/board/migrate.go)，再恢复新版执行并启动调度。[建表脚本](schema.sql)和示例由 [assets.go](assets.go) 直接编入可执行文件，[镜像上下文](../../.dockerignore)包含相同资源。
+[启动流程](../../internal/board/store.go)先进行[数据库迁移](../../internal/board/migrate.go)，再恢复新版执行并启动调度。[建表脚本](schema.sql)、[会话表](sessions.sql)和示例由 [assets.go](assets.go) 直接编入可执行文件，[镜像上下文](../../.dockerignore)包含相同资源。
 
 1. 停止旧实例，完整备份数据目录和关联项目，记录旧任务数、最高 ID、扩展数和日志数。保持旧工作树路径。用副本先演练。
 2. 读 `PRAGMA user_version`。空库和未升级库都从 0 开始。开启事务，建新表并复用 `extensions`。有旧 `tasks` 时按行读 `id, body`，主键以行 ID 为准，不能信任旧 JSON 内的 ID。旧 `tasks` 和 `events` 保留只读，旧日志没有入口或执行语义。
 3. 旧 `project` 按原 [workspace.go](../../internal/board/workspace.go) 规则还原项目根或其子目录，同目录归一为一个项目。无项目但有独立工作区的任务各自登记原工作区，无工作区的独立任务归入数据目录下的「未分配」项目。无法找到原目录时保留路径并允许用户修改，历史可读。
 4. 把旧 `description` 映射到 `content`，转换时间，按原列内更新时间和 ID 排序后写入 `cards`，保留原 ID。递增序号取旧 `sqlite_sequence` 与已导入最大 ID 的较大值，已删除任务的旧 ID 不再分配。配置、协作者、优先级、反馈、尝试、工作区和补丁基线从旧正文按 ID 读取，历史仍显示其原义。
-5. 迁移直接写行，不调用新增任务用例，不生成历史触发事件或虚构执行。给迁入项目安装同样的模板。完成核对后在本事务内设置 `PRAGMA user_version = 4` 并提交。
-6. 版本 1 先为项目加上空命令列表，为步骤加上 `wake_at` 和等待索引。版本 1 和 2 新增 `agent_launches`。版本 1、2 和 3 均新增 `suppliers` 和 `agent_defaults`，同一事务内将 `user_version` 升到 4。旧库中的 `agent_sessions` 保持原样，运行时不再读写。新库不创建该表。已有代理配置、蓝图版本和执行记录均不改写。版本 4 再次打开只执行[重启恢复](runtime.md#重启恢复)。
+5. 迁移直接写行，不调用新增任务用例，不生成历史触发事件或虚构执行。给迁入项目安装同样的模板。完成核对后在本事务内设置 `PRAGMA user_version = 5` 并提交。
+6. 版本 1 先为项目加上空命令列表，为步骤加上 `wake_at` 和等待索引。版本 1 和 2 新增 `agent_launches`。版本 1、2 和 3 均新增 `suppliers` 和 `agent_defaults`。版本 1 至 4 都创建 `sessions` 和 `task_sessions`，同一事务内将 `user_version` 升到 5。旧库中的 `agent_sessions` 保持原样，运行时不再读写。新库不创建该表。已有代理配置、蓝图版本和执行记录均不改写。版本 5 再次打开只执行[重启恢复](runtime.md#重启恢复)。
 7. 核对 `PRAGMA foreign_key_check` 为空、卡片 ID 集合与旧库一致、日志和扩展数不变、旧补丁可读、迁入时 Agent 调用数为零。迁移失败先回滚事务。需要退回旧程序时停新实例，另存升级后数据，恢复备份和原路径，再启动旧程序。旧程序不会读取升级后新增的卡片。
 
 | 旧状态 | 新状态 | 历史呈现和处理 |

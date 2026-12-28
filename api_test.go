@@ -154,11 +154,17 @@ func TestExternalProviderSelection(t *testing.T) {
 	providers := request[[]struct {
 		ID        string
 		Available bool
+		Sessions  bool
 		Models    []string
 		Launches  agent.LaunchSet
 	}](c, "GET", "providers", nil, 200)
 	if len(providers) != 4 || providers[0].ID != "codex" || !providers[0].Available || !reflect.DeepEqual(providers[0].Launches, set) || !reflect.DeepEqual(providers[0].Models, []string{"selected"}) {
 		t.Fatal(providers)
+	}
+	for _, provider := range providers {
+		if !provider.Sessions {
+			t.Fatalf("未声明 %s 的续接能力", provider.ID)
+		}
 	}
 	for _, d := range request[[]bp.TypeDef](c, "GET", "types", nil, 200) {
 		if d.ID == "provider" && (len(d.Members) != 4 || slices.ContainsFunc(d.Members, func(m bp.Member) bool { return m.ID == "api" })) {

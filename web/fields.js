@@ -13,7 +13,7 @@ import {
   uid,
 } from './ui.js'
 
-const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', agent: '代理' }
+const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', agent: '代理', session: '会话' }
 export function definition(type, catalog = S.catalog) {
   return [...S.builtins, ...catalog.types].find(
     (d) => d.kind + ':' + d.id === type || (['task', 'agent'].includes(type) && d.id === type)
@@ -24,19 +24,23 @@ export function typeName(t, catalog = S.catalog) {
   if (t.endsWith('[]')) return typeName(t.slice(0, -2), catalog) + '数组'
   return baseTypes[t] || definition(t, catalog)?.name || t
 }
-export function typeChoices(current, list = true) {
+export function hasSession(type, catalog = S.catalog) {
+  const base = type?.replace(/(\[\])+$/, '')
+  return base === 'session' || (base?.startsWith('struct:') &&
+    definition(base, catalog)?.fields.some((f) => hasSession(f.type, catalog)))
+}
+export function typeChoices(current, list = true, allowSession = true) {
   const names = { ...baseTypes }
   for (const item of [...S.builtins, ...S.catalog.types]) {
     if (item.id === 'task' || item.id === 'agent') continue
     names[item.kind + ':' + item.id] = item.name
   }
-  const options = Object.entries(names)
-    .map(([v, l]) => option(v, l, current))
-    .join('')
+  const types = Object.entries(names).filter(([v]) => allowSession || !hasSession(v))
+  const options = types.map(([v, l]) => option(v, l, current)).join('')
   return (
     options +
     (list
-      ? `<optgroup label="数组">${Object.entries(names)
+      ? `<optgroup label="数组">${types
           .map(([v, l]) => option(v + '[]', l + '数组', current))
           .join('')}</optgroup>`
       : '')
@@ -51,6 +55,7 @@ export function summary(type, value, catalog = S.catalog) {
   if (type === 'bool') return value ? '真' : '假'
   if (type === 'task') return value.title || '任务 #' + value.taskId
   if (type === 'agent') return [providerName(value.provider), value.model].filter(Boolean).join(' · ')
+  if (type === 'session') return '会话 · ' + value.id.slice(0, 8)
   if (type?.startsWith('enum:'))
     return definition(type, catalog)?.members.find((m) => m.value === value)?.name ?? String(value)
   if (typeof value === 'object') return value.title || Object.values(value).map(String).join(' · ')
@@ -378,6 +383,11 @@ export function valueEditor(type, initial, label, opts = {}) {
 
 export function ruleEditor(type, rule = { optional: true }, label = '输入规则', opts = {}) {
   const el = box('rule-editor')
+  if (hasSession(type)) {
+    el.innerHTML = '<small>会话由蓝图连线提供。</small>'
+    el.read = () => ({ optional: true })
+    return el
+  }
   el.innerHTML = select(
     'rule',
     label,
@@ -404,6 +414,11 @@ export function parameterForm(fields, opts = {}) {
     rows = []
   for (const f of fields) {
     const row = box('param')
+    if (hasSession(f.type, opts.catalog)) {
+      row.innerHTML = `<small>「${esc(f.name)}」由蓝图触发时传入，手动操作时省略。</small>`
+      body.append(row)
+      continue
+    }
     const control = valueEditor(f.type, f.rule.default, f.name, {
       ...opts,
       dynamic: f.type === 'task' || (f.type === 'agent' && f.rule.default?.resolve != null),
@@ -431,7 +446,7 @@ export function parameterForm(fields, opts = {}) {
   return body
 }
 
-export function fieldsEditor(fields = [], title = '参数', rules = true) {
+export function fieldsEditor(fields = [], title = '参数', rules = true, allowSession = true) {
   const el = box()
   el.innerHTML = `<div class="row spread"><h3>${esc(title)}</h3>${button('append-field', '添加', 'plus', 'btn compact')}</div>`
   const list = box()
@@ -442,7 +457,7 @@ export function fieldsEditor(fields = [], title = '参数', rules = true) {
     const header = box('array-row')
     header.innerHTML =
       input('name', '名称', f.name, 'required') +
-      select('type', '类型', typeChoices(f.type || 'text')) +
+      select('type', '类型', typeChoices(f.type || 'text', true, allowSession)) +
       iconButton('remove-field', '移除字段', 'close')
     header.querySelector('button').onclick = () => row.remove()
     const type = header.querySelector('select')

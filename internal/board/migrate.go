@@ -62,10 +62,10 @@ func (b *Board) migrate() error {
 	if err := b.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version == 4 {
+	if version == 5 {
 		return nil
 	}
-	if version < 0 || version > 4 {
+	if version < 0 || version > 5 {
 		return fmt.Errorf("不支持数据库版本 %d", version)
 	}
 	return b.update(func(tx *sql.Tx) error {
@@ -92,12 +92,17 @@ func (b *Board) migrate() error {
 					return err
 				}
 			}
-			if _, err := tx.Exec(`CREATE TABLE suppliers (id TEXT PRIMARY KEY,body TEXT NOT NULL);
-				CREATE TABLE agent_defaults (provider TEXT PRIMARY KEY, supplier_id TEXT NOT NULL REFERENCES suppliers(id));`); err != nil {
+			if version < 4 {
+				if _, err := tx.Exec(`CREATE TABLE suppliers (id TEXT PRIMARY KEY,body TEXT NOT NULL);
+					CREATE TABLE agent_defaults (provider TEXT PRIMARY KEY, supplier_id TEXT NOT NULL REFERENCES suppliers(id));`); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(design.SessionSchema); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec("PRAGMA user_version=4")
+		_, err := tx.Exec("PRAGMA user_version=5")
 		return err
 	})
 }

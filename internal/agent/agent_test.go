@@ -127,8 +127,8 @@ esac
 				t.Fatal(err)
 			}
 			for _, want := range append(test.want, "manual-tool") {
-				if !strings.Contains(out, want) {
-					t.Fatalf("缺少 %q，收到 %s", want, out)
+				if !strings.Contains(out.Text, want) {
+					t.Fatalf("缺少 %q，收到 %s", want, out.Text)
 				}
 			}
 		})
@@ -177,7 +177,7 @@ echo '{"ok":true}'
 			}
 			r := Runner{TempDir: configs}
 			out, err := r.Run(t.Context(), Request{Agent: provider, Model: "review-mini", Dir: project, Prompt: "请审查", Extensions: extensions, Log: func(msg string) { t.Log(msg) }})
-			if err != nil || out != `{"ok":true}` {
+			if err != nil || out.Text != `{"ok":true}` {
 				t.Fatal(err, out)
 			}
 			read := func(name string) string {
@@ -200,7 +200,7 @@ echo '{"ok":true}'
 			}
 			if provider == "codex" {
 				partial, callErr := r.Run(t.Context(), Request{Agent: provider, Dir: project, Prompt: "部分结果", Log: func(string) {}})
-				if partial != "已检查两项" || callErr == nil || !strings.Contains(callErr.Error(), "连接中断") {
+				if partial.Text != "已检查两项" || callErr == nil || !strings.Contains(callErr.Error(), "连接中断") {
 					t.Fatal("应同时保留原始回复和命令错误", partial, callErr)
 				}
 			}
@@ -269,12 +269,12 @@ esac
 			req := Request{Agent: tc.client, Dir: dir, Supplier: s, Launch: Launch{Executable: exe}, Extensions: []Extension{srv}, Log: func(msg string) { t.Log(msg) }}
 			r := Runner{TempDir: temp}
 			got, err := r.Run(t.Context(), req)
-			if err != nil || strings.Contains(got, os.Getenv("TEAM_KEY")) {
+			if err != nil || strings.Contains(got.Text, os.Getenv("TEAM_KEY")) {
 				t.Fatalf("启动失败或密钥出现在参数或配置中 %v", err)
 			}
 			for _, want := range append(tc.want, s.BaseURL, "--model", "base-model") {
-				if !strings.Contains(got, want) {
-					t.Fatalf("缺少 %q，实际为 %s", want, got)
+				if !strings.Contains(got.Text, want) {
+					t.Fatalf("缺少 %q，实际为 %s", want, got.Text)
 				}
 			}
 		})

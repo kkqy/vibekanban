@@ -19,7 +19,7 @@ import (
 	"github.com/tidwall/jsonc"
 )
 
-func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string, error) {
+func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result, error) {
 	var args []string
 	env := ChildEnv()
 	command := cmp.Or(req.Launch.Executable, req.Agent)
@@ -29,7 +29,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 	if s.KeyEnv != "" {
 		key = os.Getenv(s.KeyEnv)
 		if key == "" {
-			return "", fmt.Errorf("供应商「%s」需要环境变量 %s", s.Name, s.KeyEnv)
+			return Result{}, fmt.Errorf("供应商「%s」需要环境变量 %s", s.Name, s.KeyEnv)
 		}
 	}
 	model := req.Model
@@ -43,7 +43,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 	}
 	switch req.Agent {
 	case "codex":
-		args = []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--color", "never"}
+		args = []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--color", "never", "--json"}
 		if config != "" {
 			args = append(args, "--profile", config)
 		}
@@ -57,7 +57,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 			args = append(args, "-c", "model_provider="+name, "-c", "model_providers."+name+"="+def+"}")
 		}
 	case "claude":
-		args = []string{"-p", "--permission-mode", "acceptEdits", "--output-format", "text"}
+		args = []string{"-p", "--permission-mode", "acceptEdits", "--output-format", "json"}
 		if config != "" {
 			args = append(args, "--settings", config)
 		}
@@ -74,7 +74,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 			}
 		}
 	case "gemini":
-		args = []string{"--approval-mode", "auto_edit", "-p", "请完成标准输入中的任务。"}
+		args = []string{"--approval-mode", "auto_edit", "-p", "请完成标准输入中的任务。", "--output-format", "json"}
 		// 只在本次非交互会话中信任任务目录，不修改用户已信任的目录列表。
 		env = append(env, "GEMINI_CLI_TRUST_WORKSPACE=true")
 		auth := ""
@@ -93,13 +93,13 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 			var err error
 			settings, err = geminiSettings(config, settings, auth)
 			if err != nil {
-				return "", err
+				return Result{}, err
 			}
 		} else if config != "" {
 			env = append(env, "GEMINI_CLI_HOME="+config)
 		}
 	case "opencode":
-		args = []string{"run"}
+		args = []string{"run", "--format", "json"}
 		if config != "" {
 			env = append(env, "OPENCODE_CONFIG="+config)
 		}
@@ -117,7 +117,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 		}
 		if s.ID != "" {
 			if model == "" {
-				return "", errors.New("使用 OpenCode 供应商时需要指定模型")
+				return Result{}, errors.New("使用 OpenCode 供应商时需要指定模型")
 			}
 			if settings == nil {
 				settings = map[string]any{}
@@ -128,7 +128,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 			model = s.openCode(settings, model, openCodeV2)
 		}
 	default:
-		return "", fmt.Errorf("未知代理 %q", req.Agent)
+		return Result{}, fmt.Errorf("未知代理 %q", req.Agent)
 	}
 	if model != "" {
 		args = append(args, "--model", model)
@@ -136,7 +136,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 	if req.Agent == "codex" {
 		for _, s := range servers {
 			if s.Transport == "sse" {
-				return "", fmt.Errorf("Codex 不支持 SSE，请为 %s 配置 Streamable HTTP", s.Name)
+				return Result{}, fmt.Errorf("Codex 不支持 SSE，请为 %s 配置 Streamable HTTP", s.Name)
 			}
 			flags, extraEnv := codexConfig(s)
 			args = append(args, flags...)
@@ -145,17 +145,21 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 	} else if settings != nil {
 		data, err := json.Marshal(settings)
 		if err != nil {
-			return "", err
+			return Result{}, err
 		}
 		if req.Agent == "opencode" && (config != "" || s.ID != "") {
 			// 原生文件继续由客户端加载，本次 MCP 条目使用独立的配置层。
 			env = append(env, "OPENCODE_CONFIG_CONTENT="+string(data))
 		} else {
-			dir, err := os.MkdirTemp(r.TempDir, "mcp-")
-			if err != nil {
-				return "", err
+			// Gemini 把会话保存在用户目录里。使用独立配置时只清理本次设置，保留客户端的会话文件。
+			dir := req.SessionDir
+			if req.Agent != "gemini" || dir == "" {
+				dir, err = os.MkdirTemp(r.TempDir, "mcp-")
+				if err != nil {
+					return Result{}, err
+				}
+				defer os.RemoveAll(dir)
 			}
-			defer os.RemoveAll(dir)
 			path := filepath.Join(dir, "mcp.json")
 			switch req.Agent {
 			case "claude":
@@ -164,17 +168,37 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 					args = append(args, "--allowedTools", "mcp__"+srv.Name)
 				}
 			case "gemini":
-				if err := os.Mkdir(filepath.Join(dir, ".gemini"), 0700); err != nil {
-					return "", err
+				if err := os.MkdirAll(filepath.Join(dir, ".gemini"), 0700); err != nil {
+					return Result{}, err
 				}
 				path = filepath.Join(dir, ".gemini", "settings.json")
+				defer os.Remove(path)
 				env = append(env, "GEMINI_CLI_HOME="+dir)
 			case "opencode":
 				env = append(env, "OPENCODE_CONFIG="+path)
 			}
 			if err := os.WriteFile(path, data, 0600); err != nil {
-				return "", err
+				return Result{}, err
 			}
+		}
+	}
+	if req.SessionID != "" {
+		switch req.Agent {
+		case "codex":
+			args = append(args, "resume", req.SessionID, "-")
+		case "claude", "gemini":
+			args = append(args, "--resume", req.SessionID)
+		case "opencode":
+			if openCodeV2 {
+				// OpenCode 2 的 run --session 在找不到会话时会自动创建。先确认存在，丢弃导出内容。
+				check := exec.CommandContext(ctx, command, "session", "export", "--standalone", "--sanitize", req.SessionID)
+				check.Dir, check.Env = req.Dir, env
+				CancelWithChildren(check)
+				if err := check.Run(); err != nil {
+					return Result{}, fmt.Errorf("无法找到或读取原 OpenCode 会话：%w", err)
+				}
+			}
+			args = append(args, "--session", req.SessionID)
 		}
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
@@ -188,21 +212,31 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (string,
 	cmd.Stdout = &out
 	cmd.Stderr = errLog
 	err := cmd.Run()
-	response := strings.TrimSpace(ansi.ReplaceAllString(out.String(), ""))
+	response, reported := parseReply(req.Agent, strings.TrimSpace(ansi.ReplaceAllString(out.String(), "")))
 	if ctx.Err() != nil {
 		return response, ctx.Err()
 	}
 	if errors.Is(err, exec.ErrNotFound) {
-		return "", fmt.Errorf("找不到 %s，请安装并登录，或更换代理", req.Agent)
+		return Result{}, fmt.Errorf("找不到 %s，请安装并登录，或更换代理", req.Agent)
+	}
+	if err != nil && req.Agent == "gemini" && s.ID != "" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 41 {
+		detail := cmp.Or(errLog.last, response.Text)
+		if reported != nil {
+			detail = reported.Error()
+		}
+		return response, fmt.Errorf("Gemini CLI 认证失败，请核对供应商密钥和项目 .gemini/settings.json 中的 security.auth 设置：%s", detail)
+	}
+	if reported != nil {
+		return response, reported
 	}
 	if err != nil {
-		if req.Agent == "gemini" && s.ID != "" && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 41 {
-			return response, fmt.Errorf("Gemini CLI 认证失败，请核对供应商密钥和项目 .gemini/settings.json 中的 security.auth 设置：%s", cmp.Or(errLog.last, response))
-		}
-		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, cmp.Or(errLog.last, response))
+		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, cmp.Or(errLog.last, response.Text))
 	}
-	if response == "" {
-		return "", fmt.Errorf("%s 没有返回执行结果，请检查登录状态和执行记录", req.Agent)
+	if req.SessionID != "" && response.SessionID != req.SessionID {
+		return Result{}, fmt.Errorf("%s 未能续接指定的会话，请检查原会话是否仍可用", req.Agent)
+	}
+	if response.Text == "" {
+		return Result{}, fmt.Errorf("%s 没有返回执行结果，请检查登录状态和执行记录", req.Agent)
 	}
 	return response, nil
 }
@@ -222,7 +256,7 @@ func (d *diagnostics) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Gemini 的系统级配置要求管理员所有权。指定供应商或附加 MCP 时在临时用户目录合并设置，
+// Gemini 的系统级配置要求管理员所有权。指定供应商或附加 MCP 时在会话目录合并设置，
 // 只读取方案指定的 settings.json，登录文件和会话仍由客户端自行管理。
 func geminiSettings(home string, selected map[string]any, auth string) (map[string]any, error) {
 	settings := map[string]any{}

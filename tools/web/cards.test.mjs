@@ -111,3 +111,23 @@ test('数组连线使用方形端口，输入断线后还原空列表默认值',
   assert.match(detached.attrs.content.html, /0 项/)
   assert.deepEqual(items.rule.default, [])
 })
+
+test('未连接的会话提供选择连线入口，输入和输出同名但锚点独立', () => {
+  const node = {
+    id: 'resume', name: '继续会话', kind: 'session.continue', category: 'action', at: [0, 0],
+    ports: [
+      { id: 'in', name: '执行', direction: 'in', kind: 'exec' },
+      { id: 'next', name: '成功', direction: 'out', kind: 'exec' },
+      { id: 'fail', name: '失败', direction: 'out', kind: 'exec' },
+      { id: 'session', name: '会话', direction: 'in', kind: 'data', type: 'session', rule: { optional: true } },
+      { id: 'session', name: '会话', direction: 'out', kind: 'data', type: 'session' },
+    ],
+  }
+  const shape = nodeShape(state, node)
+  const html = shape.attrs.content.html
+  assert.match(html, /data-do="link".*data-pin="in:session"/)
+  assert.doesNotMatch(html, /可省略|data-do="rule"/)
+  const ports = shape.ports.items.filter((p) => p.id.endsWith(':session'))
+  assert.equal(ports.length, 2)
+  assert.deepEqual(ports.map((p) => p.args.x), [0, shape.width])
+})

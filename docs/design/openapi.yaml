@@ -872,14 +872,31 @@ components:
         workspace: {"type": "string"}
         baseCommit: {"type": "string"}
       additionalProperties: false
+    SessionRef:
+      type: object
+      description: 运行时产生的项目内会话引用，复制后仍指向同一段对话。
+      required: ["id"]
+      properties:
+        id: {"type": "string", "minLength": 1}
+      additionalProperties: false
+    TaskSession:
+      type: object
+      required: ["id", "name", "provider", "updatedAt"]
+      properties:
+        id: {"type": "string", "description": "会话引用的内部标识"}
+        name: {"type": "string"}
+        provider: {"$ref": "#/components/schemas/ProviderId"}
+        updatedAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
     TaskDetail:
       type: object
-      required: ["card", "runs", "results"]
+      required: ["card", "runs", "results", "sessions"]
       properties:
         card: {"$ref": "#/components/schemas/Card"}
         runs: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
         legacy: {"$ref": "#/components/schemas/LegacyTask"}
         results: {"type": "array", "items": {"$ref": "#/components/schemas/TaskResult"}}
+        sessions: {"type": "array", "items": {"$ref": "#/components/schemas/TaskSession"}}
       additionalProperties: false
     Dispatch:
       type: object
@@ -1269,14 +1286,14 @@ components:
         name: {"type": "string"}
         type: {"type": "string"}
         scope: {"type": "string", "enum": ["blueprint", "run", "branch"], "default": "blueprint"}
-        initial: {"type": ["string", "number", "boolean", "object", "array"]}
+        initial: {"description": "包含会话的变量初始未赋值，数组使用空数组。", "type": ["string", "number", "boolean", "object", "array", "null"]}
       additionalProperties: false
     VariableValue:
       type: object
       required: ["variableId", "value", "updatedAt"]
       properties:
         variableId: {"type": "string"}
-        value: {"type": ["string", "number", "boolean", "object", "array"]}
+        value: {"type": ["string", "number", "boolean", "object", "array", "null"]}
         updatedAt: {"type": "string", "format": "date-time"}
       additionalProperties: false
     VariablePatch:
@@ -1381,8 +1398,8 @@ components:
                   path: {"type": "array", "items": {"type": "string"}, "minItems": 1}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"type": "string", "enum": ["agent.call"]}}}
-          then: {"required": ["config"], "properties": {"config": {"$ref": "#/components/schemas/AgentCallConfig"}}}
+          if: {"properties": {"kind": {"type": "string", "enum": ["agent.call", "session.continue"]}}}
+          then: {"properties": {"config": {"$ref": "#/components/schemas/AgentCallConfig"}}}
         -
           if: {"properties": {"kind": {"type": "string", "enum": ["mcp.call"]}}}
           then:
@@ -1782,7 +1799,6 @@ components:
           additionalProperties: false
     AgentCallConfig:
       type: object
-      required: ["args", "template", "outputs"]
       properties:
         args: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
         template: {"type": "array", "items": {"$ref": "#/components/schemas/TemplatePart"}}
@@ -1792,7 +1808,7 @@ components:
       type: object
       required: ["source", "agent", "mcpMode", "skillMode", "extensions"]
       properties:
-        source: {"type": "string", "enum": ["project", "profile", "wire", "literal"]}
+        source: {"type": "string", "enum": ["project", "profile", "wire", "literal", "session"]}
         profileId: {"type": "string"}
         profileName: {"type": "string"}
         agent: {"$ref": "#/components/schemas/StoredAgentValue"}
@@ -1801,10 +1817,10 @@ components:
         executable: {"type": "string"}
         nodeModel: {"type": "string"}
         effectiveModel: {"type": "string"}
-        mcpMode: {"type": "string", "enum": ["inherit", "replace"]}
-        skillMode: {"type": "string", "enum": ["inherit", "replace"]}
+        mcpMode: {"type": "string", "enum": ["inherit", "replace", "session"]}
+        skillMode: {"type": "string", "enum": ["inherit", "replace", "session"]}
         extensions: {"type": "array", "items": {"$ref": "#/components/schemas/Extension"}}
-        sessionId: {"type": "string"}
+        session: {"$ref": "#/components/schemas/SessionRef"}
         directory: {"type": "string"}
         timeout: {"type": "number"}
         sourceNode: {"type": "string"}

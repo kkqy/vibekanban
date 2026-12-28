@@ -62,7 +62,7 @@
     {"id":"merge","kind":"join","at":[1710,240],"config":{"count":2}},
     {
       "id": "summary",
-      "kind": "agent.call",
+      "kind": "session.continue",
       "at": [2040,240],
       "config": {
         "args": [
@@ -136,6 +136,7 @@
     {"kind":"data","from":["plan","points"],"to":["test","points"]},
     {"kind":"data","from":["plan","points"],"to":["audit","points"]},
     {"kind":"data","from":["reviewer","value"],"to":["audit","agent"]},
+    {"kind":"data","from":["plan","session"],"to":["summary","session"]},
     {"kind":"data","from":["plan","points"],"to":["summary","points"]},
     {"kind":"data","from":["event","includeTests"],"to":["summary","tested"]},
     {"kind":"data","from":["test","passed"],"to":["summary","passed"]},

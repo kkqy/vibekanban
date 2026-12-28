@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "variables": [
+    {"id":"current","name":"本次讨论","type":"session","scope":"run","initial":null}
+  ],
+  "nodes": [
+    {"id":"event","kind":"event.operation","at":[0,0],"config":{"operationId":"discuss"}},
+    {"id":"load","kind":"task.session.get","at":[310,300],"inputs":{"name":{"default":"需求讨论"}}},
+    {"id":"remember","kind":"variable.set","at":[650,0],"config":{"variableId":"current"}},
+    {"id":"exists","kind":"provided","at":[990,230],"config":{"type":"session"}},
+    {"id":"branch","kind":"branch","at":[1280,0]},
+    {"id":"resume","kind":"session.continue","at":[1640,-160]},
+    {
+      "id":"start","kind":"agent.call","at":[1640,230],
+      "config":{
+        "args":[
+          {"id":"card","name":"任务","type":"task","rule":{"optional":true}},
+          {"id":"question","name":"本次问题","type":"text","rule":{"optional":true}}
+        ],
+        "template":[{"text":"请根据任务回答问题。\n"},{"input":"card","path":["title"]},{"text":"\n"},{"input":"card","path":["content"]},{"text":"\n"},{"input":"question"}]
+      }
+    },
+    {"id":"store","kind":"task.session.set","at":[2060,230],"inputs":{"name":{"default":"需求讨论"}}}
+  ],
+  "edges": [
+    {"kind":"exec","from":["event","next"],"to":["remember","in"]},
+    {"kind":"exec","from":["remember","next"],"to":["branch","in"]},
+    {"kind":"exec","from":["branch","yes"],"to":["resume","in"]},
+    {"kind":"exec","from":["branch","no"],"to":["start","in"]},
+    {"kind":"exec","from":["start","next"],"to":["store","in"]},
+    {"kind":"data","from":["event","task"],"to":["load","task"]},
+    {"kind":"data","from":["load","value"],"to":["remember","value"]},
+    {"kind":"data","from":["remember","value"],"to":["exists","value"]},
+    {"kind":"data","from":["exists","value"],"to":["branch","condition"]},
+    {"kind":"data","from":["remember","value"],"to":["resume","session"]},
+    {"kind":"data","from":["event","message"],"to":["resume","prompt"]},
+    {"kind":"data","from":["event","task"],"to":["start","card"]},
+    {"kind":"data","from":["event","message"],"to":["start","question"]},
+    {"kind":"data","from":["event","task"],"to":["store","task"]},
+    {"kind":"data","from":["start","session"],"to":["store","session"]}
+  ],
+  "groups": [],
+  "composites": []
+}

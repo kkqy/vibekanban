@@ -33,6 +33,7 @@
 | `int`、`decimal`、`text`、`bool` | 整数、小数、字符串、布尔。整数与小数使用独立引脚，显式转换。前后端都用可精确表示的整数范围 |
 | `task` | 任务快照，含 `id, projectId, title, content, status, position, createdAt, updatedAt` 及可能存在的 `completedAt, archivedAt`。属性读取沿用对应数字、文本或枚举类型 |
 | `agent` | `provider, model, instructions, mcpIds, skillIds`，见[代理值](agents.md#代理值与优先级) |
+| `session` | `{"id":"…"}` 仅作当前项目内的会话引用。可连线、存入变量和数组，不能手填、构造、展开属性或隐式转换为代理 |
 | `struct:ID` | 字段 ID 到值的对象，按定义 ID 匹配。`struct:suggestion` 的标题、内容、优先级和相关文件见[样例](examples/catalog.json) |
 | `enum:ID` | 保存定义中的成员值，同一枚举的成员底层类型一致。按定义 ID 连线。内置 `enum:status`、`enum:source` 和 `enum:provider` 用字符串值 |
 | `T[]` | 按位置保存同类型元素，递归检查每项，保留原顺序和完整内容 |
@@ -66,7 +67,10 @@
 | 动作 `operation.emit` | 按 `operationId` 选择项目或任务操作。任务操作有 `task` 输入，每个参数 ID 对应一个输入。输出 `eventId:text`。分发提交后走 `next` |
 | 动作 `variable.set` | 选定 `variableId, path`，新值接 `value`，输出 `value` 始终是该变量写入后的完整类型 |
 | 动作 `branch / fork / join / foreach` | 判断输入 `condition` 走 `yes/no`。并发按 `outputs` 列表分路。WaitGroup 用 `count` 个输入 `in0…inN-1`、一个 `next`。遍历按 `itemType` 接 `items`，走 `body/done`，体内输出 `item,index`。见[分支规则](runtime.md#并发与汇合) |
-| 动作 `agent.call / mcp.call` | `args, template, outputs` 或服务及工具签名产生动态引脚。见[调用契约](agents.md) |
+| 动作 `agent.call / session.continue` | 前者接受 `agent`，总是开始新对话。后者只按 `session` 续接。二者都提供 `raw` 和可用的 `session`，支持 `args, template, outputs`。见[调用契约](agents.md) |
+| 函数 `session.agent / task.session.get` | 按会话读取代理配置，输出 `value:agent`。或按任务和名称读取关联，输出 `value:session`，缺少时可用「是否提供」判断 |
+| 动作 `task.session.set / task.session.remove` | 按 `task, name` 设置或解除关联。设置时额外接入并输出 `session`，移除时保留原会话 |
+| 动作 `mcp.call` | 按服务及工具签名产生动态引脚，见[调用契约](agents.md) |
 | 动作 `ui.show / ui.input / ui.choose` | 展示 `text`，或按 `fields` 请求输入，或按 `itemType, multiple, min, max` 从 `items` 中选择。后两者取 `prompt`，有 `next/cancel`，输出字段或 `selected` |
 
 ## 编译与求值
@@ -89,6 +93,8 @@
 作用范围 `scope` 为 `blueprint`、`run` 或 `branch`，缺省按蓝图共享。后两者存放在执行检查点。并发从当前分支复制局部变量，汇合创建的新分支使用声明初始值。属性赋值只复制修改路径上的对象，不改变旧步骤、同级分支或版本声明。
 
 编辑器根据变量声明生成「读」「整值赋值」和可写属性菜单，插入时只保存用户选中的节点。整体赋值路径为 `[]`，代理模型为 `["model"]`，嵌套属性可为 `["reviewer","model"]`。结构体按定义递归，数组字段整体替换，任务只允许改标题、内容、状态等业务字段，任务身份和时间只读。读取属性使用 `field`，不为每个属性实现一个执行器。
+
+会话及包含会话的结构体变量以 `null` 表示尚未赋值，相应数组以 `[]` 开始。使用数据线写入真实引用，恢复初始值仅清空变量。
 
 手工修改与节点执行调用同一[写入事务](data.md#事务边界)。任务变量的变更留在变量中，须显式执行 `task.edit` 才更新看板。共享变量在第一次生效时初始化，禁用、重启、编辑初始值都不覆盖当前值。恢复初始值按当前生效声明重写。待生效版的新变量只预览初始值。
 
@@ -119,6 +125,7 @@
 | [交付验收](examples/delivery.json) | 手动把进行中的任务移到已完成 | 通过后保留内容并追加记录，退回时移至进行中，稍后提醒在一分钟后重新请求选择 |
 | [切换审查模型](examples/review-agent.json) | 执行 `switchModel`，提供 `{"modelName":"review-b"}` | 先整值赋值再改模型，`review` 使用 `patch.value`，原指令和列表不变，原常量仍为空模型 |
 | [项目盘点](examples/inventory.json) | 执行 `inventory`，指定需求路径和代理。模拟回复包含两项 `implemented` 和一项 `planned` | 顺序创建两张已完成和一张未完成卡，每张各发一次添加事件。两个数组均空时不创建 |
+| [任务讨论](examples/task-session.json) | 在同一任务两次触发 `discuss`，每次提供不同的 `message` | 首次新建并关联「需求讨论」，再次触发时仅发送本次问题，使用原会话 |
 | [并行审查](examples/parallel-review.json) | 在任务 42 触发 `review`，先返回检查要点，再分别给出测试、代码审查结果。汇总返回三条建议 | 汇合一次，提交下标 0、2 后按原顺序建两张卡。跳过测试时通过显式连线到达第一路，取消时不建卡 |
 
 **无代理路径**同样使用这些规则。「统计进行中任务」事件直连 `variable.set`，数据线由 `board.list → array.filter(status=doing) → array.count` 提供，写入整型变量即可。

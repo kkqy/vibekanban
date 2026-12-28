@@ -13,7 +13,7 @@
 
 ## 代理值与优先级
 
-每个需要代理的动作都有 `agent:agent` 输入。代理值只描述如何发起调用。登录信息和会话留在客户端，执行结果单独传递。可复制下列值作为代理常量，修改变量不影响原配置。
+「调用 Agent」用 `agent:agent` 开始新对话。「继续会话」用 `session:session` 续接已有对话。两个输入类型独立，均无隐式转换。代理值描述如何发起调用，登录和原生对话由客户端维护。可复制下列值作为代理常量，修改变量不影响原配置。
 
 ```json
 {
@@ -35,9 +35,9 @@
 | `prompt` | 连线提供完整文本时直接使用，否则展开 `config.template` | 本次请求的提示词与实际引用字段 |
 | `directory` | 省略时在项目根目录执行，指定子目录时按项目相对路径解析 | 本次工作目录 |
 | `timeout` | 单次调用的秒数。0 或省略沿用全局调用时限 | 实际调用时限 |
-| `sessionId` | 保留引脚，四个客户端均按单次调用启动。非空值在启动前提示不支持续接 | 输入值和不支持原因 |
+| `session` | 只用于「继续会话」。按项目读取首轮绑定，本轮只接受提示词、具名输入输出和超时设置 | 内部会话引用与实际使用的配置 |
 
-调用节点取参时拷贝当前配置、所选扩展和资源引用，开始后不再查可变配置。未开始的下一次调用重新取参。常量跟随图版本，变量读取取实时值，赋值动作的输出取该步骤完整快照。详见[切换模型样例](examples/review-agent.json)。
+每次新对话都重新取参。续接保留首轮确定的客户端、可执行程序、启动方案、供应商、请求模型、工作目录和扩展 ID。启动时读取配置文件、密钥变量和选定的扩展条目。常量跟随图版本，变量读取取实时值，赋值动作的输出取该步骤完整快照。详见[切换模型样例](examples/review-agent.json)。
 
 ## 执行接口和调用记录
 
@@ -45,14 +45,14 @@
 
 | 边界 | 输入 | 返回和副作用 |
 | --- | --- | --- |
-| `GET /api/v1/providers` | 客户端安装状态和已保存的方案 | 程序路径、可用性、方案及当前默认模型、扩展和输出能力 |
-| `Run` | 可取消上下文、供应商接口与密钥变量名、启动方案、代理与模型、工作目录、提示词、选定扩展、进度回调 | 原始回复、错误和进度。每次启动独立进程 |
+| `GET /api/v1/providers` | 客户端安装状态和已保存的方案 | 程序路径、可用性、方案及当前默认模型、扩展、会话和输出能力 |
+| `Run` | 可取消上下文、供应商接口与密钥变量名、启动方案、代理与模型、工作目录、提示词、选定扩展、原生会话标识、进度回调 | `agent.Result` 包含本轮回复和客户端返回的会话标识。每次启动独立进程 |
 | `Server.Tools` | 服务 ID、工作目录 | 工具名、说明、参数定义及可用输出定义 |
 | `Server.Call` | 可取消上下文、服务、工具名、参数 | 工具原始内容、可识别的结构化结果或调用错误 |
 
-执行前在 `steps.call_json.requested` 记录来源、代理值、有效模型和扩展选择。`source` 取 `project / profile / literal / wire`，分别对应跟随项目、指定配置、固定值或数据线。连线时 `sourceNode` 记录实际取值的节点名称。`prompt` 记录加入代理指令和输出要求、尚未附加技能正文及 MCP 说明的本次提示词。`agent` 保存引脚原值，`supplier` 保存本次接入快照，`launch` 保存命名启动方案快照，`executable` 记录检测到的程序。`mcpMode, skillMode` 标明继承或覆盖，`extensions` 保存最终提供的条目摘要。
+执行前在 `steps.call_json.requested` 记录来源、代理值、有效模型和扩展选择。`source` 取 `project / profile / literal / wire / session`，分别对应跟随项目、指定配置、固定值、数据线或已有会话。连线时 `sourceNode` 记录实际取值的节点名称。`prompt` 记录加入代理指令和输出要求、尚未附加技能正文及 MCP 说明的本次提示词。`agent` 保存首轮引脚原值或续接时的代理配置，`supplier` 保存本次接入快照，`launch` 保存命名启动方案快照，`executable` 记录检测到的程序。`mcpMode, skillMode` 标明继承、覆盖或沿用会话选择，`extensions` 保存最终提供的条目摘要。
 
-`outputs_json` 存原始回复及通过校验的动态输出，进度写 `run_logs`。记录中的启动方案只包含配置路径或名称，不复制配置正文。旧记录的 `reported` 仍可读。四个客户端当前不返回会话标识或用量，应用不推测实际模型或用量。
+`outputs_json` 存本轮回复、会话引用及通过校验的动态输出。客户端成功回应但具名输出校验失败时，仍保留可用的会话引用，便于从失败分支补问。进度写 `run_logs`。启动方案只记录配置路径或名称。旧记录的 `reported` 仍可读，未报告的模型和用量不作推测。
 
 ### 客户端原生配置
 
@@ -60,14 +60,23 @@
 | --- | --- |
 | Codex | `codex exec --profile` 选择已有命名配置。指定供应商时用 `-c` 传入 [Responses 接口和密钥环境变量名](https://developers.openai.com/codex/config-advanced/)。MCP 通过本次命令参数及环境注入，不支持旧版 SSE |
 | Claude Code | `claude -p --settings` 指定设置文件。选择供应商时按[宿主管理选项](https://code.claude.com/docs/en/env-vars)设置 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`、`ANTHROPIC_BASE_URL` 及 API Key 或 Bearer 变量。本次服务用 `--mcp-config` 单独提供 |
-| Gemini CLI | 用 `GEMINI_CLI_HOME` 指定用户目录。指定供应商或附加 MCP 时，在临时用户目录合并指定的 `.gemini/settings.json` 和本次设置，结束后清理。供应商地址用 [`GOOGLE_GEMINI_BASE_URL`](https://geminicli.com/docs/reference/configuration/)，有密钥时选 `gemini-api-key`，无密钥网关使用 `gateway` 和外部认证。保留项目自身的认证约束 |
+| Gemini CLI | 用 `GEMINI_CLI_HOME` 指定用户目录。指定供应商或附加 MCP 时，在 `VK_DATA_DIR/sessions/<会话引用>` 合并指定的 `.gemini/settings.json` 和本次设置。调用结束删除临时设置，保留会话文件。供应商地址用 [`GOOGLE_GEMINI_BASE_URL`](https://geminicli.com/docs/reference/configuration/)，有密钥时选 `gemini-api-key`，无密钥网关使用 `gateway` 和外部认证。保留项目自身的认证约束 |
 | OpenCode | 用 `OPENCODE_CONFIG` 指定配置文件。通过 `OPENCODE_CONFIG_CONTENT` 合并本次[供应商](https://opencode.ai/docs/providers/)和 MCP。2.x 用 `--standalone`、`providers` 和 `mcp.servers`，旧版使用 `provider` 和 `mcp`。为模型名加本次供应商前缀 |
 
 ### 提示词与会话
 
-`config.args` 使用带类型的具名输入，`template` 是文本段和引用段的有序数组。`{"input":"card","path":["title"]}` 只插入标题，`{"input":"card"}` 插入完整任务。文本原样插入，数字、逻辑、结构体和数组用 JSON 表达。缺省可选字段用空片段表示，输入记录仍保留未提供语义。输出约束、选定指令和技能按本次配置加入。其余任务、变量、历史和未引用字段不自动拼入。
+`config.args` 使用带类型的具名输入，`template` 是文本段和引用段的有序数组。`{"input":"card","path":["title"]}` 只插入标题，`{"input":"card"}` 插入完整任务。文本原样插入，数字、逻辑、结构体和数组用 JSON 表达。缺省可选字段用空片段表示，输入记录仍保留未提供语义。每轮按需加入输出约束。代理指令、技能正文和 MCP 说明仅在首轮写入提示词，MCP 服务配置每轮提供。其余任务、变量、历史和未引用字段不自动拼入。
 
-会话及压缩策略完全由外部客户端管理。执行记录只用于追溯，不据此建立或重放会话。需要跨调用共享信息时，作者显式传入选定的结果或文件。命令行参数及示例见[配置说明](../configuration.md#选择代理和模型)。
+[会话绑定](../../internal/board/sessions.go)将蓝图引用映射到原生会话。首轮成功且客户端返回标识时，`agent.call` 输出 `session`。只返回纯文本的启动脚本仍可单次调用。续接成功时 `session.continue` 传出同一个引用。缺少会话、客户端拒绝恢复或返回不同标识时走失败分支。旧图中的文本 `sessionId` 不会转换为会话，传入非空值时提示改用新节点。
+
+| 客户端 | [回复解析](../../internal/agent/reply.go) | 续接命令参数 |
+| --- | --- | --- |
+| Codex | 从 JSON 事件读取 `thread_id` 和末条代理消息 | `exec … resume <id> -` |
+| Claude Code | 从 JSON 读取 `session_id` 和 `result` | `--resume <id>` |
+| Gemini CLI | 从 JSON 读取 `session_id` 和 `response` | `--resume <id>` |
+| OpenCode | 从 JSON 事件读取 `sessionID` 和文本片段 | `run --session <id>`，2.x 先用 `session export` 检查原对话仍存在，丢弃导出内容，避免客户端自动新建 |
+
+「获取会话代理」输出首轮确定的代理值，可接入「调用 Agent」另开对话。会话历史、上下文保留和压缩均由客户端管理，看板不会回放步骤记录。跨次执行的连线示例见[任务讨论](nodes.md#在同一张任务上继续讨论)，目录要求见[配置说明](../configuration.md#选择代理和模型)。
 
 ## 具名输出
 
@@ -98,7 +107,7 @@
 
 ## 并行审查联调
 
-[并行审查样例](examples/parallel-review.json)从任务操作取任务快照和检查要求，主代理输出检查要点。`fork` 拆为测试与审查，两路分别使用项目默认代理和审查变量。成功出口接 `merge.in0` 和 `merge.in1`。汇总节点显式接入要点、测试结果、审查结论和必要的错误信息，展示总结后可接 `ui.choose → foreach → task.create`。本例将测试与审查节点的失败出口也接到各自的汇合输入，并把错误文本传给汇总。关闭「运行测试」时判断节点直接接入 `merge.in0`，汇总收到 `tested=false`，测试结果未提供。
+[并行审查样例](examples/parallel-review.json)从任务操作取任务快照和检查要求，主代理输出检查要点。`fork` 拆为测试与审查，两路分别使用项目默认代理和审查变量。成功出口接 `merge.in0` 和 `merge.in1`。汇总节点通过 `plan.session` 继续主代理原对话，显式接入要点、测试结果、审查结论和必要的错误信息，展示总结后可接 `ui.choose → foreach → task.create`。本例将测试与审查节点的失败出口也接到各自的汇合输入，并把错误文本传给汇总。关闭「运行测试」时判断节点直接接入 `merge.in0`，汇总收到 `tested=false`，测试结果未提供。
 
 | 模拟返回或决定 | 可核对的步骤 |
 | --- | --- |

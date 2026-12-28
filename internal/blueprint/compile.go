@@ -35,6 +35,17 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			issue("", v.ID, "未知变量作用域")
 		}
 		vars[v.ID] = true
+		if c.HasSession(v.Type) {
+			if strings.HasSuffix(v.Type, "[]") {
+				items, ok := v.Initial.([]any)
+				if !ok || len(items) > 0 {
+					issue("", v.ID, "包含会话的数组只能初始化为空数组")
+				}
+			} else if v.Initial != nil {
+				issue("", v.ID, "包含会话的变量只能在运行时赋值")
+			}
+			continue
+		}
 		if d := c.Check(v.Type, v.Initial, v.Name); d != nil {
 			issues = append(issues, *d)
 		}
@@ -60,10 +71,14 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			}
 			p.Entries[key] = append(p.Entries[key], n.ID)
 		case "constant":
+			if c.HasSession(n.Str("type")) {
+				issue(n.ID, "value", "会话来自运行中的代理，不能创建会话常量")
+				continue
+			}
 			if err := c.Check(n.Str("type"), n.Config["value"]); err != nil {
 				issue(n.ID, "value", err.Error())
 			}
-		case "agent.call", "text.format":
+		case "agent.call", "session.continue", "text.format":
 			if err := c.CheckFields(n.Fields("args"), true); err != nil {
 				issue(n.ID, "", err.Error())
 			}
@@ -86,6 +101,9 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			}
 		case "ui.input":
 			fields := n.Fields("fields")
+			if slices.ContainsFunc(fields, func(f Field) bool { return c.HasSession(f.Type) }) {
+				issue(n.ID, "", "会话不能手工输入，可通过「请求选择」选择已有会话")
+			}
 			if len(fields) == 0 {
 				issue(n.ID, "", "至少需要一个输入字段")
 			}

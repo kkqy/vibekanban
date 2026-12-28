@@ -1,4 +1,4 @@
--- VibeKanban 目标结构 v4。由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
+-- VibeKanban 基础结构 v4，v5 在 sessions.sql 增加会话。由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
 -- 连接打开时在事务外启用 foreign_keys 和 WAL。旧 tasks、events 仅供历史读取。
 -- 时间为 UTC 毫秒。表外生成的不透明 ID 使用 TEXT，任务、步骤和日志使用递增整数。
 CREATE TABLE IF NOT EXISTS extensions (

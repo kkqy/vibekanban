@@ -38,7 +38,15 @@ func (r Runner) Agents() []Agent {
 	return items
 }
 
+// Result 只把本轮回复和客户端的原生会话标识交给编排层。
+type Result struct {
+	Text      string
+	SessionID string
+}
+
 type Request struct {
+	SessionID  string
+	SessionDir string
 	Supplier   Connection
 	Launch     Launch
 	Agent      string
@@ -49,12 +57,15 @@ type Request struct {
 	Log        func(string)
 }
 
-func (r Runner) Run(ctx context.Context, req Request) (string, error) {
+func (r Runner) Run(ctx context.Context, req Request) (Result, error) {
 	var servers []Server
 	var prompt strings.Builder
 	prompt.WriteString(req.Prompt)
 	for _, ext := range req.Extensions {
 		if ext.Kind == "skill" {
+			if req.SessionID != "" {
+				continue
+			}
 			fmt.Fprintf(&prompt, "\n\n请遵循以下技能 %s", ext.Name)
 			if ext.Dir != "" {
 				fmt.Fprintf(&prompt, "（资源目录 %s）", ext.Dir)
@@ -63,10 +74,12 @@ func (r Runner) Run(ctx context.Context, req Request) (string, error) {
 		} else {
 			srv, err := ext.Server.resolve()
 			if err != nil {
-				return "", fmt.Errorf("MCP %s：%w", ext.Name, err)
+				return Result{}, fmt.Errorf("MCP %s：%w", ext.Name, err)
 			}
 			servers = append(servers, srv)
-			fmt.Fprintf(&prompt, "\n已启用 MCP 服务 %s，可按需调用。", ext.Name)
+			if req.SessionID == "" {
+				fmt.Fprintf(&prompt, "\n已启用 MCP 服务 %s，可按需调用。", ext.Name)
+			}
 		}
 	}
 	req.Prompt = prompt.String()

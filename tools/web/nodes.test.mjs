@@ -82,3 +82,25 @@ test('等待条件、延时和断点与等待汇合分别标注', () => {
   assert.equal(waitingLabel('debug.break', { requestId: 'abc' }), '断点暂停')
   assert.equal(waitingLabel('join', {}), '待汇合')
 })
+
+test('会话连线只提供引用，不能添加会话常量、输入表单或转换节点', async () => {
+  const { typeChoices, summary } = await import('../../web/fields.js')
+  const { compatible } = await import('../../web/blueprint/document.js')
+  state.project = { commands: [] }
+  state.builtins = []
+  state.catalog = { operations: [], types: [
+    { kind: 'struct', id: 'context', name: '当前讨论', fields: [{ id: 'current', name: '本轮', type: 'session' }] },
+  ] }
+  const graph = { g: { variables: [{ id: 'main', name: '主会话', type: 'session' }] } }
+  const pin = { kind: 'data', type: 'session', name: '会话', direction: 'out' }
+  const list = palette(graph, { pin })
+  for (const k of ['session.continue', 'session.agent', 'task.session.get', 'task.session.set', 'task.session.remove'])
+    assert.ok(list.some((o) => o.kind === k))
+  assert.ok(!list.some((o) => ['constant', 'ui.input', 'convert'].includes(o.kind)))
+  assert.ok(!palette(graph).some((o) => o.kind === 'constant' && o.config.type.startsWith('struct:context')))
+  assert.match(typeChoices('session'), /会话数组/)
+  assert.doesNotMatch(typeChoices('text', true, false), /会话|当前讨论/)
+  assert.equal(summary('session', { id: '123456789' }), '会话 · 12345678')
+  assert.equal(compatible(pin, { ...pin, direction: 'in', type: 'agent' }), false)
+  assert.equal(compatible(pin, { ...pin, direction: 'in' }), true)
+})

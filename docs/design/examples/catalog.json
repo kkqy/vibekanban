@@ -58,6 +58,13 @@
         {"id":"checks","name":"检查要求","type":"text","rule":{"default":""}},
         {"id":"includeTests","name":"运行测试","type":"bool","rule":{"default":true}}
       ]
+    },
+    {
+      "id": "discuss",
+      "name": "讨论任务",
+      "target": "task",
+      "pinned": false,
+      "params": [{"id":"message","name":"本次问题","type":"text","rule":{"default":"这项任务接下来应该怎样推进？"}}]
     }
   ]
 }

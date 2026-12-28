@@ -23,7 +23,7 @@ import {
   confirmAction,
 } from '../ui.js'
 import { markdown, jsonPanel, comparison, commandOutput } from '../detail.js'
-import { summary, typeName, providerCapabilities } from '../fields.js'
+import { summary, typeName, providerCapabilities, hasSession } from '../fields.js'
 import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
 import { connect, keyOf, pair, same, source, portAt, compatible, properties } from './document.js'
@@ -96,7 +96,7 @@ function pinRow(s, n, p) {
     })
     .join('')
   let rule = ''
-  if (input) {
+  if (input && !hasSession(p.type, s.catalog)) {
     const inherit = n.kind === 'agent.call' && ['mcpIds', 'skillIds'].includes(p.id)
     const brief = p.rule?.optional
       ? inherit
@@ -214,7 +214,12 @@ export function inspect(s) {
  ${!composite && editable ? button('configure', '配置节点', 'settings', 'btn compact') : ''}
  ${editable && n.ports.some((p) => expandable(n, p)) ? button('expand-fields', '展开字段', 'expand', 'btn compact') : ''}
  ${n.kind === 'constant' ? jsonPanel('常量值', n.config.value, true) : ''}
- ${n.kind === 'agent.call' && !s.readonly ? '<small>可在配置中编辑提示词模板、具名输入和输出。</small>' + editorCapabilities(s, n) : ''}
+ ${n.kind === 'agent.call' && !s.readonly ? '<small>每次调用都从新对话开始。要在下一轮保留上下文，请将会话输出连接到「继续会话」。</small>' + editorCapabilities(s, n) : ''}
+ ${n.kind === 'session.continue' ? '<small>沿用会话的代理、模型、工作目录和扩展。可单独配置本轮提示词和具名输入输出。原会话不可用时走失败分支。</small>' : ''}
+ ${n.kind === 'session.agent' ? '<small>得到可独立使用的代理配置。将它连接到「调用 Agent」会开启新对话。</small>' : ''}
+ ${n.kind === 'task.session.get' ? '<small>按名称读取任务关联的会话。可用「是否提供」判断是否已有会话。</small>' : ''}
+ ${n.kind === 'task.session.set' ? '<small>同一任务可以按名称保存多段会话。再次设置同名会话会替换原关联。</small>' : ''}
+ ${n.kind === 'task.session.remove' ? '<small>仅移除指定名称的关联，原会话仍可通过其他引用继续使用。</small>' : ''}
  ${s.issues
    .filter((d) => d.nodeId === id)
    .map((d) => errMsg(d, s))
@@ -321,7 +326,7 @@ function callInfo(call) {
   if (r?.command) return jsonPanel('命令 · ' + r.command.name, r)
   if (r?.path) return jsonPanel('写入文件', r.path)
   if (!r?.agent) return jsonPanel('工具调用', call)
-  const mode = { project: '跟随项目', profile: '指定配置', wire: '来自连线', literal: '自定义代理' }
+  const mode = { project: '跟随项目', profile: '指定配置', wire: '来自连线', literal: '自定义代理', session: '继续会话' }
   return `<dl class="report">
  <dt>本次代理</dt><dd>${esc(providerName(r.agent.provider))}</dd>
  <dt>来源</dt><dd>${esc([mode[r.source], r.profileName || r.sourceNode].filter(Boolean).join(' · '))}</dd>
@@ -398,7 +403,10 @@ export function inspectActions(s) {
     configure: () => s.configure(s.ids[0]),
     'expand-fields': ({ pin }) => expandFields(s, node(), pin),
     rule: ({ pin, id = s.ids[0] }) => ruleForm(s, id, portAt(s.view.nodes.get(id), pin)),
-    link: ({ pin }) => wire(s, node(), portAt(node(), pin)),
+    link: ({ pin, id = s.ids[0] }) => {
+      const target = s.view.nodes.get(id)
+      wire(s, target, portAt(target, pin))
+    },
     unlink: ({ edge }) =>
       s.change(
         (g) => {

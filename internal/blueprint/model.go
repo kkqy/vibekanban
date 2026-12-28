@@ -126,6 +126,8 @@ func Text(v any) string { s, _ := v.(string); return s }
 
 func (n Node) Str(key string) string { return Text(n.Config[key]) }
 
+func (n Node) IsAgentCall() bool { return n.Kind == "agent.call" || n.Kind == "session.continue" }
+
 // 图配置和运行值使用同一种 JSON 表示，只在需要具名字段时解码。
 func Decode[T any](v any) T {
 	var out T
@@ -233,15 +235,33 @@ func (c Catalog) Known(typ string) bool {
 		typ = strings.TrimSuffix(typ, "[]")
 	}
 	switch typ {
-	case "text", "int", "decimal", "bool":
+	case "text", "int", "decimal", "bool", "session":
 		return true
 	}
 	_, ok := c.Type(typ)
 	return ok
 }
 
+// 会话是外部调用产生的运行时引用。数组和自定义结构体可以传递它，无法用字面量创建它。
+func (c Catalog) HasSession(typ string) bool {
+	for strings.HasSuffix(typ, "[]") {
+		typ = strings.TrimSuffix(typ, "[]")
+	}
+	if typ == "session" {
+		return true
+	}
+	if !strings.HasPrefix(typ, "struct:") {
+		return false
+	}
+	def, _ := c.Type(typ)
+	return slices.ContainsFunc(def.Fields, func(f Field) bool { return c.HasSession(f.Type) })
+}
+
 func (c Catalog) FieldType(typ string, path []string, write bool) (string, error) {
 	for _, key := range path {
+		if typ == "session" {
+			return "", fmt.Errorf("会话引用没有可编辑字段，请使用「获取会话代理」读取代理")
+		}
 		if write && typ == "task" && !slices.Contains([]string{"title", "content", "status"}, key) {
 			return "", fmt.Errorf("任务字段 %s 只读", key)
 		}
@@ -259,6 +279,9 @@ func (c Catalog) FieldType(typ string, path []string, write bool) (string, error
 func (c Catalog) Check(typ string, v any, path ...any) *Diagnostic {
 	ok := false
 	switch typ {
+	case "session":
+		ref, _ := v.(Values)
+		ok = len(ref) == 1 && Text(ref["id"]) != ""
 	case "text":
 		_, ok = v.(string)
 	case "bool":
@@ -326,6 +349,9 @@ func (c Catalog) CheckRule(typ string, rule Values) error {
 	}
 	if !has {
 		return nil
+	}
+	if c.HasSession(typ) {
+		return fmt.Errorf("会话只能在运行时提供，不能设置默认值")
 	}
 	if obj, ok := v.(Values); ok {
 		if typ == "agent" && (obj["resolve"] == "projectAgent" || obj["resolve"] == "profile" && Text(obj["profileId"]) != "") {

@@ -293,10 +293,14 @@ func (b *Board) SetVariable(bid, id string, path []string, value any, reset bool
 		}
 		if reset {
 			v, ok := p.Graph.Variable(id)
-			if !ok {
+			if !ok || v.Local() {
 				return ErrMissing
 			}
-			path, value = nil, v.Initial
+			if _, err = tx.Exec("UPDATE variable_values SET value_json=?,updated_at=? WHERE blueprint_id=? AND variable_id=?", encode(v.Initial), now(), bid, id); err != nil {
+				return err
+			}
+			out, err = variable(tx, bid, id)
+			return err
 		}
 		if value == nil {
 			return errors.New("请提供新值")
@@ -344,6 +348,9 @@ func assignValue(p *bp.Plan, v bp.Variable, current any, path []string, value an
 	}
 	if len(path) == 0 {
 		return value, nil
+	}
+	if current == nil {
+		return nil, errors.New("请先给整个变量赋值，再修改属性")
 	}
 	// 初始值、分支副本和历史步骤可能共用原对象，只复制被更新的字段路径。
 	result := maps.Clone(current.(object))

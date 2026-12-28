@@ -27,21 +27,25 @@ func (r controlledRunner) Agents() []agent.Agent {
 	return []agent.Agent{{ID: "claude", Available: true}, {ID: "codex", Available: true}}
 }
 
-func (r controlledRunner) Run(ctx context.Context, req agent.Request) (string, error) {
+func (r controlledRunner) Run(ctx context.Context, req agent.Request) (agent.Result, error) {
 	call := invocation{req, make(chan string, 1)}
 	select {
 	case r <- call:
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return agent.Result{}, ctx.Err()
 	}
 	select {
 	case text := <-call.reply:
 		if text == "失败" {
-			return "", errors.New("执行器报错")
+			return agent.Result{}, errors.New("执行器报错")
 		}
-		return text, nil
+		id := req.SessionID
+		if id == "" {
+			id = uid()
+		}
+		return agent.Result{Text: text, SessionID: id}, nil
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return agent.Result{}, ctx.Err()
 	}
 }
 
