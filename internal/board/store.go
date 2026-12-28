@@ -103,7 +103,6 @@ func Open(parent context.Context, cfg Config, runner Runner) (*Board, error) {
 		return nil, err
 	}
 	b.wg.Go(b.schedule)
-	b.preinstall(settings.Preinstall, nil)
 	return b, nil
 }
 

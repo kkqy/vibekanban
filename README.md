@@ -19,7 +19,7 @@ chmod +x vibekanban-linux-amd64
 ./vibekanban-linux-amd64
 ```
 
-也可在源码目录使用 Go 1.25 或更高版本编译。界面无需单独构建。
+也可在源码目录使用 Go 1.27.5 或更高版本编译。界面无需单独构建。
 
 ```sh
 go build -o vibekanban .
@@ -28,11 +28,11 @@ go build -o vibekanban .
 
 打开 [本机看板](http://127.0.0.1:8080)，本机直连免登录。未配置代理时，可以先停用「默认开发」，或试用下方无需代理的交互示例。
 
-打开右上角「系统设置」可调整并发上限、调用时限、新项目默认客户端、项目及扩展目录，设置自动安装并管理密钥。未创建项目也能使用。详见[运行与配置](docs/configuration.md)。
+打开右上角「系统设置」可调整并发上限、调用时限、新项目默认客户端、项目及扩展目录，并管理密钥。未创建项目也能使用。详见[运行与配置](docs/configuration.md)。
 
-「代理中心」把连接模型的方式、运行的客户端、每项工作的配置分开管理。
+在顶部的「供应商」统一管理接入，在「代理中心」选择使用这些接入的客户端和代理配置。
 
-1. **供应商**　使用客户端已有登录时可跳过。使用自有接口时，添加供应商并填写系统设置里的密钥名称或服务端环境变量名。按客户端选择协议、填写接口地址和模型。同一家网关可以给 Codex 和 Claude Code 各配一个地址。
+1. **供应商**　使用客户端已有登录时可跳过。添加供应商，填写接口地址、协议和密钥，保存后自动获取模型，并补全已知模型的上下文窗口、最大输出和推理参数。点击「应用到代理」可一次设为多个客户端的默认供应商，或指定给多份代理配置。
 2. **客户端**　缺少程序时点击「安装最新版」或「指定版本」。看板会在后台完成安装，缺少 Node.js 和 npm 时会下载独立运行环境。已安装的系统程序也可以直接使用。点击「登录与密钥」完成接入。可指定默认供应商，保存和切换包含程序路径、原生配置及默认模型的启动方案。
 3. **代理配置**　选择客户端、模型、常用指令、MCP 服务和技能。供应商和启动方案可以跟随客户端，也能分别固定。将常用配置设为当前项目默认，其他项目仍可选用不同配置。
 
@@ -40,7 +40,7 @@ go build -o vibekanban .
 
 ![代理中心中两份 Codex 配置各自使用研发网关和审查专线，Claude Code 也复用研发网关](docs/agent-center.png)
 
-看板不会直接请求模型接口或回放历史对话。每次调用会启动一个新的客户端进程。如何选择外部代理、指定原生配置和迁移旧版配置，见[配置说明](docs/configuration.md#选择代理和模型)。
+添加供应商时只勾选它实际支持的协议。看板优先让客户端原生直连。协议不匹配时，看板会为本次调用在本机临时转接。例如，只有 OpenAI Chat Completions 接口的服务也可供 Codex 使用。外部客户端仍负责发起推理请求并管理对话历史。如何选择模型、调整参数和使用旧配置，见[配置说明](docs/configuration.md#选择代理和模型)。
 
 ## Linux AppImage
 
@@ -148,4 +148,5 @@ docker compose config --quiet
 - [Vibe Kanban](https://github.com/BloopAI/vibe-kanban) 的任务工作区与改动审阅流程。
 - [OpenAI Symphony 规范](https://github.com/openai/symphony/blob/main/SPEC.md) 的任务调度、并发限制与工作区生命周期。
 - [CC Switch](https://github.com/farion1231/cc-switch/blob/main/README_ZH.md) 的统一供应商管理、客户端切换和 MCP、Skills 按客户端启停。
+- [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的 SDK 用于转换模型协议，见[许可](web/vendor/CLIProxyAPI.LICENSE.txt)。
 - [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) 用于工具发现、连接测试和独立 MCP 调用，[Agent Skills 规范](https://agentskills.io/specification) 定义技能文件结构。

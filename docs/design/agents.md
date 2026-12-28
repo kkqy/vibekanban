@@ -4,12 +4,44 @@
 
 ## 供应商、客户端与代理配置
 
-看板负责选择外部客户端、准备本次输入、调度进程并记录执行结果。客户端负责登录、请求模型、工具使用、上下文保留和压缩。看板不实现模型对话循环，不直连模型 API。
+看板负责选择外部客户端、准备本次输入、调度进程并记录执行结果。配置时可以查询模型目录。登录、推理请求、工具使用、上下文保留和压缩由客户端负责。
 
-- [供应商](../../internal/agent/supplier.go)保存 `id, name, keyEnv, clients`。`clients` 用客户端 ID 索引 `protocol, baseUrl, models, auth`。只存密钥名称。`GET /api/v1/suppliers` 增加 `missingKey` 状态，`PUT /api/v1/providers/{providerId}/supplier` 指定默认供应商。`provider` 沿用已有字段名，表示启动哪个客户端，`supplierId` 才表示访问哪家服务。
+- [供应商](../../internal/agent/supplier.go)保存统一地址、协议、密钥引用、默认模型、客户端例外和模型目录。`clients` 根据协议和例外生成，按客户端 ID 返回 `protocol, baseUrl, models, auth`。未保存统一地址的旧记录继续按原 `clients` 读取。`provider` 表示启动哪个客户端，`supplierId` 表示访问哪家服务。
 - [启动方案](../../internal/agent/launch.go)用 `id, name, executable, config, model` 描述一种启动方式。程序路径留空时优先使用看板安装的版本，找不到时按 `PATH` 查找。原生配置仅保存名称或路径，当前选择由客户端各自的 `activeId` 表示，空值恢复默认。
 - [方案存取](../../internal/board/launches.go)按客户端保存完整列表。`PUT /api/v1/providers/{providerId}/launches` 一次提交列表和当前选择。所有项目共享，代理配置可以固定使用其中一种。已开始的进程保留原参数。检测只检查程序是否可执行、配置路径是否存在且类型匹配。配置名称、登录、模型和工具可用性由客户端实际执行时确认。
 - [代理配置](../../internal/board/projects.go)维护用于工作的命名配置。保存新的配置及切换项目默认时只接受外部代理。旧配置保留 ID 和历史，替换其中的代理类型后原引用继续生效。旧固定值要由用户明确更换，执行时不会自动转给其他客户端。
+
+### 模型发现与应用
+
+[保存供应商](../../internal/board/suppliers.go)时先验证名称、地址、协议和已有引用。可用 `apiKey` 写入独立密钥文件，未指定引用名时自动生成。保存后按记录 ID 重新读取供应商和密钥，再发起 [GET 模型目录](../../internal/agent/discovery.go)。查询期间不占用数据库事务。密钥缺失时返回 `missingKey`，获取失败时随保存结果返回 `refreshError`。手动刷新只接受路径中的 ID，失败时保留原目录。切换统一地址会清空旧地址的自动目录。
+
+| 主要协议 | 默认目录 | 认证与分页 |
+| --- | --- | --- |
+| [OpenAI Responses 和 Chat Completions](https://developers.openai.com/api/reference/resources/models/methods/list/) | `/v1/models` | Bearer。已有路径前缀时保留路径，读取 `data`，按 `after` 续页 |
+| [Anthropic Messages](https://platform.claude.com/docs/en/api/models/list) | `/v1/models` | `anthropic-version` 配合 `x-api-key` 或 Bearer，按 `after_id` 续页 |
+| [Gemini](https://ai.google.dev/api/models) | `/v1beta/models` | `x-goog-api-key`。去掉模型名称的 `models/` 前缀，按 `pageToken` 续页 |
+
+只访问已保存的地址，不跟随重定向。整次请求限时 15 秒，所有页面的响应体合计上限 4 MiB，错误只返回摘要。按 ID 去重，跳过已知的非对话模型。`catalog` 由服务端刷新，`models` 保存手动字段。读取时用[参数合并逻辑](../../internal/agent/models.go)依次采用手工配置、网关返回值和内置数据。未知值不写入客户端配置。修改手工参数不再请求目录。
+
+参考 [CC Switch 统一供应商](https://github.com/farion1231/cc-switch/blob/main/src/components/universal/UniversalProviderFormModal.tsx)和[模型元数据](https://github.com/farion1231/cc-switch/blob/main/src/lib/modelsDev.ts)。内置参数由 [models.dev](https://github.com/anomalyco/models.dev) 的公开数据生成，随程序分发[许可](../../web/vendor/models-dev.LICENSE.txt)。维护时从 [api.json](https://models.dev/api.json) 下载到 `.tmp/models-dev.json`，执行 `node tools/model-catalog.mjs .tmp/models-dev.json`。运行时不依赖该站点。
+
+`POST /api/v1/suppliers/{supplierId}/apply` 在一个事务内写入所选客户端的默认值和代理配置的引用。`model` 缺省保留原值，空字符串清空配置中的模型，其余值固定模型。任一目标不兼容时整批回滚。`PUT /api/v1/providers/{providerId}/supplier` 仍可单独切换客户端，置空恢复原生配置。
+
+### 按次转接模型协议
+
+供应商支持客户端原生协议时优先直连，即使它在协议列表中排在后面。OpenCode 能直接使用四种协议，按客户端例外或供应商首选协议连接。其余客户端缺少原生接口时，沿用客户端自己的模型请求和会话，只把请求与回复转换到供应商的首选协议。转接需要选定具体模型。
+
+| 客户端 | 原生直连 | 需要本机转接的上游 |
+| --- | --- | --- |
+| Codex | OpenAI Responses | Chat Completions、Anthropic Messages、Gemini |
+| Claude Code | Anthropic Messages | Chat Completions、OpenAI Responses、Gemini |
+| Gemini CLI | Gemini GenerateContent | Chat Completions、OpenAI Responses、Anthropic Messages |
+
+[启动客户端](../../internal/agent/cli.go)时为本次调用创建[本机接口](../../internal/agent/relay.go)，监听 `127.0.0.1` 的随机端口。客户端只拿到本次地址和临时凭据，供应商密钥仅用于请求已选定的上游。转接只开放对应的生成接口，使用保存的地址、协议和选定模型，不跟随重定向，不记录 HTTP 正文。客户端退出或任务取消时关闭监听及未完成的请求。后续轮次仍由客户端根据原生会话标识加载上下文、调用工具和决定何时结束。
+
+[协议转换](../../internal/agent/wire/wire.go)只复用 [CLIProxyAPI v6.10.9 的内置转换器](https://github.com/router-for-me/CLIProxyAPI/tree/v6.10.9/sdk/translator/builtin)，[MIT 许可](../../web/vendor/CLIProxyAPI.LICENSE.txt)随程序分发。运行时不启动该项目的代理服务、账号管理或模型目录更新。普通请求返回 JSON，流式请求按 SSE 事件即时回写，单次请求内保留文本和工具参数的增量状态，处理结束事件与用量。Gemini 省略调用 ID 时，按函数名与调用顺序关联结果。
+
+跨协议优先支持文本和普通函数工具。协议之间没有对应字段的功能可能丢失，例如 Codex 的工具命名空间、供应商托管搜索、专有推理选项及缓存控制。转接不提供独立的计数、文件上传或服务端会话接口。依赖这些能力时应使用原生接口。上游还需支持所选模型的工具调用和请求的流式模式。
 
 ## 代理值与优先级
 
@@ -29,7 +61,7 @@
 | --- | --- | --- |
 | `agent` | 先取连线值，再取引脚默认。新节点跟随项目，可指定命名配置 | 来源、当时的名称与完整代理值 |
 | `supplierId`、`launchId` | 两者独立选择。省略或空字符串跟随该客户端当前默认值，`native` 固定原生配置或自动查找程序，其他 ID 固定引用对应记录 | 供应商 ID、名称、协议与地址，启动方案内容和实际程序路径 |
-| `model` | 非空节点模型 → 代理值非空模型 → 启动方案默认模型 → 供应商的首个模型 → 客户端默认模型。代理变量写入 `""` 会清空其配置模型 | 节点指定、最终请求、实际报告模型分开。未报告不推断 |
+| `model` | 节点 → 代理值 → 启动方案 → 供应商的客户端例外 → 供应商默认或按协议匹配的模型 → 客户端默认模型。代理变量写入 `""` 会清空其配置模型 | 节点指定、最终请求、实际报告模型分开。未报告不推断 |
 | `instructions` | 取本次代理值提供的指令 | 当次输入 |
 | `mcpIds`、`skillIds` | 两项分别处理。未提供时按代理配置合并，`mcpOnly`、`skillOnly` 为真时忽略相应客户端默认。显式列表整体替换，`[]` 只清空对应一项 | 继承或覆盖、当时选中的名称、ID 和来源 |
 | `prompt` | 连线提供完整文本时直接使用，否则展开 `config.template` | 本次请求的提示词与实际引用字段 |
@@ -56,13 +88,15 @@
 
 ### 客户端安装与密钥
 
-[安装任务](../../internal/board/install.go)由服务进程管理。每个客户端最多有一项待完成的操作，所有客户端共用一个安装名额，不占代理并发名额。任务状态及最近 80 行日志保留在内存，经事件流通知页面更新。进程退出会取消安装，重启时按清单重新检查缺失的程序。
+[安装任务](../../internal/board/install.go)只由用户在客户端页面发起。每个客户端最多有一项待完成的操作，所有客户端共用一个安装名额，不占代理并发名额。任务状态及最近 80 行日志保留在内存，经事件流通知页面更新。进程退出会取消安装，重启和保存设置都不会发起安装。
 
 [安装器](../../internal/agent/install.go)按固定包名和正式版本号执行 npm。优先复用已准备好的独立环境或系统环境。[运行环境](../../internal/agent/node.go)按平台选择官方包，校验后仅解压 Node.js 和 npm。安装在独立目录完成，检查入口及版本命令后再将目录切换为 `cli/<客户端>`。卸载保留系统程序和共享运行环境。
 
 [运行设置](../../internal/board/settings.go)在数据目录下保存 `settings.json` 和独立的 `credentials.json`。配置写入成功后替换内存快照，调度器重新检查队列。密钥按本次调用解析，客户端原生密钥仅传给对应客户端，供应商和 MCP 按名称引用。后台值不写入看板进程环境、代理配置或会话绑定。
 
 ### 客户端原生配置
+
+新会话确定模型后，只将该模型的有效参数和必要的模型映射存入会话绑定。Codex 通过 `-c` 传入 `model_context_window` 和 `model_reasoning_effort`。Claude Code 按目录选择 Haiku、Sonnet、Opus，缺少的系列使用当前模型，按需设置 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 和 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`。Gemini CLI 使用 `--model`。OpenCode 1.x 在上下文和最大输出均已知时传入 `limit`，推理能力使用 `reasoning`。2.x 的[模型配置](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/config/provider.ts)可单独指定两项限制和 `capabilities.reasoning.supported`。
 
 | 接入 | 启动方案、供应商与扩展 |
 | --- | --- |

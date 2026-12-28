@@ -18,12 +18,11 @@ import (
 
 // 每次保存完整替换一份设置。调度和取参只读当前快照，已启动的调用沿用原参数。
 type Settings struct {
-	ProjectsDir  string   `json:"projectsDir"`
-	ImportDir    string   `json:"importDir"`
-	DefaultAgent string   `json:"defaultAgent"`
-	Concurrency  int      `json:"concurrency"`
-	Timeout      string   `json:"timeout"`
-	Preinstall   []string `json:"preinstall"`
+	ProjectsDir  string `json:"projectsDir"`
+	ImportDir    string `json:"importDir"`
+	DefaultAgent string `json:"defaultAgent"`
+	Concurrency  int    `json:"concurrency"`
+	Timeout      string `json:"timeout"`
 	limit        time.Duration
 }
 
@@ -49,16 +48,6 @@ func (s *Settings) normalize() error {
 	if s.DefaultAgent != "" && len(agent.Protocols(s.DefaultAgent)) == 0 {
 		return errors.New("请选择有效的默认客户端")
 	}
-	clients := []string{}
-	for _, id := range s.Preinstall {
-		if len(agent.Protocols(id)) == 0 {
-			return fmt.Errorf("不支持预装客户端 %q", id)
-		}
-		if !slices.Contains(clients, id) {
-			clients = append(clients, id)
-		}
-	}
-	s.Preinstall = clients
 	return nil
 }
 
@@ -81,7 +70,6 @@ func loadSettings(cfg Config) (Settings, agent.Keys, error) {
 		if cfg.Timeout != 0 {
 			s.Timeout = cfg.Timeout.String()
 		}
-		s.Preinstall = strings.Fields(strings.ReplaceAll(os.Getenv("VK_CLI"), ",", " "))
 	case err != nil:
 		return s, nil, err
 	default:
@@ -128,9 +116,7 @@ func (b *Board) saveJSON(name string, value any) error {
 }
 
 func (b *Board) Settings() Settings {
-	s := *b.settings.Load()
-	s.Preinstall = slices.Clone(s.Preinstall)
-	return s
+	return *b.settings.Load()
 }
 
 func (b *Board) SaveSettings(s Settings) (Settings, error) {
@@ -142,11 +128,10 @@ func (b *Board) SaveSettings(s Settings) (Settings, error) {
 		b.mu.Unlock()
 		return s, err
 	}
-	previous := b.settings.Swap(&s)
+	b.settings.Store(&s)
 	b.notify()
 	b.mu.Unlock()
-	b.preinstall(s.Preinstall, previous.Preinstall)
-	return b.Settings(), nil
+	return s, nil
 }
 
 type KeyStatus struct {
@@ -156,20 +141,15 @@ type KeyStatus struct {
 }
 
 func (b *Board) Keys() ([]KeyStatus, error) {
-	suppliers, err := b.Suppliers()
+	names, err := collect(b.db, `SELECT json_extract(body,'$.keyEnv') FROM suppliers
+		WHERE json_extract(body,'$.keyEnv') != ''`, scanString)
 	if err != nil {
 		return nil, err
 	}
 	keys := *b.keys.Load()
-	var names []string
 	for _, a := range b.runner.Agents() {
 		if name := agent.ClientKey(a.ID); name != "" {
 			names = append(names, name)
-		}
-	}
-	for _, supplier := range suppliers {
-		if supplier.KeyEnv != "" {
-			names = append(names, supplier.KeyEnv)
 		}
 	}
 	names = slices.AppendSeq(names, maps.Keys(keys))

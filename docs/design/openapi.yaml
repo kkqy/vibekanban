@@ -74,7 +74,7 @@ paths:
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
     put:
-      summary: 保存完整运行设置，新增勾选的客户端缺失时开始后台安装
+      summary: 保存完整运行设置
       operationId: saveSettings
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings"}}}}
       responses:
@@ -684,7 +684,7 @@ paths:
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
     post:
-      summary: 新建供应商并为各客户端配置接口
+      summary: 新建供应商并从已保存的统一地址获取模型
       operationId: createSupplier
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SupplierInput"}}}}
       responses:
@@ -696,7 +696,7 @@ paths:
     parameters:
       - {"$ref": "#/components/parameters/supplierId"}
     put:
-      summary: 更新供应商及接口，保留正在引用的客户端
+      summary: 更新供应商并获取模型，保留正在引用的客户端
       operationId: updateSupplier
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SupplierInput"}}}}
       responses:
@@ -709,6 +709,42 @@ paths:
       operationId: deleteSupplier
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemovedItem"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /suppliers/{supplierId}/models/refresh:
+    parameters:
+      - {"$ref": "#/components/parameters/supplierId"}
+    post:
+      summary: 按已保存的地址、主要协议和密钥刷新模型目录
+      operationId: refreshSupplierModels
+      responses:
+        "200": {"description": "返回含有效模型参数的供应商", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Supplier"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "422": {"$ref": "#/components/responses/Error"}
+        default: {"$ref": "#/components/responses/Error"}
+  /suppliers/{supplierId}/models:
+    parameters:
+      - {"$ref": "#/components/parameters/supplierId"}
+    put:
+      summary: 替换手工模型参数和供应商默认模型，保留自动目录
+      operationId: saveSupplierModels
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SupplierModels"}}}}
+      responses:
+        "200": {"description": "返回含有效模型参数的供应商", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Supplier"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /suppliers/{supplierId}/apply:
+    parameters:
+      - {"$ref": "#/components/parameters/supplierId"}
+    post:
+      summary: 批量设置客户端默认供应商和代理配置的固定供应商
+      operationId: applySupplier
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SupplierTargets"}}}}
+      responses:
+        "200": {"description": "全部应用成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SupplierTargets"}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -1050,14 +1086,13 @@ components:
       additionalProperties: false
     RuntimeSettings:
       type: object
-      required: ["projectsDir", "importDir", "defaultAgent", "concurrency", "timeout", "preinstall"]
+      required: ["projectsDir", "importDir", "defaultAgent", "concurrency", "timeout"]
       properties:
         projectsDir: {"type": "string", "minLength": 1, "description": "服务端默认项目目录"}
         importDir: {"type": "string", "minLength": 1, "description": "服务端扩展扫描目录"}
         defaultAgent: {"oneOf": [{"const": ""}, {"$ref": "#/components/schemas/ProviderId"}], "description": "新项目默认客户端，空字符串表示自动选择"}
         concurrency: {"type": "integer", "minimum": 1}
         timeout: {"type": "string", "description": "单次调用的正时长，例如 30m、2h"}
-        preinstall: {"type": "array", "items": {"$ref": "#/components/schemas/ProviderId"}, "uniqueItems": true}
       additionalProperties: false
     KeyStatus:
       type: object
@@ -1118,40 +1153,86 @@ components:
       type: string
       enum: ["responses", "openai", "anthropic", "gemini"]
       description: 依次为 OpenAI Responses、OpenAI Chat Completions、Anthropic Messages、Gemini API。
+    SupplierModel:
+      type: object
+      required: ["id"]
+      properties:
+        id: {"type": "string", "minLength": 1, "description": "网关实际使用的模型标识"}
+        name: {"type": "string", "description": "显示名称"}
+        contextWindow: {"type": "integer", "minimum": 0, "description": "上下文窗口，单位 Token，0 表示自动"}
+        maxOutputTokens: {"type": "integer", "minimum": 0, "description": "最大输出，单位 Token，0 表示自动"}
+        reasoning: {"type": "boolean", "description": "是否支持推理，缺省表示自动"}
+        reasoningEffort: {"type": "string", "enum": ["", "minimal", "low", "medium", "high", "xhigh"], "description": "Codex 推理强度，空表示自动"}
+      additionalProperties: false
+    SupplierModels:
+      type: object
+      properties:
+        defaultModel: {"type": "string", "description": "默认模型 ID，留空时按协议自动选择"}
+        models: {"type": "array", "items": {"$ref": "#/components/schemas/SupplierModel"}, "description": "完整手工模型和参数覆盖列表，按 ID 与自动目录合并"}
     ClientEndpoint:
       type: object
-      required: ["protocol", "baseUrl"]
+      required: ["protocol"]
       properties:
-        protocol: {"$ref": "#/components/schemas/SupplierProtocol"}
-        baseUrl: {"type": "string", "description": "按客户端协议提供 HTTP 或 HTTPS 根地址，不含认证信息、查询参数和片段"}
-        models: {"type": "array", "items": {"type": "string"}, "description": "按顺序去重，首项为默认模型。OpenCode 至少一个模型。"}
-        auth: {"type": "string", "enum": ["api-key", "bearer"], "description": "仅适用于 Claude Code，默认 api-key"}
+        protocol: {"$ref": "#/components/schemas/SupplierProtocol", "description": "实际访问的供应商协议。优先原生直连，转接时使用主要协议"}
+        clientProtocol: {"type": "string", "enum": ["responses", "anthropic", "gemini"], "readOnly": true, "description": "仅在转接时返回的客户端原生协议，由服务端计算"}
+        baseUrl: {"type": "string", "description": "客户端专用的供应商接口地址，在 overrides 中可留空继承统一地址。转接时按主要协议处理版本路径"}
+        models: {"type": "array", "items": {"type": "string"}, "description": "首项是客户端专用的默认模型，留空继承供应商设置"}
+        auth: {"type": "string", "enum": ["api-key", "bearer"], "description": "Anthropic 接口认证方式，默认 api-key。仅 Claude Code 直连可单独覆盖，转接使用供应商设置"}
       additionalProperties: false
+    SupplierSettings:
+      type: object
+      allOf:
+        - {"$ref": "#/components/schemas/SupplierModels"}
+      required: ["name"]
+      properties:
+        name: {"type": "string", "minLength": 1}
+        baseUrl: {"type": "string", "format": "uri", "description": "统一 HTTP 或 HTTPS 接口根地址，不含凭据、查询参数和片段"}
+        protocols: {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/SupplierProtocol"}, "description": "供应商实际提供的协议，首项用于获取模型及缺少原生协议时的按次转接。OpenCode 默认直连首项"}
+        auth: {"type": "string", "enum": ["", "api-key", "bearer"], "description": "Anthropic 认证方式"}
+        keyEnv: {"type": "string", "description": "后台密钥名称或服务端环境变量名"}
+        overrides:
+          type: object
+          description: 按客户端 ID 提供例外设置。protocol 填实际访问的供应商协议，OpenCode 可选任一已启用的协议
+          propertyNames: {"$ref": "#/components/schemas/ProviderId"}
+          additionalProperties: {"$ref": "#/components/schemas/ClientEndpoint"}
+        clients:
+          type: object
+          description: 统一供应商返回四个客户端的实际接口。旧版请求可只提交此字段与名称，每项需提供地址，OpenCode 需指定模型，保留原有客户端范围且不自动转接
+          minProperties: 1
+          propertyNames: {"$ref": "#/components/schemas/ProviderId"}
+          additionalProperties: {"$ref": "#/components/schemas/ClientEndpoint"}
     SupplierInput:
       type: object
-      required: ["name", "clients"]
+      allOf:
+        - {"$ref": "#/components/schemas/SupplierSettings"}
+      anyOf:
+        - {"required": ["baseUrl", "protocols"]}
+        - {"required": ["clients"]}
       properties:
-        name: {"type": "string", "minLength": 1}
-        keyEnv: {"type": "string", "description": "后台密钥名称或服务端环境变量名。留空表示没有单独提供密钥。"}
-        clients:
-          type: object
-          minProperties: 1
-          propertyNames: {"$ref": "#/components/schemas/ProviderId"}
-          additionalProperties: {"$ref": "#/components/schemas/ClientEndpoint"}
-      additionalProperties: false
+        apiKey: {"type": "string", "writeOnly": true, "description": "录入新的密钥值，单独保存。未指定 keyEnv 时自动生成引用名"}
+      unevaluatedProperties: false
     Supplier:
       type: object
-      required: ["id", "name", "clients", "missingKey"]
+      allOf:
+        - {"$ref": "#/components/schemas/SupplierSettings"}
+      required: ["id", "clients", "missingKey"]
       properties:
         id: {"type": "string"}
-        name: {"type": "string", "minLength": 1}
-        keyEnv: {"type": "string", "description": "后台密钥名称或服务端环境变量名。留空表示没有单独提供密钥。"}
-        clients:
-          type: object
-          minProperties: 1
-          propertyNames: {"$ref": "#/components/schemas/ProviderId"}
-          additionalProperties: {"$ref": "#/components/schemas/ClientEndpoint"}
-        missingKey: {"type": "boolean", "description": "指定了密钥变量但当前进程没有可用的值"}
+        catalog: {"type": "array", "items": {"$ref": "#/components/schemas/SupplierModel"}, "readOnly": true, "description": "自动发现、手动配置和内置参数合并后的可选模型"}
+        openaiFallback: {"type": "boolean", "readOnly": true, "description": "OpenAI 两种协议使用模型目录查询成功的备用路径。根地址省略 /v1，自定义路径追加 /v1。缺省使用常规路径"}
+        missingKey: {"type": "boolean", "description": "指定了密钥名称但当前进程没有可用的值"}
+        refreshError: {"type": "string", "description": "保存成功后未能获取模型的原因，只在该次保存响应返回"}
+      unevaluatedProperties: false
+    SupplierTargets:
+      type: object
+      description: 至少选择一个目标。任一目标不兼容时整批回滚
+      properties:
+        clients: {"type": "array", "items": {"$ref": "#/components/schemas/ProviderId"}, "description": "将供应商设为这些客户端的默认值"}
+        profiles: {"type": "array", "items": {"type": "string"}, "description": "将这些命名代理配置固定到该供应商"}
+        model: {"type": "string", "description": "仅针对所选代理配置。缺省保留原模型，空字符串清空模型，其他值指定模型 ID"}
+      anyOf:
+        - {"required": ["clients"], "properties": {"clients": {"minItems": 1}}}
+        - {"required": ["profiles"], "properties": {"profiles": {"minItems": 1}}}
       additionalProperties: false
     SupplierSnapshot:
       type: object
@@ -1159,8 +1240,9 @@ components:
       properties:
         id: {"type": "string"}
         name: {"type": "string"}
-        protocol: {"$ref": "#/components/schemas/SupplierProtocol"}
-        baseUrl: {"type": "string"}
+        protocol: {"$ref": "#/components/schemas/SupplierProtocol", "description": "实际访问的供应商协议"}
+        clientProtocol: {"type": "string", "enum": ["responses", "anthropic", "gemini"], "readOnly": true, "description": "仅转接时记录客户端原生协议"}
+        baseUrl: {"type": "string", "description": "供应商实际接口地址，不保存临时转接地址"}
       additionalProperties: false
     Launch:
       type: object
@@ -1248,7 +1330,7 @@ components:
         installation: {"oneOf": [{"$ref": "#/components/schemas/Installation"}, {"type": "null"}]}
         problem: {"type": "string", "description": "所选方案的程序或配置路径错误"}
         launches: {"$ref": "#/components/schemas/LaunchSet"}
-        protocols: {"type": "array", "items": {"$ref": "#/components/schemas/SupplierProtocol"}}
+        protocols: {"type": "array", "items": {"$ref": "#/components/schemas/SupplierProtocol"}, "description": "客户端原生直连支持的协议"}
         defaultSupplierId: {"type": "string", "description": "默认供应商 ID，空表示原生配置"}
         name: {"type": "string"}
         available: {"type": "boolean"}

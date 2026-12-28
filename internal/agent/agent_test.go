@@ -256,7 +256,9 @@ esac
 		{"gemini", "gemini", "", "", []string{"gemini-api-key", `"useExternal":false`, "test-tool"}},
 		{"gemini", "gemini", "gateway", "", []string{`"selectedType":"gateway"`, `"useExternal":true`, "test-tool"}},
 		{"opencode", "openai", "", "1.3.0", []string{`"provider":`, "@ai-sdk/openai-compatible", "vk-team/base-model", "test-tool", "{env:VK_SUPPLIER_KEY}"}},
-		{"opencode", "responses", "", "opencode v2.6.7", []string{"--standalone", `"providers":`, "@opencode/ai/providers/openai-compatible/responses", "vk-team/base-model", `"mcp":{"servers":`, "test-tool", "{env:VK_SUPPLIER_KEY}"}},
+		{"opencode", "responses", "", "opencode v2.6.7", []string{"--standalone", `"providers":`, `"package":"@opencode/ai/providers/openai"`, "vk-team/base-model", `"mcp":{"servers":`, "test-tool", "{env:VK_SUPPLIER_KEY}"}},
+		{"opencode", "anthropic", "bearer", "opencode v2.6.7", []string{`"authToken":"{env:VK_SUPPLIER_KEY}"`, "@opencode/ai/providers/anthropic"}},
+		{"opencode", "anthropic", "bearer", "1.3.0", []string{`"authToken":"{env:VK_SUPPLIER_KEY}"`, "@ai-sdk/anthropic"}},
 	} {
 		t.Run(tc.client+"-"+tc.auth+tc.version, func(t *testing.T) {
 			t.Setenv("CLIENT_VERSION", tc.version)
@@ -289,5 +291,60 @@ esac
 	_, err := (Runner{}).Run(t.Context(), Request{Agent: "codex", Supplier: Connection{ID: "team", KeyEnv: "TEAM_KEY"}, Launch: Launch{Executable: exe}})
 	if err == nil || !strings.Contains(err.Error(), "TEAM_KEY") {
 		t.Fatal("缺失密钥时应给出变量名", err)
+	}
+}
+
+func TestSupplierModelLaunch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("本用例用临时 shell 命令读取客户端收到的参数")
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "read-config")
+	script := `#!/bin/sh
+if [ "$1" = --version ]; then echo "$CLIENT_VERSION"; exit; fi
+echo "$@"
+case "$1" in
+  -p) echo "$ANTHROPIC_DEFAULT_HAIKU_MODEL $ANTHROPIC_DEFAULT_SONNET_MODEL $ANTHROPIC_DEFAULT_OPUS_MODEL"
+      echo "$CLAUDE_CODE_MAX_CONTEXT_TOKENS $CLAUDE_CODE_MAX_OUTPUT_TOKENS" ;;
+  run) test -z "$OPENAI_API_KEY$VK_SUPPLIER_KEY" || exit 3
+      echo "$OPENCODE_CONFIG_CONTENT" ;;
+  --approval-mode) echo "$GOOGLE_GEMINI_BASE_URL" ;;
+esac
+`
+	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	supplier := Supplier{ID: "TEAM", Name: "团队", BaseURL: "https://team.example/v1", Protocols: []string{"responses", "anthropic", "gemini"},
+		Catalog: []Model{{ID: "gpt-4o"}, {ID: "gpt-5.3-codex"}, {ID: "claude-haiku-a"}, {ID: "claude-sonnet-b", ContextWindow: 92000, MaxOutputTokens: 20000}, {ID: "gemini-2.5-pro"}},
+		Models:  []Model{{ID: "gpt-5.3-codex", ContextWindow: 192000, MaxOutputTokens: 32000, ReasoningEffort: "high"}}}
+	t.Setenv("OPENAI_API_KEY", "native-openai")
+	t.Setenv("VK_SUPPLIER_KEY", "prior-key")
+	for _, tc := range []struct {
+		client, model, version string
+		want                   []string
+	}{
+		{"codex", "gpt-5.3-codex", "", []string{"--model gpt-5.3-codex", "model_context_window=192000", "model_reasoning_effort=high"}},
+		{"claude", "", "", []string{"--model claude-sonnet-b", "claude-haiku-a claude-sonnet-b claude-sonnet-b", "92000 20000"}},
+		{"gemini", "", "", []string{"--model gemini-2.5-pro", "https://team.example\n"}},
+		{"opencode", "gpt-5.3-codex", "1.3.0", []string{"--model vk-team/gpt-5.3-codex", `"context":192000`, `"output":32000`, `"reasoning":true`}},
+		{"opencode", "gpt-5.3-codex", "2.6.0", []string{"--model vk-team/gpt-5.3-codex", `"context":192000`, `"output":32000`, `"reasoning":{"supported":true}`}},
+	} {
+		t.Run(tc.client+tc.version, func(t *testing.T) {
+			t.Setenv("CLIENT_VERSION", tc.version)
+			s, err := supplier.ForClient(tc.client, tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := Request{Agent: tc.client, Dir: dir, Launch: Launch{Executable: exe}, Supplier: s, Model: tc.model}
+			got, err := (Runner{TempDir: t.TempDir()}).Run(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got.Text+"\n", want) {
+					t.Fatalf("缺少 %q，收到 %s", want, got.Text)
+				}
+			}
+		})
 	}
 }

@@ -14,7 +14,6 @@ import {
   iconButton,
   actionLink,
   request,
-  confirmAction,
   changed,
   toast,
   select,
@@ -23,12 +22,11 @@ import {
 import { projectPicker } from './board.js'
 import { clientInstall, clientActions } from './clients.js'
 import { agentSelection, launchOptions, supplierOptions } from './fields.js'
-import { supplierEditor, extensionEditor, skillPreview, protocols, transports } from './manage-forms.js'
+import { extensionEditor, skillPreview, transports } from './manage-forms.js'
 
 const tabs = [
   ['profiles', '代理配置', 'agents', 'robot'],
   ['clients', '客户端', 'agents/clients', 'terminal'],
-  ['suppliers', '供应商', 'agents/suppliers', 'layers'],
   ['mcp', 'MCP 服务', 'extensions', 'plug'],
   ['skill', 'Skills', 'extensions/skills', 'skill'],
 ]
@@ -41,7 +39,7 @@ function clientState(client) {
 
 function profileCard(profile) {
   const v = profile.value
-  const { client, supplier, launch, model } = agentSelection(v)
+  const { client, supplier, endpoint, launch, model, needsModel } = agentSelection(v)
   const current = S.project?.defaultProfileId === profile.id
   const attrs = `data-id="${esc(profile.id)}"`
   const count = (kind) => {
@@ -62,9 +60,9 @@ function profileCard(profile) {
       <small>${esc(providerName(v.provider))}</small></div>
       ${current ? badge('done', '项目默认') : ''}</div>
     <dl class="agent-summary">
-      <dt>供应商</dt><dd>${esc(supplier?.name || '原生配置')}${v.supplierId ? '' : '<small>跟随默认</small>'}</dd>
+      <dt>供应商</dt><dd>${esc(supplier?.name || '原生配置')}${v.supplierId ? '' : '<small>跟随默认</small>'}${endpoint?.clientProtocol ? '<small>按次转接</small>' : ''}</dd>
       <dt>启动方案</dt><dd>${esc(launch?.name || '自动查找')}${v.launchId ? '' : '<small>跟随默认</small>'}</dd>
-      <dt>模型</dt><dd>${esc(model || '客户端默认')}</dd>
+      <dt>模型</dt><dd>${esc(model || (needsModel ? '使用前需指定模型' : '客户端默认'))}</dd>
       <dt>扩展</dt><dd>${count('mcp')} 个 MCP 服务 · ${count('skill')} 项技能</dd>
     </dl>
     <div class="row spread">${status}<div class="actions">
@@ -75,7 +73,7 @@ function profileCard(profile) {
 }
 
 function clientCard(a) {
-  const { supplier, model } = agentSelection({ provider: a.id })
+  const { supplier, model, needsModel } = agentSelection({ provider: a.id })
   const attrs = `data-agent="${a.id}"`
   return `<section class="panel agent-panel" aria-label="${esc(a.name)}">
     <div class="row spread"><div class="row">${agentMark(a.id)}<h2>${esc(a.name)}</h2></div>${clientState(a)}</div>
@@ -92,36 +90,9 @@ function clientCard(a) {
         ? button('key-edit', '配置缺少的密钥 ' + esc(supplier.keyEnv), '', 'text-btn', `data-name="${esc(supplier.keyEnv)}"`)
         : model
           ? '默认模型 · ' + esc(model)
-          : '使用客户端默认模型'
+          : needsModel ? '使用前需指定模型' : '使用客户端默认模型'
     }</small>
       ${button('setup', '登录与密钥', '', 'text-btn', attrs)}</div>
-  </section>`
-}
-
-function supplierCard(s) {
-  const attrs = `data-id="${esc(s.id)}"`
-  const used = S.profiles.filter((p) => p.value.supplierId === s.id).length
-  return `<section class="panel agent-panel" aria-label="${esc(s.name)}">
-    <div class="row"><span class="ext-icon">${icon('layers', 21)}</span><div class="agent-name">
-      <h2>${esc(s.name)}</h2><small>${esc(s.keyEnv || '未设置密钥')}</small></div>
-      ${s.missingKey ? button('key-edit', '配置密钥', '', 'text-btn', `data-name="${esc(s.keyEnv)}"`) : s.keyEnv ? badge('done', '已配置密钥') : ''}</div>
-    <div class="connections">${S.providers
-      .filter((a) => s.clients[a.id])
-      .map((a) => {
-        const ep = s.clients[a.id]
-        const active = a.defaultSupplierId === s.id
-        return `<div class="connection-item">
-        <div class="row spread"><div class="row">${agentMark(a.id)}<b>${esc(a.name)}</b></div>
-          ${active ? badge('done', '默认供应商') : button('supplier-apply', '设为默认', '', 'text-btn', attrs + ` data-agent="${a.id}" aria-label="设为 ${esc(a.name)} 默认供应商"`)}</div>
-        <div class="endpoint-address">${esc(ep.baseUrl)}</div>
-        <small>${protocols[ep.protocol]}${ep.models.length ? ' · ' + ep.models.length + ' 个模型' : ''}</small>
-      </div>`
-      })
-      .join('')}</div>
-    <div class="row spread"><small>${used ? used + ' 份配置固定使用' : '暂无固定使用的配置'}</small>
-      <div class="actions">${iconButton('supplier-remove', '删除供应商', 'trash', attrs)}
-        ${iconButton('supplier-copy', '复制供应商', 'copy', attrs)}${button('supplier-edit', '编辑', 'edit', 'btn compact', attrs)}
-      </div></div>
   </section>`
 }
 
@@ -167,7 +138,7 @@ function resultList(tab, items) {
     <div class="extension-head"><input type="checkbox" id="pick-all" aria-label="全选当前结果">
       <span>${tab === 'mcp' ? 'MCP 服务' : '技能'} · ${items.length}</span><span>默认启用的客户端</span><span>操作</span></div>
     ${items.map(extensionRow).join('')}</div>`
-  const card = { profiles: profileCard, clients: clientCard, suppliers: supplierCard }[tab]
+  const card = { profiles: profileCard, clients: clientCard }[tab]
   return `<div class="agent-grid ${tab === 'clients' ? 'client-grid' : ''}">${items.map(card).join('')}</div>`
 }
 
@@ -190,17 +161,16 @@ export function renderManager(main, first) {
     ? S.id === 'skills'
       ? 'skill'
       : 'mcp'
-    : ['suppliers', 'clients'].includes(S.id)
+    : S.id === 'clients'
       ? S.id
       : 'profiles'
   const data = {
     profiles: S.profiles,
     clients: S.providers,
-    suppliers: S.suppliers,
     mcp: S.data.extensions.filter((e) => e.kind === 'mcp'),
     skill: S.data.extensions.filter((e) => e.kind === 'skill'),
   }
-  const signature = JSON.stringify([tab, data, S.projects, S.project?.id])
+  const signature = JSON.stringify([tab, data, S.projects, S.project?.id, S.suppliers])
   if (!first && renderedData === signature && $('#agent-center')) return
   renderedData = signature
   const [, name, , glyph] = tabs.find((t) => t[0] === tab)
@@ -211,13 +181,11 @@ export function renderManager(main, first) {
   const openLogs = $$('.install-log[open]').map((el) => el.dataset.agent)
   const actions = {
     profiles: button('profile-new', '新建代理配置', 'plus', 'btn primary'),
-    clients: button('reload', '重新检测', 'refresh'),
-    suppliers: button('supplier-new', '添加供应商', 'plus', 'btn primary'),
+    clients: actionLink('suppliers', '管理供应商', 'layers') + button('reload', '重新检测', 'refresh'),
   }
   const hint = {
     profiles: '配置可跨项目使用，每个项目可以设置一份默认配置。',
     clients: '默认设置对新对话生效，已有会话沿用原配置。代理配置可以单独指定供应商和启动方案。',
-    suppliers: '同一供应商可以接入多个客户端。切换默认供应商后，跟随默认设置的代理会在新对话中使用它。',
     mcp: '点击客户端名称即可切换默认启用状态。只影响看板发起的调用。',
     skill: '启用后，看板会在调用对应客户端时附加技能指令。',
   }
@@ -235,11 +203,6 @@ export function renderManager(main, first) {
     profiles: [
       '还没有代理配置',
       '先检查客户端，再选择供应商、模型和扩展。',
-      actionLink('agents/clients', '查看客户端', 'terminal'),
-    ],
-    suppliers: [
-      '还没有供应商',
-      '可继续使用客户端原生配置，或添加一个可供多份配置共用的供应商。',
       actionLink('agents/clients', '查看客户端', 'terminal'),
     ],
     mcp: [
@@ -282,7 +245,6 @@ export function renderManager(main, first) {
     const items = data[tab].filter((it) => {
       if (client) {
         if (tab === 'profiles' && it.value.provider !== client) return false
-        if (tab === 'suppliers' && !it.clients[client]) return false
         if (extensions && (client === 'none' ? it.clients?.length : !it.clients?.includes(client)))
           return false
       }
@@ -292,9 +254,6 @@ export function renderManager(main, first) {
         const { client, supplier, launch, model } = agentSelection(it.value)
         fields.push(client?.name, supplier?.name, launch?.name, model)
       }
-      if (tab === 'suppliers')
-        for (const ep of Object.values(it.clients))
-          fields.push(ep.baseUrl, protocols[ep.protocol], ...ep.models)
       return fields.join(' ').toLowerCase().includes(needle)
     })
     results.innerHTML = data[tab].length ? resultList(tab, items) : empty(glyph, ...blank[tab])
@@ -355,26 +314,6 @@ export const manageActions = {
     $('#manage-client').value = ''
     $('#manage-search').oninput()
     $('#manage-search').focus()
-  },
-  'supplier-new': ({ agent }) => supplierEditor(null, agent || $('#manage-client')?.value),
-  'supplier-edit': ({ id }) => supplierEditor(byID(S.suppliers, id)),
-  'supplier-copy': ({ id }) => {
-    const s = byID(S.suppliers, id)
-    supplierEditor({ ...s, id: '', name: s.name + ' 副本' })
-  },
-  'supplier-apply': ({ agent, id }) => setDefault(agent, id),
-  'supplier-remove': async ({ id }) => {
-    if (
-      !(await confirmAction(
-        '删除供应商？',
-        '将移除「' + byID(S.suppliers, id).name + '」及其接口设置，已有调用记录会保留。',
-        '删除'
-      ))
-    )
-      return
-    await request('suppliers/' + id, 'DELETE')
-    toast('已删除供应商')
-    changed()
   },
   'extension-new': ({ kind }) => extensionEditor(kind),
   'extension-edit': async ({ ext }) => {

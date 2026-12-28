@@ -38,18 +38,6 @@ func (b *Board) ClientVersions(ctx context.Context, id string) (agent.ClientVers
 	return agent.Versions(ctx, a)
 }
 
-func (b *Board) preinstall(ids, previous []string) {
-	for _, id := range ids {
-		if slices.Contains(previous, id) {
-			continue
-		}
-		a, err := b.provider(b.db, id, "")
-		if err == nil && !a.Available && a.Managed == nil && a.Launches.Current().Executable == "" {
-			_, _ = b.StartInstallation(id, "install", "")
-		}
-	}
-}
-
 func (b *Board) StartInstallation(id, action, version string) (Installation, error) {
 	if agent.ClientPackage(id) == "" {
 		return Installation{}, ErrMissing
@@ -86,7 +74,7 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 		case b.installSlot <- struct{}{}:
 			defer func() { <-b.installSlot }()
 		case <-ctx.Done():
-			b.finishInstallation(id, job, ctx.Err())
+			b.finishInstallation(job, ctx.Err())
 			return
 		}
 		b.mu.Lock()
@@ -111,23 +99,14 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 				err = ctx.Err()
 			}
 		}
-		b.finishInstallation(id, job, err)
+		b.finishInstallation(job, err)
 	})
 	return *job, nil
 }
 
-func (b *Board) finishInstallation(id string, job *Installation, err error) {
+func (b *Board) finishInstallation(job *Installation, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if job.Action == "uninstall" && err == nil {
-		s := b.Settings()
-		if i := slices.Index(s.Preinstall, id); i >= 0 {
-			s.Preinstall = slices.Delete(s.Preinstall, i, i+1)
-			if err = b.saveJSON("settings.json", s); err == nil {
-				b.settings.Store(&s)
-			}
-		}
-	}
 	job.cancel = nil
 	switch {
 	case errors.Is(err, context.Canceled):

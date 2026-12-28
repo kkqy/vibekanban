@@ -88,7 +88,7 @@ export const clientActions = {
   'client-uninstall': async ({agent}) => {
     const a = byID(S.providers, agent)
     if (!await confirmAction('卸载 ' + a.name + '？',
-      '将删除看板安装的 v' + a.managed.version + ' 并取消自动安装。系统程序、登录信息和代理配置会保留。', '卸载')) return
+      '将删除看板安装的 v' + a.managed.version + '。系统程序、登录信息和代理配置会保留。', '卸载')) return
     await install(agent, 'uninstall')
     $('#modal').close()
   },

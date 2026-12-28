@@ -72,6 +72,11 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	}
 	pr := must(profile(b.db, p.DefaultProfileID))
 	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: "base", Items: []agent.Launch{{ID: "base", Name: "通用", Model: "启动方案"}}}))
+	supplier := must(b.SaveSupplier("", agent.Supplier{
+		Name: "团队", BaseURL: "https://team.example", Protocols: []string{"openai"},
+		Models: []agent.Model{{ID: "基础", ContextWindow: 32000}, {ID: "指定", ContextWindow: 100000}},
+	}))
+	pr.Value["supplierId"] = supplier.ID
 	pr.Value["model"] = "基础"
 	pr.Value["mcpIds"] = []any{"mcp:first"}
 	pr.Value["skillIds"] = []any{"skill:first"}
@@ -96,14 +101,16 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
  {"kind":"exec","from":["fresh","next"],"to":["missing","in"]}]}`)
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
 	first := runner.next(t)
-	if first.Model != "指定" || len(first.Extensions) != 2 {
+	if first.Model != "指定" || first.Supplier.ModelInfo.ContextWindow != 100000 || len(first.Extensions) != 2 {
 		t.Fatal(first.Request)
 	}
+	must(b.SaveSupplierModels(supplier.ID, "", []agent.Model{{ID: "指定", ContextWindow: 200000}, {ID: "更新后", ContextWindow: 160000}}))
 	pr.Value["model"] = "更新后"
 	must(b.SaveProfile(pr.ID, pr))
 	first.reply <- "第一轮回复"
 	second := runner.next(t)
-	if second.Prompt != "第二轮" || second.Model != "更新后" || len(second.Extensions) != 1 || second.Extensions[0].Kind != "mcp" {
+	if second.Prompt != "第二轮" || second.Model != "更新后" || second.Supplier.ModelInfo.ContextWindow != 160000 ||
+		len(second.Extensions) != 1 || second.Extensions[0].Kind != "mcp" {
 		t.Fatal(second.Request)
 	}
 	second.reply <- "第二轮回复"
@@ -114,12 +121,14 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	third.reply <- "第三轮回复"
 	resumed := runner.next(t)
 	if first.SessionID != "" || second.SessionID != "" || third.SessionID != "" || resumed.SessionID == "" ||
+		resumed.Supplier.ModelInfo.ContextWindow != 100000 || resumed.Supplier.ClientProtocol != "anthropic" ||
 		resumed.SessionDir != first.SessionDir || resumed.Model != first.Model || len(resumed.Extensions) != 2 || resumed.Prompt != "接着第一轮" {
 		t.Fatal("只应接续第一轮并使用当时的配置", resumed.Request)
 	}
 	resumed.reply <- "已继续"
 	fresh := runner.next(t)
-	if fresh.SessionID != "" || fresh.SessionDir == first.SessionDir || fresh.Model != first.Model || len(fresh.Extensions) != 2 {
+	if fresh.SessionID != "" || fresh.SessionDir == first.SessionDir || fresh.Model != first.Model || len(fresh.Extensions) != 2 ||
+		fresh.Supplier.ModelInfo.ContextWindow != 200000 {
 		t.Fatal("从会话提取代理后应开启独立对话", fresh.Request)
 	}
 	fresh.reply <- "已审查"
@@ -130,6 +139,10 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	}
 	data := bp.Decode[object](must(b.StepDetail(id, steps[1].ID))["call"])
 	req := data["requested"].(object)
+	upstream := req["supplier"].(object)
+	if upstream["clientProtocol"] != "anthropic" || upstream["protocol"] != "openai" || upstream["baseUrl"] != "https://team.example/v1" {
+		t.Fatal("转接快照应保留实际供应商地址和转换方向", upstream)
+	}
 	if req["effectiveModel"] != "指定" || req["agent"].(object)["model"] != "基础" || req["prompt"] != "第一轮" || req["source"] != "project" {
 		t.Fatal(data)
 	}

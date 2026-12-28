@@ -232,9 +232,23 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	route("POST /profiles", 201, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile("", v) }))
 	route("PUT /profiles/{profileId}", 200, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile(r.PathValue("profileId"), v) }))
 	route("GET /suppliers", 200, func(r *http.Request) (any, error) { return b.Suppliers() })
-	route("POST /suppliers", 201, body(func(r *http.Request, s agent.Supplier) (any, error) { return b.SaveSupplier("", s) }))
-	route("PUT /suppliers/{supplierId}", 200, body(func(r *http.Request, s agent.Supplier) (any, error) {
-		return b.SaveSupplier(r.PathValue("supplierId"), s)
+	route("POST /suppliers", 201, body(func(r *http.Request, s board.SupplierConfig) (any, error) {
+		return b.ConfigureSupplier(r.Context(), "", s)
+	}))
+	route("PUT /suppliers/{supplierId}", 200, body(func(r *http.Request, s board.SupplierConfig) (any, error) {
+		return b.ConfigureSupplier(r.Context(), r.PathValue("supplierId"), s)
+	}))
+	route("POST /suppliers/{supplierId}/models/refresh", 200, func(r *http.Request) (any, error) {
+		return b.RefreshSupplierModels(r.Context(), r.PathValue("supplierId"))
+	})
+	route("PUT /suppliers/{supplierId}/models", 200, body(func(r *http.Request, in struct {
+		DefaultModel string
+		Models       []agent.Model
+	}) (any, error) {
+		return b.SaveSupplierModels(r.PathValue("supplierId"), in.DefaultModel, in.Models)
+	}))
+	route("POST /suppliers/{supplierId}/apply", 200, body(func(r *http.Request, targets board.SupplierTargets) (any, error) {
+		return targets, b.ApplySupplier(r.PathValue("supplierId"), targets)
 	}))
 	route("DELETE /suppliers/{supplierId}", 200, func(r *http.Request) (any, error) {
 		id := r.PathValue("supplierId")

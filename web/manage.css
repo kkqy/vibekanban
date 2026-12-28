@@ -92,75 +92,13 @@
 .client-path {
   margin-top: -4px;
 }
-.connections {
-  display: grid;
-  align-content: start;
-  flex: 1;
-  gap: 12px;
-}
-.connection-item {
-  border-radius: 10px;
-  background: var(--soft);
-  padding: 14px;
-}
-.connection-item .agent-mark,
-.endpoint .agent-mark {
-  height: 23px;
-  width: 23px;
-  font-size: 12px;
-  border-radius: 7px;
-}
-.connection-item .text-btn {
-  font-size: 13px;
-}
-.connection-item .row {
-  gap: 7px;
-}
-.endpoint-address {
-  font: 13px/1.6 var(--mono);
-  overflow-wrap: anywhere;
-  margin: 9px 0 3px;
-}
 .profile-note {
   color: var(--gold);
 }
-.endpoint {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-.endpoint:has(input:checked) {
-  border-color: var(--ring);
-}
-.endpoint > .row {
-  padding: 10px 14px;
-}
-.endpoint small {
-  margin-left: auto;
-}
-.endpoint + .endpoint {
-  margin-top: 10px;
-}
-.endpoint fieldset,
 .management-editor fieldset {
   border: 0;
   padding: 0;
   margin: 0;
-}
-.endpoint fieldset {
-  padding: 0 14px 14px;
-}
-.endpoint-base {
-  position: relative;
-}
-.endpoint-base label {
-  padding-right: 100px;
-}
-.endpoint-base .text-btn {
-  position: absolute;
-  top: -3px;
-  right: 0;
-  font-size: 12px;
-  min-height: 24px;
 }
 .enabled-clients {
   display: flex;
@@ -261,7 +199,7 @@
 .client-toggles button:disabled {
   text-decoration: line-through;
 }
-#agent-center [data-do='supplier-remove']:hover {
+[data-do='supplier-remove']:hover {
   color: var(--red);
 }
 @media (max-width: 1140px) {
@@ -381,14 +319,6 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
-  .endpoint > .row {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .endpoint small {
-    flex-basis: 100%;
-    margin-left: 29px;
-  }
 }
 @media (max-width: 385px) {
   .manage-tabs a {
@@ -411,27 +341,9 @@
   gap: 20px;
 }
 .settings-grid > *,
-.settings-grid fieldset,
 .settings-grid .field,
 #key-list li > div:first-child {
   min-width: 0;
-}
-.settings-grid fieldset {
-  margin: 0;
-  padding: 0;
-  border: none;
-}
-.settings-grid legend {
-  font-size: 13px;
-  font-weight: 570;
-  padding: 0;
-  color: var(--second);
-}
-.preinstall-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  margin-block: 6px;
-  gap: 2px 12px;
 }
 #runtime-settings > .actions,
 .version-actions {
@@ -468,6 +380,7 @@
 #key-list small {
   display: block;
   margin-top: 3px;
+  overflow-wrap: anywhere;
 }
 #key-list .configured {
   color: var(--primary);

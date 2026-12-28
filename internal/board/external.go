@@ -84,14 +84,14 @@ func (b *Board) newSession(w *work, requested object) (session, error) {
 	s.Launch = provider.Launches.Current()
 	s.Executable = provider.Executable
 	supplierID := cmp.Or(bp.Text(value["supplierId"]), provider.DefaultSupplierID)
-	s.Supplier, err = connection(b.db, id, supplierID)
+	model := cmp.Or(bp.Text(in["model"]), bp.Text(value["model"]), s.Launch.Model)
+	s.Supplier, err = connection(b.db, id, supplierID, model)
 	if err != nil {
 		return s, err
 	}
 	s.Value = maps.Clone(value)
 	s.Value["launchId"] = cmp.Or(s.Launch.ID, "native")
 	s.Value["supplierId"] = cmp.Or(s.Supplier.ID, "native")
-	model := cmp.Or(bp.Text(in["model"]), bp.Text(value["model"]), s.Launch.Model)
 	if model == "" && len(s.Supplier.Models) > 0 {
 		model = s.Supplier.Models[0]
 	}
@@ -160,7 +160,11 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 	}
 	if s.Supplier.ID != "" {
 		ep := s.Supplier
-		requested["supplier"] = object{"id": ep.ID, "name": ep.Name, "protocol": ep.Protocol, "baseUrl": ep.BaseURL}
+		supplier := object{"id": ep.ID, "name": ep.Name, "protocol": ep.Protocol, "baseUrl": ep.BaseURL}
+		if ep.ClientProtocol != "" {
+			supplier["clientProtocol"] = ep.ClientProtocol
+		}
+		requested["supplier"] = supplier
 	}
 	if req.Model != "" {
 		requested["effectiveModel"] = req.Model

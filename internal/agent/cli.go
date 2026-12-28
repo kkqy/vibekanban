@@ -42,6 +42,18 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	if model == "" && len(s.Models) > 0 {
 		model = s.Models[0]
 	}
+	errLog := &diagnostics{log: req.Log}
+	if s.ClientProtocol != "" {
+		local, err := startRelay(ctx, s, model, key)
+		if err != nil {
+			return Result{}, err
+		}
+		defer local.close()
+		// 仅替换本次启动参数。供应商密钥可能来自宿主环境，不能随环境传给客户端。
+		env = withoutVars(env, s.KeyEnv)
+		s.BaseURL, s.Auth, key = local.baseURL, "api-key", local.token
+		errLog.redact = strings.NewReplacer(strings.TrimSuffix(local.baseURL, "/v1"), "本机转接", local.token, "***")
+	}
 	var openCodeV2 bool
 	var settings map[string]any
 	if len(servers) > 0 && req.Agent != "codex" {
@@ -61,6 +73,12 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 				env = append(env, "VK_SUPPLIER_KEY="+key)
 			}
 			args = append(args, "-c", "model_provider="+name, "-c", "model_providers."+name+"="+def+"}")
+			if s.ModelInfo.ContextWindow > 0 {
+				args = append(args, "-c", fmt.Sprintf("model_context_window=%d", s.ModelInfo.ContextWindow))
+			}
+			if s.ModelInfo.ReasoningEffort != "" {
+				args = append(args, "-c", "model_reasoning_effort="+s.ModelInfo.ReasoningEffort)
+			}
 		}
 	case "claude":
 		args = []string{"-p", "--permission-mode", "acceptEdits", "--output-format", "json"}
@@ -71,6 +89,15 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			env = withoutVars(env, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 			// Claude Code 默认优先采用设置文件中的供应商。为这次调用指定由宿主提供接入。
 			env = append(env, "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1", "ANTHROPIC_BASE_URL="+s.BaseURL)
+			for family, id := range s.ClaudeModels {
+				env = append(env, "ANTHROPIC_DEFAULT_"+strings.ToUpper(family)+"_MODEL="+id)
+			}
+			if s.ModelInfo.ContextWindow > 0 {
+				env = append(env, fmt.Sprintf("CLAUDE_CODE_MAX_CONTEXT_TOKENS=%d", s.ModelInfo.ContextWindow))
+			}
+			if s.ModelInfo.MaxOutputTokens > 0 {
+				env = append(env, fmt.Sprintf("CLAUDE_CODE_MAX_OUTPUT_TOKENS=%d", s.ModelInfo.MaxOutputTokens))
+			}
 			if key != "" {
 				keyName := "ANTHROPIC_API_KEY"
 				if s.Auth == "bearer" {
@@ -128,6 +155,9 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			if settings == nil {
 				settings = map[string]any{}
 			}
+			// 显式选择供应商时不让原生 SDK 回退到宿主机的默认密钥。
+			env = withoutVars(env, "VK_SUPPLIER_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+				"GOOGLE_GENERATIVE_AI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY")
 			if key != "" {
 				env = append(env, "VK_SUPPLIER_KEY="+key)
 			}
@@ -214,11 +244,10 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	cmd.WaitDelay = 2 * time.Second
 	CancelWithChildren(cmd)
 	var out bytes.Buffer
-	errLog := &diagnostics{log: req.Log}
 	cmd.Stdout = &out
 	cmd.Stderr = errLog
 	err := cmd.Run()
-	response, reported := parseReply(req.Agent, strings.TrimSpace(ansi.ReplaceAllString(out.String(), "")))
+	response, reported := parseReply(req.Agent, errLog.clean(out.String()))
 	if ctx.Err() != nil {
 		return response, ctx.Err()
 	}
@@ -250,12 +279,21 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[a-zA-Z]")
 
 type diagnostics struct {
-	last string
-	log  func(string)
+	last   string
+	log    func(string)
+	redact *strings.Replacer
+}
+
+func (d *diagnostics) clean(raw string) string {
+	msg := strings.TrimSpace(ansi.ReplaceAllString(raw, ""))
+	if d.redact != nil {
+		msg = d.redact.Replace(msg)
+	}
+	return msg
 }
 
 func (d *diagnostics) Write(p []byte) (int, error) {
-	if msg := strings.TrimSpace(ansi.ReplaceAllString(string(p), "")); msg != "" {
+	if msg := d.clean(string(p)); msg != "" {
 		d.last = msg
 		d.log(msg)
 	}

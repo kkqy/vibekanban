@@ -41,6 +41,7 @@ import {
   importForm,
 } from './forms.js'
 import { renderManager, manageActions } from './manage.js'
+import { renderSuppliers, supplierActions } from './suppliers.js'
 import { renderSettings, settingsActions } from './settings.js'
 import { catalogPage, catalogActions } from './catalog.js'
 import { renderDetail } from './detail.js'
@@ -136,6 +137,10 @@ function nav() {
 
 async function load() {
   const hash = location.hash
+  if (hash === '#agents/suppliers') {
+    location.replace('#suppliers')
+    return
+  }
   const [route, search] = hash.slice(1).split('?')
   const [page = 'board', id, tab] = route.split('/')
   const query = new URLSearchParams(search)
@@ -211,7 +216,7 @@ async function load() {
       const { openStudio } = await import('./blueprint/studio.js')
       editor = await openStudio(main, page, id, tab, extra)
     }
-  } else if (!project && !['agents', 'extensions', 'requests', 'settings'].includes(S.page)) {
+  } else if (!project && !['agents', 'suppliers', 'extensions', 'requests', 'settings'].includes(S.page)) {
     main.innerHTML = onboarding()
   } else
     switch (S.page) {
@@ -249,6 +254,9 @@ async function load() {
         break
       case 'settings':
         renderSettings(main, ...extra)
+        break
+      case 'suppliers':
+        renderSuppliers(main, first)
         break
       case 'event':
         main.innerHTML = eventPage(extra)
@@ -311,6 +319,7 @@ function closeTask() {
 const actions = {
   ...catalogActions,
   ...settingsActions,
+  ...supplierActions,
   theme: () => {
     const mode = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
     localStorage.setItem('vk-theme', mode)

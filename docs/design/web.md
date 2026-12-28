@@ -20,12 +20,16 @@
 | 变量 | `GET /blueprints/{blueprintId}/variables`，按变量 ID `PATCH`，或 `POST …/reset` | 返回改完的完整值。只更新实时面板，保留未保存的图 |
 | 执行 | `GET /runs/{runId}` → `GET /blueprints/{blueprintId}?version=…` → `GET /runs/{runId}/steps/{stepId}` | 第一个响应中的 `version` 决定第二次请求，选具体到达看日志。停止、重试作用于该 `runId` |
 | 交互 | `GET /requests` → `GET /requests/{requestId}` → `POST /requests/{requestId}/answer` | 用原问题、原候选值显示。关闭抽屉只离开页面，点击取消才发送决定 |
-| 供应商 | `GET / POST /suppliers`、`PUT / DELETE /suppliers/{supplierId}` | 一条记录共享名称、密钥变量名，按客户端维护协议、地址与模型。`missingKey` 提示缺失的变量，密钥原值不进入表单 |
-| 客户端 | `GET /providers`、`PUT /providers/{providerId}/supplier`、`PUT /providers/{providerId}/launches` | 根据 `protocols` 限定可选协议。分别更换默认供应商和启动方案，也可恢复原生设置 |
+| 供应商 | `GET / POST /suppliers`、`PUT / DELETE /suppliers/{supplierId}` | 独立维护地址、密钥和协议。可一次录入新密钥，编辑时只显示引用名。保存后读取 `missingKey`、`refreshError` 和可用模型 `catalog` |
+| 模型目录 | `POST /suppliers/{supplierId}/models/refresh`、`PUT /suppliers/{supplierId}/models` | 刷新请求只提交供应商 ID。编辑模型时提交 `defaultModel` 和手工参数 `models`，保留自动目录。按标识或显示名称筛选模型 |
+| 应用供应商 | `POST /suppliers/{supplierId}/apply` | 按派生的 `clients` 限定可选客户端和代理配置。批量设置客户端默认值与配置引用，选填指定模型 |
+| 客户端 | `GET /providers`、`PUT /providers/{providerId}/supplier`、`PUT /providers/{providerId}/launches` | `protocols` 表示客户端原生支持的协议。分别更换默认供应商和启动方案，也可恢复原生设置 |
 | 代理配置 | `GET / POST /profiles`、`PUT /profiles/{profileId}` | 选择客户端后限定可用供应商、启动方案和模型建议，跟随默认时提示当前实际选择。项目默认使用 `PATCH /projects/{projectId}` 更新 |
 | MCP 和 Skills | `GET / POST /extensions`、`GET / PUT / DELETE /extensions/{extensionId}`、`PUT /extensions/activation` | 列表只读摘要，打开编辑器才读详情。单条与批量开关提交客户端和所选 ID。按项目查询独立工具签名仍用 `POST /extensions/{extensionId}/tools` |
 
-「代理中心」使用 `#agents`、`#agents/clients`、`#agents/suppliers`、`#extensions` 和 `#extensions/skills` 五个页签，可以在创建项目前完成配置。按名称和客户端筛选，扩展全选仅选当前结果。新建及更改配置均由后端通知已打开的页面。
+「供应商」使用 `#suppliers` 和 `#suppliers/{supplierId}`，原 `#agents/suppliers` 链接跳转到新页面。「代理中心」使用 `#agents`、`#agents/clients`、`#extensions` 和 `#extensions/skills` 四个页签。两处均可在创建项目前使用。按名称和客户端筛选，扩展全选仅选当前结果。新建及更改配置均由后端通知已打开的页面。
+
+「多协议网关」和「CLIProxyAPI」可预填四种协议，后者还预填 `http://127.0.0.1:8317`。用户只勾选供应商本身支持的协议。表单根据选择预览原生直连或按次转接。保存后以服务端的 `clients` 为准，`protocol` 表示供应商实际协议，仅在转接时显示从 `clientProtocol` 到 `protocol` 的方向。编辑时只提交例外设置 `overrides`，不提交派生的 `clientProtocol`。OpenCode 可在已选协议中切换，其他客户端缺少原生协议时转接到主要协议。
 
 `POST /projects/{projectId}/ports` 接收 `{"graph":…}`，用编译器生成各节点引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。`unhandledStepIds` 列出仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
 
@@ -95,7 +99,8 @@
 | 编辑画布 | 按需打开节点库、变量与节点属性，桌面端面板可浮动或停靠。可从引脚拖出搜索，拖入变量选择读取、赋值或具体属性 | 无效连线指向具体端点。未保存编辑只在本页，保存后根据返回的指针更新标识 |
 | 任务详情、待处理 | 说明、关联会话、历史执行、成果、待回答。通过会话短标识对应成果与原对话 | 无关联时隐藏会话列表。单选用单选框，多选显示可选数量与当前数。关闭后待处理数保持不变 |
 | 执行记录和画布 | 按事件分组，项目、任务、蓝图、日期、状态筛选。查看版本、分支、单次到达、输入输出、日志、耗时、上下游及重试链 | 高亮工作和等待位置。多次到达用分支和步骤号切换。等待汇合列出各输入计数，失败可定位到具体属性 |
-| 代理中心 | 管理供应商、客户端及跨项目复用的代理配置，按客户端切换供应商和启动方案 | 跟随或固定可独立选择。程序检测、密钥状态单独标明。旧 API 配置显示「需更换代理」，可保留原标识编辑 |
+| 供应商 | 选择兼容协议、获取模型、调整参数、批量应用 | 展示各客户端的连接方式、转接方向、默认模型、已固定的代理配置及密钥状态。获取失败仍能编辑配置 |
+| 代理中心 | 管理客户端及跨项目复用的代理配置，按客户端切换供应商和启动方案 | 跟随或固定可独立选择。程序检测、密钥状态单独标明。旧 API 配置显示「需更换代理」，可保留原标识编辑 |
 | MCP 服务和 Skills | 在代理中心新建、导入、编辑、搜索及批量启停，测试 MCP 连接、预览和下载技能 | 列表显示各客户端启用状态。代理配置可关闭继承，调用时显式列表优先 |
 
 ### 画布实现

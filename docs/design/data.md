@@ -21,8 +21,10 @@ ID 由创建方生成，项目、蓝图、操作、事件、执行、请求、�
 | 执行 | `runs`、`run_tasks` | 一个入口一次触发一行。重试另起行并指向原执行。入口任务和实际写入的任务都可反查，关联去重 |
 | 节点调用 | `steps`、`run_logs` | 每次到达独立编号。按步骤 ID 读日志，按执行 ID 和步骤 ID 查看同一节点的历次调用 |
 | 人工输入 | `interactions` | 请求 ID 对应唯一等待步骤，冻结原问题、字段、选项和值。答案和决定随继续执行一起写入 |
-| 供应商 | `suppliers.body`、`agent_defaults.supplier_id` | `clients` 以客户端 ID 为键保存各自的协议、地址和模型。`keyEnv` 只保存变量名。客户端默认供应商为空时移除对应的映射行 |
+| 供应商 | `suppliers.body`、`agent_defaults.supplier_id` | 统一保存 `baseUrl`、`protocols`、`keyEnv`、`auth`、`defaultModel` 和客户端例外 `overrides`。`catalog` 是上次成功获取的目录，`models` 是手工补录或覆盖的字段。旧记录仍可使用 `clients`。只保存密钥名称。客户端默认供应商为空时移除对应的映射行 |
 | 启动方案 | `agent_launches.settings_json` | 按客户端标识保存当前选择和命名方案列表。未设置或 `activeId` 为空时用客户端默认设置 |
+
+**首轮会话快照**保存实际供应商地址、协议 `protocol`、密钥名称和模型。需要转接时，快照还保存客户端使用的协议 `clientProtocol`。续接时按快照重新读取密钥，需要转接的调用会重新分配本机端口和临时令牌。供应商密钥值、转接端口和临时令牌均不写入会话或执行记录。
 
 **唯一事实来源**是持久化表。`steps.phase` 表示一项工作的进度，`runs.checkpoint_json` 保存结果引用、循环帧、局部变量、开关和执行一次的状态。`runs.status` 在推进事务末尾按步骤和检查点归纳，用于历史筛选和判断版本是否可切换。内存中的已编译图可以按 `(blueprintId, version)` 丢弃重建。
 

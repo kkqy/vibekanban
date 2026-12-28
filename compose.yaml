@@ -1,5 +1,5 @@
 # 在本文件同级创建可写的 ./data 和 ./projects。可选项取消注释后，从环境或 .env 取值。
-# 启动后在右上角「系统设置」配置目录、默认客户端、并发、时限、自动安装和密钥。
+# 启动后在右上角「系统设置」配置目录、默认客户端、并发、时限和密钥。
 services:
   vibekanban:
     # VK_IMAGE_TAG 指定 GHCR 镜像版本，默认使用主分支最新构建。
@@ -22,5 +22,3 @@ services:
       # VK_PASSWORD: "${VK_PASSWORD}"
       # 数据目录。如修改，需要调整上面的绑定挂载。
       # VK_DATA_DIR: "${VK_DATA_DIR:-/app/data}"
-      # 可选的初始预装清单，如 codex,claude,gemini,opencode。保存运行设置后以后台为准。
-      # VK_CLI: "${VK_CLI}"

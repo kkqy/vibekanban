@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -10,19 +11,31 @@ import (
 	"strings"
 )
 
-// Supplier 只保存密钥名称。同一供应商可以为不同客户端提供不同的接口与模型。
+// Supplier 独立于客户端保存。协议列出供应商提供的接口，首项用于发现模型和转接。
 type Supplier struct {
-	ID      string              `json:"id"`
-	Name    string              `json:"name"`
-	KeyEnv  string              `json:"keyEnv,omitempty"`
-	Clients map[string]Endpoint `json:"clients"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	KeyEnv       string              `json:"keyEnv,omitempty"`
+	BaseURL      string              `json:"baseUrl,omitempty"`
+	Protocols    []string            `json:"protocols,omitempty"`
+	Auth         string              `json:"auth,omitempty"`
+	DefaultModel string              `json:"defaultModel,omitempty"`
+	Models       []Model             `json:"models,omitempty"`
+	Catalog      []Model             `json:"catalog,omitempty"`
+	Overrides    map[string]Endpoint `json:"overrides,omitempty"`
+	// 只由模型发现更新。OpenAI 两种协议共用目录验证过的版本路径。
+	OpenAIFallback bool `json:"openaiFallback,omitzero"`
+	// 旧记录保留原有接口。新记录在输出时根据协议生成客户端视图。
+	Clients map[string]Endpoint `json:"clients,omitempty"`
 }
 
 type Endpoint struct {
-	Protocol string   `json:"protocol"`
-	BaseURL  string   `json:"baseUrl"`
-	Models   []string `json:"models"`
-	Auth     string   `json:"auth,omitempty"`
+	// 仅在需要转接时由服务端填写。Protocol 始终表示供应商实际提供的协议。
+	ClientProtocol string   `json:"clientProtocol,omitempty"`
+	Protocol       string   `json:"protocol"`
+	BaseURL        string   `json:"baseUrl"`
+	Models         []string `json:"models"`
+	Auth           string   `json:"auth,omitempty"`
 }
 
 func Protocols(client string) []string {
@@ -41,7 +54,7 @@ func Protocols(client string) []string {
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
-// Keys 只在单次启动或解析扩展时读取，不改写看板进程的环境。
+// Keys 在启动客户端、查询模型目录或解析扩展时读取，不改写看板进程的环境。
 type Keys map[string]string
 
 func (k Keys) Lookup(name string) string {
@@ -58,25 +71,137 @@ func ValidKeyName(name string) bool {
 	return envName.MatchString(name) && clientVariable(name)
 }
 
+func validBaseURL(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
+
+func (s Supplier) endpointProtocols(client string) (upstream, relayFrom string) {
+	native := Protocols(client)
+	if len(native) == 0 || len(s.Protocols) == 0 {
+		return "", ""
+	}
+	if client == "opencode" {
+		return cmp.Or(s.Overrides[client].Protocol, s.Protocols[0]), ""
+	}
+	if slices.Contains(s.Protocols, native[0]) {
+		return native[0], ""
+	}
+	return s.Protocols[0], native[0]
+}
+
+func (s Supplier) Endpoints() map[string]Endpoint {
+	if s.BaseURL == "" {
+		return s.Clients
+	}
+	out := make(map[string]Endpoint)
+	models := slices.Concat(s.Catalog, s.Models)
+	for _, c := range clients {
+		ep := s.Overrides[c.id]
+		ep.Protocol, ep.ClientProtocol = s.endpointProtocols(c.id)
+		if ep.Protocol == "" {
+			continue
+		}
+		if ep.BaseURL == "" {
+			ep.BaseURL = serviceURL(s.BaseURL, ep.Protocol, c.id, s.OpenAIFallback)
+		} else if ep.ClientProtocol != "" {
+			ep.BaseURL = serviceURL(ep.BaseURL, ep.Protocol, c.id, false)
+		}
+		if ep.Protocol == "anthropic" {
+			ep.Auth = cmp.Or(ep.Auth, s.Auth, "api-key")
+		}
+		if len(ep.Models) == 0 {
+			model := cmp.Or(s.DefaultModel, preferredModel(models, ep.Protocol))
+			ep.Models = []string{}
+			if model != "" {
+				ep.Models = append(ep.Models, model)
+			}
+		}
+		out[c.id] = ep
+	}
+	return out
+}
+
+// Claude Code 和 Gemini CLI 自行追加版本路径。OpenCode、模型发现和转接使用带版本的地址。
+func serviceURL(base, protocol, client string, openAIFallback bool) string {
+	switch protocol {
+	case "anthropic":
+		base = strings.TrimSuffix(base, "/v1")
+		if client != "claude" {
+			base += "/v1"
+		}
+	case "gemini":
+		base = strings.TrimSuffix(strings.TrimSuffix(base, "/v1beta"), "/v1")
+		if client != "gemini" {
+			base += "/v1beta"
+		}
+	default:
+		// 根地址优先加 /v1，自定义路径优先原样使用。只有目录回退成功后才切换。
+		u, _ := url.Parse(base)
+		addVersion := u.Path == ""
+		if openAIFallback {
+			addVersion = !addVersion
+		}
+		if addVersion {
+			base += "/v1"
+		}
+	}
+	return base
+}
+
 func (s *Supplier) Validate() error {
 	s.Name = strings.TrimSpace(s.Name)
 	s.KeyEnv = strings.TrimSpace(s.KeyEnv)
-	if s.Name == "" || len(s.Clients) == 0 {
-		return errors.New("请填写供应商名称并选择至少一个客户端")
+	if s.Name == "" {
+		return errors.New("请填写供应商名称")
 	}
 	if s.KeyEnv != "" && !ValidKeyName(s.KeyEnv) {
 		return errors.New("请填写客户端可用的密钥名称，例如 TEAM_API_KEY")
 	}
-	for client, ep := range s.Clients {
-		if !slices.Contains(Protocols(client), ep.Protocol) {
+	s.BaseURL = strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+	s.DefaultModel = strings.TrimSpace(s.DefaultModel)
+	entries := s.Clients
+	if s.BaseURL != "" || len(s.Protocols) > 0 {
+		if !validBaseURL(s.BaseURL) {
+			return errors.New("请填写 HTTP 或 HTTPS 接口地址，不要包含凭据、查询参数或片段")
+		}
+		if len(s.Protocols) == 0 {
+			return errors.New("请至少选择一种接口协议")
+		}
+		for _, p := range s.Protocols {
+			if !slices.Contains(Protocols("opencode"), p) {
+				return fmt.Errorf("不支持的供应商协议 %q", p)
+			}
+		}
+		if s.Auth != "" && s.Auth != "api-key" && s.Auth != "bearer" {
+			return errors.New("请选择有效的认证方式")
+		}
+		if err := s.validateModels(); err != nil {
+			return err
+		}
+		s.Clients = nil
+		entries = s.Overrides
+	} else if len(s.Clients) == 0 {
+		return errors.New("请填写供应商接口地址并选择协议")
+	} else {
+		s.Overrides = nil
+	}
+	for client, ep := range entries {
+		ep.ClientProtocol = ""
+		valid := slices.Contains(Protocols(client), ep.Protocol)
+		if s.BaseURL != "" {
+			protocol, _ := s.endpointProtocols(client)
+			valid = ep.Protocol == protocol && slices.Contains(s.Protocols, ep.Protocol)
+		}
+		if !valid {
 			return fmt.Errorf("%s 不支持所选协议", client)
 		}
 		ep.BaseURL = strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
-		u, err := url.Parse(ep.BaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		if (ep.BaseURL != "" || s.BaseURL == "") && !validBaseURL(ep.BaseURL) {
 			return fmt.Errorf("请为 %s 填写 HTTP 或 HTTPS 接口根地址，凭据使用密钥名称引用", client)
 		}
-		if ep.Auth != "" && !(client == "claude" && (ep.Auth == "bearer" || ep.Auth == "api-key")) {
+		if ep.Auth != "" && !(client == "claude" && ep.Protocol == "anthropic" && (ep.Auth == "bearer" || ep.Auth == "api-key")) {
 			return fmt.Errorf("%s 不支持所选认证方式", client)
 		}
 		models := []string{}
@@ -85,11 +210,11 @@ func (s *Supplier) Validate() error {
 				models = append(models, m)
 			}
 		}
-		if len(models) == 0 && client == "opencode" {
+		if len(models) == 0 && client == "opencode" && s.BaseURL == "" {
 			return errors.New("请为 OpenCode 指定至少一个模型")
 		}
 		ep.Models = models
-		s.Clients[client] = ep
+		entries[client] = ep
 	}
 	return nil
 }
@@ -100,18 +225,47 @@ func (s Supplier) MissingKey(keys Keys) bool {
 
 // Connection 是单次启动所用的配置。密钥只在组装子进程环境时解析。
 type Connection struct {
-	ID     string
-	Name   string
-	KeyEnv string
+	ID           string
+	Name         string
+	KeyEnv       string
+	ModelInfo    Model             `json:"modelInfo,omitzero"`
+	ClaudeModels map[string]string `json:"claudeModels,omitempty"`
 	Endpoint
 }
 
-func (s Supplier) ForClient(client string) (Connection, error) {
-	ep, ok := s.Clients[client]
+func (s Supplier) ForClient(client, model string) (Connection, error) {
+	ep, ok := s.Endpoints()[client]
 	if !ok {
-		return Connection{}, fmt.Errorf("供应商「%s」未启用 %s，请在代理中心调整", s.Name, client)
+		return Connection{}, fmt.Errorf("供应商「%s」未启用 %s，请在供应商页面调整协议", s.Name, client)
 	}
-	return Connection{ID: s.ID, Name: s.Name, KeyEnv: s.KeyEnv, Endpoint: ep}, nil
+	c := Connection{ID: s.ID, Name: s.Name, KeyEnv: s.KeyEnv, Endpoint: ep}
+	if s.BaseURL == "" {
+		return c, nil
+	}
+	if model == "" && len(ep.Models) > 0 {
+		model = ep.Models[0]
+	}
+	c.ModelInfo.ID = model
+	models := s.AvailableModels()
+	if i := slices.IndexFunc(models, func(m Model) bool { return m.ID == model }); i >= 0 {
+		c.ModelInfo = models[i]
+	}
+	c.ModelInfo.complete()
+	if client == "claude" && model != "" {
+		c.ClaudeModels = make(map[string]string)
+		for _, family := range []string{"haiku", "sonnet", "opus"} {
+			c.ClaudeModels[family] = model
+			// 转接固定使用本次选定的模型，只有直连才按系列另选。
+			if ep.ClientProtocol != "" {
+				continue
+			}
+			i := slices.IndexFunc(models, func(m Model) bool { return strings.Contains(strings.ToLower(m.ID), family) })
+			if i >= 0 {
+				c.ClaudeModels[family] = models[i].ID
+			}
+		}
+	}
+	return c, nil
 }
 
 // 当前方案只影响这次启动，不修改看板进程环境或其他并行调用。
@@ -126,17 +280,41 @@ func (s Connection) openCode(config map[string]any, model string, v2 bool) strin
 	id := "vk-" + strings.ToLower(s.ID)
 	options := map[string]any{"baseURL": s.BaseURL}
 	if s.KeyEnv != "" {
-		options["apiKey"] = "{env:VK_SUPPLIER_KEY}"
+		field := "apiKey"
+		if s.Protocol == "anthropic" && s.Auth == "bearer" {
+			field = "authToken"
+		}
+		options[field] = "{env:VK_SUPPLIER_KEY}"
+	}
+	// OpenCode 2 的 openai-compatible/responses 会强制要求密钥。openai 也使用 Responses，兼容无需密钥的网关。
+	pkg := map[string]string{"openai": "openai-compatible", "responses": "openai", "anthropic": "anthropic", "gemini": "google"}[s.Protocol]
+	meta := s.ModelInfo
+	definition := map[string]any{"name": cmp.Or(meta.Name, model)}
+	limits := map[string]int64{}
+	if meta.ContextWindow > 0 {
+		limits["context"] = meta.ContextWindow
+	}
+	if meta.MaxOutputTokens > 0 {
+		limits["output"] = meta.MaxOutputTokens
+	}
+	// OpenCode 1.x 的限制需同时提供两项，2.x 可分别指定。
+	if len(limits) == 2 || v2 && len(limits) > 0 {
+		definition["limit"] = limits
 	}
 	if v2 {
-		pkg := map[string]string{"openai": "openai-compatible", "responses": "openai-compatible/responses", "anthropic": "anthropic", "gemini": "google"}[s.Protocol]
+		definition["modelID"] = model
+		if meta.Reasoning != nil {
+			definition["capabilities"] = map[string]any{"reasoning": map[string]bool{"supported": *meta.Reasoning}}
+		}
 		entry := map[string]any{"name": s.Name, "package": "@opencode/ai/providers/" + pkg, "settings": options,
-			"models": map[string]any{model: map[string]string{"modelID": model}}}
+			"models": map[string]any{model: definition}}
 		config["providers"] = map[string]any{id: entry}
 	} else {
-		pkg := map[string]string{"openai": "openai-compatible", "responses": "openai", "anthropic": "anthropic", "gemini": "google"}[s.Protocol]
+		if meta.Reasoning != nil {
+			definition["reasoning"] = *meta.Reasoning
+		}
 		entry := map[string]any{"name": s.Name, "npm": "@ai-sdk/" + pkg, "options": options,
-			"models": map[string]any{model: map[string]string{"name": model}}}
+			"models": map[string]any{model: definition}}
 		config["provider"] = map[string]any{id: entry}
 	}
 	return id + "/" + model

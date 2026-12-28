@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +18,6 @@ import (
 func TestSettingsMigrationAndPrivateKeys(t *testing.T) {
 	t.Setenv("VK_CONCURRENCY", "7")
 	t.Setenv("VK_TIMEOUT", "9m")
-	t.Setenv("VK_CLI", "")
 	t.Setenv("VK_DEFAULT_AGENT", "claude")
 	t.Setenv("TEAM_TOKEN", "")
 	cfg := config{Config: board.Config{DataDir: t.TempDir()}}
@@ -154,11 +152,18 @@ SCRIPT
 			}
 		}
 	}
-	wait("completed")
-	if c.board.Installation("claude") != nil {
-		t.Fatal("重复安装了系统客户端")
+	if c.board.Installation("codex") != nil || c.board.Installation("claude") != nil {
+		t.Fatal("旧版 VK_CLI 不应再触发安装")
+	}
+	settings := request[bp.Values](c, "GET", "settings", nil, 200)
+	settings["preinstall"] = []string{"codex"}
+	saved := request[bp.Values](c, "PUT", "settings", settings, 200)
+	if _, present := saved["preinstall"]; present || c.board.Installation("codex") != nil {
+		t.Fatal("保存旧版设置不应保留自动安装选项或触发安装")
 	}
 	endpoint := "providers/codex/install"
+	request[any](c, "POST", endpoint, map[string]string{"action": "install"}, 202)
+	wait("completed")
 	update := func(version string) map[string]string {
 		return map[string]string{"action": "update", "version": version}
 	}
@@ -193,8 +198,8 @@ SCRIPT
 	}
 	request[any](c, "POST", endpoint, map[string]string{"action": "uninstall"}, 202)
 	wait("completed")
-	if a := providers()[0]; !a.Available || a.Managed != nil || slices.Contains(c.board.Settings().Preinstall, "codex") {
-		t.Fatal("卸载应只删除托管副本并取消其自动安装")
+	if a := providers()[0]; !a.Available || a.Managed != nil {
+		t.Fatal("卸载应只删除托管副本")
 	}
 	request[any](c, "POST", endpoint, map[string]string{"action": "uninstall"}, 422)
 }

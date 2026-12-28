@@ -1,17 +1,26 @@
 package board
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/kkqy/vibekanban/internal/agent"
 )
 
 type SupplierInfo struct {
 	agent.Supplier
-	MissingKey bool `json:"missingKey"`
+	MissingKey   bool   `json:"missingKey"`
+	RefreshError string `json:"refreshError,omitempty"`
+}
+
+func (b *Board) supplierInfo(s agent.Supplier) SupplierInfo {
+	s.Clients = s.Endpoints()
+	s.Catalog = s.AvailableModels()
+	return SupplierInfo{Supplier: s, MissingKey: s.MissingKey(*b.keys.Load())}
 }
 
 func scanSupplier(row scanner) (agent.Supplier, error) {
@@ -27,11 +36,11 @@ func scanSupplier(row scanner) (agent.Supplier, error) {
 func (b *Board) Suppliers() ([]SupplierInfo, error) {
 	return collect(b.db, `SELECT body FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row scanner) (SupplierInfo, error) {
 		s, err := scanSupplier(row)
-		return SupplierInfo{s, s.MissingKey(*b.keys.Load())}, err
+		return b.supplierInfo(s), err
 	})
 }
 
-func connection(q queryer, client, id string) (agent.Connection, error) {
+func connection(q queryer, client, id, model string) (agent.Connection, error) {
 	if id == "" || id == "native" {
 		return agent.Connection{}, nil
 	}
@@ -42,7 +51,7 @@ func connection(q queryer, client, id string) (agent.Connection, error) {
 	if err != nil {
 		return agent.Connection{}, err
 	}
-	return s.ForClient(client)
+	return s.ForClient(client, model)
 }
 
 // 更改客户端范围前指出仍在使用该接入的配置。历史快照不依赖当前供应商表。
@@ -71,6 +80,8 @@ func (b *Board) SaveSupplier(id string, s agent.Supplier) (SupplierInfo, error) 
 		return SupplierInfo{}, err
 	}
 	s.ID = id
+	// 自动发现的目录和版本路径只由服务器更新，修改默认值和手工参数时保留。
+	s.Catalog, s.OpenAIFallback = nil, false
 	err := b.update(func(tx *sql.Tx) error {
 		var exists bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM suppliers WHERE json_extract(body,'$.name')=? AND id!=?)`, s.Name, id).Scan(&exists); err != nil {
@@ -84,12 +95,93 @@ func (b *Board) SaveSupplier(id string, s agent.Supplier) (SupplierInfo, error) 
 			_, err := tx.Exec("INSERT INTO suppliers(id,body) VALUES(?,?)", s.ID, encode(s))
 			return err
 		}
-		if err := supplierUsage(tx, id, s.Clients); err != nil {
+		previous, err := scanSupplier(tx.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+		if err != nil {
+			return err
+		}
+		if previous.BaseURL == s.BaseURL {
+			s.Catalog, s.OpenAIFallback = previous.Catalog, previous.OpenAIFallback
+		}
+		if err := supplierUsage(tx, id, s.Endpoints()); err != nil {
 			return err
 		}
 		return tx.QueryRow("UPDATE suppliers SET body=? WHERE id=? RETURNING id", encode(s), id).Scan(&s.ID)
 	})
-	return SupplierInfo{s, s.MissingKey(*b.keys.Load())}, err
+	return b.supplierInfo(s), err
+}
+
+type SupplierConfig struct {
+	agent.Supplier
+	APIKey string `json:"apiKey"`
+}
+
+// 先落库再查询模型。密钥只写入密钥文件，不随供应商记录或模型目录返回。
+func (b *Board) ConfigureSupplier(ctx context.Context, id string, input SupplierConfig) (SupplierInfo, error) {
+	key := strings.TrimSpace(input.APIKey)
+	if key != "" && strings.TrimSpace(input.KeyEnv) == "" {
+		input.KeyEnv = "SUPPLIER_" + strings.ToUpper(uid())
+	}
+	saved, err := b.SaveSupplier(id, input.Supplier)
+	if err != nil {
+		return saved, err
+	}
+	if key != "" {
+		if _, err := b.SetKey(saved.KeyEnv, key, false); err != nil {
+			saved.RefreshError = "未能保存密钥，请在系统设置中配置后刷新模型"
+			return saved, nil
+		}
+		saved.MissingKey = false
+	}
+	if saved.BaseURL == "" || saved.MissingKey {
+		return saved, err
+	}
+	updated, err := b.RefreshSupplierModels(ctx, saved.ID)
+	if err != nil {
+		saved.RefreshError = err.Error()
+		return saved, nil
+	}
+	return updated, nil
+}
+
+func (b *Board) RefreshSupplierModels(ctx context.Context, id string) (SupplierInfo, error) {
+	s, err := scanSupplier(b.db.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+	if err != nil {
+		return SupplierInfo{}, err
+	}
+	models, err := s.FetchModels(ctx, *b.keys.Load())
+	if err != nil {
+		return SupplierInfo{}, err
+	}
+	// 请求期间不占用数据库事务，只更新目录及其版本路径，保留用户正在调整的模型和绑定。
+	err = b.update(func(tx *sql.Tx) error {
+		var err error
+		s, err = scanSupplier(tx.QueryRow(`UPDATE suppliers SET body=json_set(body,'$.catalog',json(?),'$.openaiFallback',json(?))
+			WHERE id=? AND json_extract(body,'$.baseUrl')=? RETURNING body`, encode(models), encode(s.OpenAIFallback), id, s.BaseURL))
+		return err
+	})
+	return b.supplierInfo(s), err
+}
+
+// 调整模型参数不需要重新请求供应商。
+func (b *Board) SaveSupplierModels(id, defaultModel string, models []agent.Model) (SupplierInfo, error) {
+	var s agent.Supplier
+	err := b.update(func(tx *sql.Tx) error {
+		var err error
+		s, err = scanSupplier(tx.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+		if err != nil {
+			return err
+		}
+		if s.BaseURL == "" {
+			return errors.New("请先编辑并保存统一接口地址")
+		}
+		s.Models, s.DefaultModel = models, defaultModel
+		if err = s.Validate(); err != nil {
+			return err
+		}
+		_, err = tx.Exec("UPDATE suppliers SET body=? WHERE id=?", encode(s), id)
+		return err
+	})
+	return b.supplierInfo(s), err
 }
 
 func (b *Board) RemoveSupplier(id string) error {
@@ -105,16 +197,58 @@ func (b *Board) SetDefaultSupplier(client, id string) error {
 	if len(agent.Protocols(client)) == 0 {
 		return ErrMissing
 	}
+	if id != "" && id != "native" {
+		return b.ApplySupplier(id, SupplierTargets{Clients: []string{client}})
+	}
 	return b.update(func(tx *sql.Tx) error {
-		if id == "" || id == "native" {
-			_, err := tx.Exec("DELETE FROM agent_defaults WHERE provider=?", client)
-			return err
-		}
-		if _, err := connection(tx, client, id); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO agent_defaults(provider,supplier_id) VALUES(?,?)
-			ON CONFLICT(provider) DO UPDATE SET supplier_id=excluded.supplier_id`, client, id)
+		_, err := tx.Exec("DELETE FROM agent_defaults WHERE provider=?", client)
 		return err
+	})
+}
+
+type SupplierTargets struct {
+	Clients  []string `json:"clients,omitempty"`
+	Profiles []string `json:"profiles,omitempty"`
+	Model    *string  `json:"model,omitempty"`
+}
+
+// 应用时只修改默认供应商和指定配置的引用，保留指令、启动方案及扩展。
+func (b *Board) ApplySupplier(id string, targets SupplierTargets) error {
+	if len(targets.Clients)+len(targets.Profiles) == 0 {
+		return errors.New("请选择要应用的客户端或代理配置")
+	}
+	return b.update(func(tx *sql.Tx) error {
+		s, err := scanSupplier(tx.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+		if err != nil {
+			return err
+		}
+		endpoints := s.Endpoints()
+		for _, client := range targets.Clients {
+			if _, ok := endpoints[client]; !ok {
+				return fmt.Errorf("供应商「%s」不支持 %s", s.Name, client)
+			}
+			if _, err := tx.Exec(`INSERT INTO agent_defaults(provider,supplier_id) VALUES(?,?)
+				ON CONFLICT(provider) DO UPDATE SET supplier_id=excluded.supplier_id`, client, id); err != nil {
+				return err
+			}
+		}
+		for _, pid := range targets.Profiles {
+			p, err := profile(tx, pid)
+			if err != nil {
+				return err
+			}
+			client, _ := p.Value["provider"].(string)
+			if _, ok := endpoints[client]; !ok {
+				return fmt.Errorf("代理配置「%s」使用的客户端与该供应商不兼容", p.Name)
+			}
+			p.Value["supplierId"] = id
+			if targets.Model != nil {
+				p.Value["model"] = strings.TrimSpace(*targets.Model)
+			}
+			if _, err := tx.Exec("UPDATE agent_profiles SET value_json=?,updated_at=? WHERE id=?", encode(p.Value), now(), pid); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }

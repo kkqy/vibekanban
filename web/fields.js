@@ -12,6 +12,7 @@ import {
   providerName,
   uid,
 } from './ui.js'
+import { routeLabel } from './supplier-forms.js'
 
 const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', agent: '代理', session: '会话' }
 export function definition(type, catalog = S.catalog) {
@@ -122,15 +123,19 @@ export function agentSelection(value) {
   const client = byID(S.providers, value.provider)
   const supplier = byID(S.suppliers, value.supplierId || client?.defaultSupplierId)
   const launch = byID(client?.launches.items, value.launchId || client?.launches.activeId)
-  const models = supplier?.clients[value.provider]?.models || []
-  const model = value.model || launch?.model || models[0]
-  return { client, supplier, launch, model, models }
+  const endpoint = supplier?.clients[value.provider]
+  const defaults = endpoint?.models || []
+  const models = [...new Set([...defaults, ...(supplier?.catalog || []).map((m) => m.id)])]
+  const model = value.model || launch?.model || defaults[0]
+  const needsModel = !model && !!endpoint && (value.provider === 'opencode' || !!endpoint.clientProtocol)
+  return { client, supplier, endpoint, launch, model, models, needsModel }
 }
 
 export const supplierOptions = (client, selected) =>
   S.suppliers
     .filter((s) => s.clients[client])
-    .map((s) => option(s.id, s.name + (s.missingKey ? ' · 缺少密钥' : ''), selected))
+    .map((s) => option(s.id, s.name + (s.clients[client].clientProtocol ? ' · 按次转接' : '') +
+      (s.missingKey ? ' · 缺少密钥' : ''), selected))
     .join('')
 
 export function agentFields(initial = {}, managed = false) {
@@ -149,7 +154,7 @@ export function agentFields(initial = {}, managed = false) {
     ) +
     (managed ? '<div class="profile-links two-col"></div><small class="profile-note" hidden></small>' : '') +
     input('model', '模型', initial.model, `placeholder="留空使用代理默认模型" list="${list}"`) +
-    `<datalist id="${list}"></datalist>` +
+    `<datalist id="${list}"></datalist><small class="model-info" hidden></small>` +
     area(
       'instructions',
       '常用指令',
@@ -190,10 +195,25 @@ export function agentFields(initial = {}, managed = false) {
   }
   function preview() {
     const settings = links()
-    const { supplier, model, models, launch } = agentSelection({ provider: sel.value, ...settings })
+    const { supplier, endpoint, model, models, launch, needsModel } = agentSelection({ provider: sel.value, ...settings })
     const candidates = new Set([launch?.model, ...models].filter(Boolean))
-    el.querySelector('datalist').innerHTML = [...candidates].map((m) => option(m, m)).join('')
-    el.querySelector('input[name=model]').placeholder = model ? '留空使用 ' + model : '留空使用客户端默认模型'
+    const catalog = new Map(supplier?.catalog?.map((m) => [m.id, m]))
+    el.querySelector('datalist').innerHTML = [...candidates].map((m) => option(m, catalog.get(m)?.name || m)).join('')
+    const field = el.querySelector('input[name=model]')
+    field.placeholder = model ? '留空使用 ' + model : needsModel ? '使用前需指定模型' : '留空使用客户端默认模型'
+    const info = el.querySelector('.model-info')
+    field.oninput = () => {
+      const m = catalog.get(field.value.trim() || model)
+      const details = []
+      if (endpoint?.clientProtocol) details.push(routeLabel(endpoint))
+      if (m?.contextWindow) details.push('上下文 ' + m.contextWindow.toLocaleString('zh-CN'))
+      if (m?.maxOutputTokens) details.push('最大输出 ' + m.maxOutputTokens.toLocaleString('zh-CN'))
+      if (m?.reasoningEffort && sel.value === 'codex') details.push('推理强度 ' + m.reasoningEffort)
+      else if (m?.reasoning) details.push('支持推理')
+      info.hidden = !details.length
+      info.textContent = details.join(' · ')
+    }
+    field.oninput()
     if (!managed) return
     const note = el.querySelector('.profile-note')
     note.hidden = !supplier?.missingKey

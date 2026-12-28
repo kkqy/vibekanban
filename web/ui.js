@@ -39,6 +39,7 @@ export const pages = {
   requests: ['待处理', 'inbox'],
   history: ['执行记录', 'history'],
   agents: ['代理中心', 'robot'],
+  suppliers: ['供应商', 'layers'],
 }
 export const stages = [
   { id: 'todo', title: '未完成', icon: 'todo' },

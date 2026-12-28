@@ -1,5 +1,5 @@
 import {
-  $, state as S, esc, button, iconButton, actionLink, check, input, option, select,
+  $, state as S, esc, button, iconButton, actionLink, input, option, select,
   modalForm, confirmAction, request, changed, toast,
 } from './ui.js'
 
@@ -18,14 +18,17 @@ export function renderSettings(main, settings, keys) {
       </div>`
   }
   const list = $('#key-list')
-  if (list.dataset.snapshot !== JSON.stringify(keys)) {
+  const references = JSON.stringify(S.suppliers.map((s) => [s.keyEnv, s.name]))
+  if (list.dataset.snapshot !== JSON.stringify(keys) || list.dataset.references !== references) {
     list.dataset.snapshot = JSON.stringify(keys)
+    list.dataset.references = references
     list.innerHTML = keys.map(({name, saved, environment}) => {
       const label = saved ? '已保存' : environment ? '来自环境变量' : '未配置'
       const client = S.providers.find((p) => p.keyName === name)
+      const uses = [client?.name, ...S.suppliers.filter((s) => s.keyEnv === name).map((s) => s.name)].filter(Boolean)
       const attrs = `data-name="${esc(name)}"`
       return `<li><div><code>${esc(name)}</code>
-        <small class="${saved || environment ? 'configured' : ''}">${client ? esc(client.name) + ' · ' : ''}${label}</small></div>
+        <small class="${saved || environment ? 'configured' : ''}">${esc([...uses, label].join(' · '))}</small></div>
         <div class="actions">
           ${saved ? iconButton('key-clear', '清除 ' + name, 'trash', attrs + ` data-fallback="${environment}"`) : ''}
           ${button('key-edit', saved ? '更新' : '配置', '', 'btn compact', attrs + ` aria-label="${saved ? '更新' : '配置'} ${esc(name)}"`)}
@@ -47,11 +50,6 @@ export function renderSettings(main, settings, keys) {
     </div>
     ${input('projectsDir', '默认项目目录', settings.projectsDir, 'required spellcheck="false"', '新建和克隆项目的默认位置，已有项目不会移动。')}
     ${input('importDir', '扩展导入目录', settings.importDir, 'required spellcheck="false"', '在服务端此目录下扫描 MCP 和 Skills。使用 Docker 时填写容器内路径。')}
-    <fieldset aria-describedby="preinstall-hint"><legend>自动安装客户端</legend>
-      <div class="preinstall-options">${S.providers.map((a) => check('preinstall', a.name,
-        settings.preinstall.includes(a.id), `value="${esc(a.id)}"`)).join('')}</div>
-      <small id="preinstall-hint">勾选保存后和每次启动时，自动安装缺少的客户端。取消勾选会保留已安装的版本。</small>
-    </fieldset>
     <div class="form-error" role="alert"></div>
     <div class="actions"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="reset">撤销更改</button></div>`
   form.oninput = () => { form.dataset.dirty = 'true' }
@@ -71,7 +69,6 @@ export function renderSettings(main, settings, keys) {
       const result = await request('settings', 'PUT', {
         ...Object.fromEntries(data),
         concurrency: Number(data.get('concurrency')),
-        preinstall: data.getAll('preinstall'),
       })
       delete form.dataset.dirty
       delete form.dataset.snapshot

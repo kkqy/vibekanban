@@ -88,7 +88,7 @@ func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 	p.ID = id
 	err := b.update(func(tx *sql.Tx) error {
 		client := bp.Text(p.Value["provider"])
-		if _, err := connection(tx, client, bp.Text(p.Value["supplierId"])); err != nil {
+		if _, err := connection(tx, client, bp.Text(p.Value["supplierId"]), bp.Text(p.Value["model"])); err != nil {
 			return err
 		}
 		for _, id := range bp.Decode[[]string](p.Value["mcpIds"]) {

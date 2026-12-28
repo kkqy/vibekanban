@@ -19,7 +19,7 @@ CREATE TABLE agent_launches (
     settings_json TEXT NOT NULL
 );
 
--- 供应商按客户端保存接口和模型。未设置默认供应商时，沿用客户端原生配置。
+-- 供应商共用协议、接口和模型目录，按需保存客户端例外。未绑定时沿用客户端原生配置。
 CREATE TABLE suppliers (
     id TEXT PRIMARY KEY,
     body TEXT NOT NULL

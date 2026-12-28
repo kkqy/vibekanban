@@ -19,6 +19,8 @@ for (const path of [
   '/vendor/graph.js',
   '/vendor/markdown.js',
   '/manage.js',
+  '/suppliers.js',
+  '/supplier-forms.js',
   '/clients.js',
   '/settings.js',
   '/manage-forms.js',
