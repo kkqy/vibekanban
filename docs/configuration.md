@@ -92,8 +92,11 @@
 | 变量 | 用途 |
 | --- | --- |
 | `VK_IMAGE_TAG` | 模板使用的镜像标签，默认 `latest`。也可填已发布的版本标签，如 `v1.0.0` |
-| `VK_UID`、`VK_GID` | 启用 `user` 后指定宿主机用户和组。Linux 下可以用 `id -u`、`id -g` 查询 |
 | `VK_CLI` | 可选的初始预装清单，多项用逗号分隔。保存后台运行设置后，以勾选的客户端为准 |
+
+容器沿用基础镜像的默认用户。当前 [Node.js 镜像](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile)没有指定运行用户，[Docker 默认以 root 运行](https://docs.docker.com/engine/containers/run/#user)，挂载目录中的新文件可能归 root 所有。看板不会更改已有文件的所有者。
+
+如果旧部署曾在 Compose 中启用 `user`，请移除该行。新版镜像发布后，执行 `docker compose pull` 和 `docker compose up -d` 更新容器。
 
 容器的主目录为 `/app/data/home`，托管客户端位于 `/app/data/cli`，与任务数据一同保存在 `./data`。旧版 `/app/data/cli/bin` 下的程序仍可通过 `PATH` 使用。可在后台管理密钥，也可自行在 Compose 的 `environment` 中传入同名环境变量。
 

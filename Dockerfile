@@ -18,7 +18,6 @@ ENV HOME=/app/data/home \
     PATH=/app/data/cli/bin:$PATH
 COPY --from=build /out/vibekanban /usr/local/bin/vibekanban
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/vk-entrypoint
-RUN mkdir -p /app/data /app/projects && chown node:node /app/data /app/projects
-USER node
+RUN mkdir -p /app/data /app/projects
 ENTRYPOINT ["/usr/local/bin/vk-entrypoint"]
 CMD ["/usr/local/bin/vibekanban"]

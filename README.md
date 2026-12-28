@@ -63,7 +63,7 @@ chmod +x vibekanban-x86_64.AppImage
 
 [compose.yaml](compose.yaml) 直接拉取 `ghcr.io/kkqy/vibekanban:latest`。首次部署需要仓库的默认分支已通过 Actions 发布镜像。包可见性为私有时，请先[登录 GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
 
-1. 将模板放到部署目录。先执行 `mkdir -p data projects`，确保容器用户能写入。默认用户的 UID 和 GID 均为 1000，其他用户可启用模板里的 `user` 行并设置 `VK_UID`、`VK_GID`。
+1. 将模板放到部署目录，执行 `mkdir -p data projects` 创建两个挂载目录。容器沿用基础镜像的默认用户。
 2. 本机运行无需额外参数。需要远程访问时，启用模板中的账号和密码选项，再通过环境变量或同目录 `.env` 提供值。模板只用相对路径映射，看板数据放在 `./data`，新项目默认放在 `./projects`。
 3. 运行 `docker compose up -d`，访问 [本机看板](http://127.0.0.1:8080)。查看启动日志可用 `docker compose logs -f vibekanban`。
 

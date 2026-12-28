@@ -6,8 +6,6 @@ services:
     image: ghcr.io/kkqy/vibekanban:${VK_IMAGE_TAG:-latest}
     # 使用宿主机网络，保留来源地址以区分本机和远程请求，无需映射端口。
     network_mode: host
-    # VK_UID 和 VK_GID 指定容器用户和组。目录所有者与默认值不同时启用。
-    # user: "${VK_UID:-1000}:${VK_GID:-1000}"
     volumes:
       # 保存数据库、运行设置、密钥、托管客户端和登录信息。
       - ./data:/app/data
