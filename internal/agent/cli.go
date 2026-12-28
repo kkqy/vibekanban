@@ -180,6 +180,14 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		args = append(args, "--model", model)
 	}
 	if req.Agent == "codex" {
+		if len(req.OutputSchema) != 0 {
+			path, err := r.tempJSON("output-schema-*.json", req.OutputSchema)
+			if err != nil {
+				return Result{}, err
+			}
+			defer os.Remove(path)
+			args = append(args, "--output-schema", path)
+		}
 		for _, s := range servers {
 			if s.Transport == "sse" {
 				return Result{}, fmt.Errorf("Codex 不支持 SSE，请为 %s 配置 Streamable HTTP", s.Name)
@@ -217,16 +225,12 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			}
 			env = append(env, "GEMINI_CLI_HOME="+dir)
 		case "claude":
-			f, err := os.CreateTemp(r.TempDir, "mcp-*.json")
+			path, err := r.tempJSON("mcp-*.json", data)
 			if err != nil {
 				return Result{}, err
 			}
-			defer os.Remove(f.Name())
-			_, err = f.Write(data)
-			if err = errors.Join(err, f.Close()); err != nil {
-				return Result{}, err
-			}
-			args = append(args, "--mcp-config", f.Name())
+			defer os.Remove(path)
+			args = append(args, "--mcp-config", path)
 			for _, srv := range servers {
 				args = append(args, "--allowedTools", "mcp__"+srv.Name)
 			}
@@ -262,6 +266,11 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	cmd.Stderr = errLog
 	err := cmd.Run()
 	response, reported := parseReply(req.Agent, errLog.clean(out.String()))
+	sessionMismatch := req.SessionID != "" && response.SessionID != req.SessionID
+	if sessionMismatch {
+		// 即使客户端同时报告执行错误，也不能把替代会话交给看板。
+		response.SessionID = ""
+	}
 	if ctx.Err() != nil {
 		return response, ctx.Err()
 	}
@@ -285,13 +294,27 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		}
 		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, detail)
 	}
-	if req.SessionID != "" && response.SessionID != req.SessionID {
+	if sessionMismatch {
 		return Result{}, fmt.Errorf("%s 未能续接指定的会话，请检查原会话是否仍可用", req.Agent)
 	}
-	if response.Text == "" {
+	// 带回复要求且有原生会话时，由看板统一校验空回复并决定是否续接。
+	if response.Text == "" && (req.ResponseInstructions == "" || response.SessionID == "") {
 		return Result{}, fmt.Errorf("%s 没有返回执行结果，请检查登录状态和执行记录", req.Agent)
 	}
 	return response, nil
+}
+
+func (r Runner) tempJSON(pattern string, data []byte) (string, error) {
+	f, err := os.CreateTemp(r.TempDir, pattern)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[a-zA-Z]")

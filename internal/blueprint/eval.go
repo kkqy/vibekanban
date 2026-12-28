@@ -278,59 +278,8 @@ func renderTemplate(n Node, in Values) string {
 }
 
 func (p *Plan) Prompt(n Node, in Values) string {
-	var prompt strings.Builder
 	if v, ok := in["prompt"].(string); ok {
-		prompt.WriteString(v)
-	} else {
-		prompt.WriteString(renderTemplate(n, in))
+		return v
 	}
-	fields := n.Fields("outputs")
-	if len(fields) == 0 {
-		return prompt.String()
-	}
-	prompt.WriteString("\n\n请只返回一个 JSON 对象，不要使用代码围栏。必须提供以下全部键，按键名原样输出。\n")
-	used := map[string]bool{}
-	var describe func(string)
-	describe = func(t string) {
-		t = strings.TrimSuffix(t, "[]")
-		d, ok := p.Catalog.Type(t)
-		if !ok || used[t] {
-			return
-		}
-		used[t] = true
-		fmt.Fprintf(&prompt, "%s 定义 %s\n", t, Render(d))
-		for _, f := range d.Fields {
-			describe(f.Type)
-		}
-	}
-	for _, f := range fields {
-		fmt.Fprintf(&prompt, "%s (%s) %s %s\n", f.ID, f.Type, f.Name, f.Description)
-		describe(f.Type)
-	}
-	return prompt.String()
-}
-
-func (p *Plan) Outputs(n Node, raw string) (Values, *Diagnostic) {
-	out := Values{"raw": raw}
-	fields := n.Fields("outputs")
-	if len(fields) == 0 {
-		return out, nil
-	}
-	var answer Values
-	if err := json.Unmarshal([]byte(raw), &answer); err != nil || answer == nil {
-		return out, &Diagnostic{Code: "output_format", NodeID: n.ID, Expected: "object", Message: "回复应为一个完整的 JSON 对象"}
-	}
-	for _, f := range fields {
-		if d := p.Catalog.Check(f.Type, answer[f.ID], f.ID); d != nil {
-			d.Code = "output_type"
-			d.NodeID = n.ID
-			d.PortID = f.ID
-			d.Message = f.Name + " · " + d.Message
-			return out, d
-		}
-	}
-	for _, f := range fields {
-		out[f.ID] = answer[f.ID]
-	}
-	return out, nil
+	return renderTemplate(n, in)
 }

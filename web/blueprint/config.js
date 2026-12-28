@@ -329,7 +329,7 @@ function nodeConfig(n) {
       el.append(args, prompt, outputs)
       el.insertAdjacentHTML(
         'beforeend',
-        '<p class="hint">原始回复会单独保留。声明具名输出时，代理需要按字段标识返回 JSON 对象。</p>'
+        '<p class="hint">代理会自行判断并执行，遇到阻碍时从失败出口返回原因。无需在提示词里指定回复格式。未设置具名输出时，可直接使用「原始回复」。</p>'
       )
       el.read = () => ({ args: args.read(), template: prompt.read(), outputs: outputs.read() })
       break

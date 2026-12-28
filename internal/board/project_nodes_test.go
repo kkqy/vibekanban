@@ -229,13 +229,19 @@ func TestAgentDirectoryAndTimeoutArePerCall(t *testing.T) {
  {"kind":"exec","from":["limited","fail"],"to":["fallback","in"]},
  {"kind":"data","from":["limited","error"],"to":["fallback","prompt"]}]}`)
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
-	if first := runner.next(t); first.Dir != sub {
+	first := runner.next(t)
+	if first.Dir != sub {
 		t.Fatal(first.Dir)
+	}
+	first.respond("请确认是否继续")
+	correction := runner.next(t)
+	if correction.SessionID != first.nativeID || correction.deadline != first.deadline || correction.Dir != sub {
+		t.Fatal("纠偏应沿用同一会话、工作目录和总时限", correction)
 	}
 	next := runner.next(t)
 	if next.Dir != pr.Path || !strings.Contains(next.Prompt, "调用超过时限 1s") {
 		t.Fatal(next.Request)
 	}
-	next.reply <- "收到"
+	next.summary("收到")
 	waitRun(t, b, id, "completed")
 }

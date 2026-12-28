@@ -1,6 +1,7 @@
 package board
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -15,6 +16,72 @@ import (
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestAgentCorrectionKeepsCallAndValidatesBusinessOutputs(t *testing.T) {
+	b, runner := openBoard(t, 1)
+	p := sampleProject(t, b)
+	pr := must(profile(b.db, p.DefaultProfileID))
+	pr.Value["provider"], pr.Value["model"] = "codex", "原模型"
+	must(b.SaveProfile(pr.ID, pr))
+	m := must(b.ChangeTask(p.ID, 0, object{"title": "导出订单"}, false))
+	id := m.Events[0].RunIDs[0]
+	first := runner.next(t)
+	if first.Agent != "codex" || !bytes.Contains(first.OutputSchema, []byte(`"complete"`)) ||
+		!strings.Contains(first.ResponseInstructions, "是否完成") || strings.Contains(first.Prompt, "是否完成") {
+		t.Fatal(first.Request)
+	}
+	pr.Value["model"] = "新模型"
+	must(b.SaveProfile(pr.ID, pr))
+	first.outputs(`{"complete":"是","report":"已实现"}`)
+	next := runner.next(t)
+	if next.SessionID != first.nativeID || next.SessionDir != first.SessionDir || next.Model != "原模型" ||
+		next.ResponseInstructions != first.ResponseInstructions || !bytes.Equal(next.OutputSchema, first.OutputSchema) ||
+		!strings.Contains(next.Prompt, "是否完成") || !strings.Contains(next.Prompt, "不要重复") {
+		t.Fatal("纠偏应说明错误原因并沿用原会话配置", next.Request)
+	}
+	const good = `{"complete":true,"report":"已实现"}`
+	next.respond(`{"status":"completed","reason":"","summary":"沿用项目现有的导出范围","outputs":` + good + `}`)
+	waitRun(t, b, id, "completed")
+	step := must(b.RunDetail(id))["steps"].([]Step)[3]
+	detail := bp.Decode[object](must(b.StepDetail(id, step.ID)))
+	call := detail["call"].(object)
+	requested, reported := call["requested"].(object), call["reported"].(object)
+	if step.NodeID != "work" || step.Phase != "succeeded" || step.RequestID != "" || must(b.Task(m.Task.ID)).Status != "done" ||
+		requested["prompt"] != first.Prompt || requested["responseInstructions"] != first.ResponseInstructions ||
+		reported["status"] != "completed" || reported["corrections"] != float64(1) || reported["summary"] != "沿用项目现有的导出范围" ||
+		detail["outputs"].(object)["raw"] != good {
+		t.Fatal(detail)
+	}
+}
+
+func TestAgentFailureReturnsToTodoWithoutInteraction(t *testing.T) {
+	b, runner := openBoard(t, 1)
+	p := sampleProject(t, b)
+	for _, c := range []struct{ status, code, reason string }{
+		{"blocked", "agent_blocked", "缺少必要的测试数据"},
+		{"failed", "agent_failed", "无法完成验证"},
+		{"failed", "output_format", "未提供可续接的会话"},
+	} {
+		m := must(b.ChangeTask(p.ID, 0, object{"title": "导出订单"}, false))
+		id := m.Events[0].RunIDs[0]
+		call := runner.next(t)
+		if c.code == "output_format" {
+			// 即使旧格式的业务字段声称完成，也不能在没有会话时重开一轮。
+			call.reply <- agent.Result{Text: `{"complete":true,"report":"已实现"}`}
+		} else {
+			call.respond(encode(object{"status": c.status, "reason": c.reason, "summary": "", "outputs": nil}))
+		}
+		waitRun(t, b, id, "completed")
+		step := must(b.RunDetail(id))["steps"].([]Step)[3]
+		detail := bp.Decode[object](must(b.StepDetail(id, step.ID)))
+		reported := detail["call"].(object)["reported"].(object)
+		if step.Error == nil || step.Error.Code != c.code || !strings.Contains(step.Error.Message, c.reason) || step.ExitPort != "fail" ||
+			reported["status"] != c.status || reported["corrections"] != float64(0) || must(b.Task(m.Task.ID)).Status != "todo" ||
+			len(runner) != 0 || step.RequestID != "" || len(must(b.Requests(p.ID, m.Task.ID, id, false))) != 0 {
+			t.Fatal(detail)
+		}
+	}
+}
 
 func TestInventoryReadsProjectAndDoesNotDevelopItsOwnCards(t *testing.T) {
 	b, runner := openBoard(t, 2)
@@ -40,7 +107,7 @@ func TestInventoryReadsProjectAndDoesNotDevelopItsOwnCards(t *testing.T) {
 	if !strings.Contains(call.Prompt, "项目中的验收清单") || call.Dir != p.Path {
 		t.Fatal(call.Request)
 	}
-	call.reply <- `{"implemented":[{"title":"查询","content":"按日期查询","priority":"normal","files":[]},{"title":"筛选","content":"按金额筛选","priority":"low","files":[]}],"planned":[{"title":"下载","content":"CSV","priority":"high","files":[]}]}`
+	call.outputs(`{"implemented":[{"title":"查询","content":"按日期查询","priority":"normal","files":[]},{"title":"筛选","content":"按金额筛选","priority":"low","files":[]}],"planned":[{"title":"下载","content":"CSV","priority":"high","files":[]}]}`)
 	waitRun(t, b, id, "completed")
 	events := must(b.RunDetail(id))["childEventIds"].([]string)
 	if len(events) != 3 {
@@ -124,19 +191,19 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	pr.Value["model"] = "更新后"
 	delete(pr.Value, "modelOptions")
 	must(b.SaveProfile(pr.ID, pr))
-	first.reply <- "第一轮回复"
+	first.summary("第一轮回复")
 	second := runner.next(t)
 	if second.Prompt != "第二轮" || second.Model != "更新后" || second.Supplier.ModelInfo.ContextWindow != 160000 ||
 		second.Supplier.ModelOptions.HaikuModel != "启动快" ||
 		len(second.Extensions) != 1 || second.Extensions[0].Kind != "mcp" {
 		t.Fatal(second.Request)
 	}
-	second.reply <- "第二轮回复"
+	second.summary("第二轮回复")
 	third := runner.next(t)
 	if third.Prompt != "第三轮" || len(third.Extensions) != 1 || third.Extensions[0].Kind != "skill" {
 		t.Fatal(third.Request)
 	}
-	third.reply <- "第三轮回复"
+	third.summary("第三轮回复")
 	resumed := runner.next(t)
 	if first.SessionID != "" || second.SessionID != "" || third.SessionID != "" || resumed.SessionID == "" ||
 		resumed.Supplier.ModelOptions != options ||
@@ -144,13 +211,13 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 		resumed.SessionDir != first.SessionDir || resumed.Model != first.Model || len(resumed.Extensions) != 2 || resumed.Prompt != "接着第一轮" {
 		t.Fatal("只应接续第一轮并使用当时的配置", resumed.Request)
 	}
-	resumed.reply <- "已继续"
+	resumed.summary("已继续")
 	fresh := runner.next(t)
 	if fresh.SessionID != "" || fresh.SessionDir == first.SessionDir || fresh.Model != first.Model || len(fresh.Extensions) != 2 ||
 		fresh.Supplier.ModelOptions != options || fresh.Supplier.ModelInfo.ContextWindow != 200000 {
 		t.Fatal("从会话提取代理后应开启独立对话", fresh.Request)
 	}
-	fresh.reply <- "已审查"
+	fresh.summary("已审查")
 	waitRun(t, b, id, "failed")
 	steps := must(b.RunDetail(id))["steps"].([]Step)
 	if len(steps) != 7 || steps[6].Error == nil || !strings.Contains(steps[6].Error.Message, "未提供会话") || len(runner) != 0 {
@@ -201,7 +268,7 @@ func TestSwitchLaunchDuringParallelCalls(t *testing.T) {
 	set.ActiveID = ""
 	must(b.SaveLaunches("claude", set))
 	for i := len(pending) - 1; i >= 0; i-- {
-		pending[i].reply <- "完成"
+		pending[i].summary("完成")
 		id := runs[i]
 		waitRun(t, b, id, "completed")
 		step := must(b.RunDetail(id))["steps"].([]Step)[1]
@@ -249,7 +316,7 @@ func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
 	if call.Agent != "codex" || !strings.Contains(call.Prompt, "简明扼要") {
 		t.Fatal(call.Request)
 	}
-	call.reply <- "完成"
+	call.summary("完成")
 	waitRun(t, upgraded, id, "completed")
 }
 
@@ -317,7 +384,7 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 		t.Fatal(out, calls.Load())
 	}
 	must(b.Stop(queued.Events[0].RunIDs[0]))
-	first.reply <- `{"complete":true,"report":"完成"}`
+	first.outputs(`{"complete":true,"report":"完成"}`)
 	waitRun(t, b, task.Events[0].RunIDs[0], "completed")
 }
 
@@ -376,18 +443,18 @@ func TestParallelProfilesKeepSupplierAndExtensionChoices(t *testing.T) {
 		call invocation
 		s    SupplierInfo
 	}{{two, c, second}, {one, a, first}} {
-		r.call.reply <- "完成"
+		r.call.summary("完成")
 		next := runner.next(t)
 		if next.Supplier.ID != "" || next.Launch.ID != "" || len(next.Extensions) != 0 || next.Model != "" {
 			t.Fatal(next.Request)
 		}
-		next.reply <- "已复核"
+		next.summary("已复核")
 		resumed := runner.next(t)
 		if resumed.SessionID == "" || resumed.Supplier.ID != r.s.ID || resumed.Supplier.KeyEnv != r.s.KeyEnv ||
 			resumed.Launch != r.call.Launch || resumed.Model != r.call.Model || len(resumed.Extensions) != len(r.call.Extensions) {
 			t.Fatal("续接时应沿用首轮选择", resumed.Request)
 		}
-		resumed.reply <- "已补充"
+		resumed.summary("已补充")
 		waitRun(t, b, r.id, "completed")
 		step := must(b.RunDetail(r.id))["steps"].([]Step)[1]
 		record := bp.Decode[object](must(b.StepDetail(r.id, step.ID))["call"])

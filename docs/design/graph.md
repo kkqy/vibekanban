@@ -127,7 +127,7 @@
 
 | 图 | 测试输入 | 应观察的效果 |
 | --- | --- | --- |
-| [默认开发](examples/default-development.json) | `task.added`，来源 `user`，新任务 `todo`，代理返回 `{"complete":false,"report":"待确认导出范围"}` | `doing → todo`，展示说明。改来源为 `blueprint` 时止于判断，不调用代理 |
+| [默认开发](examples/default-development.json) | `task.added`，来源 `user`，新任务 `todo`，[代理回复](agents.md#无人值守回复与具名输出)的业务字段为 `{"complete":false,"report":"分页测试未通过"}` | `doing → todo`，展示说明。改来源为 `blueprint` 时止于判断，不调用代理 |
 | [交付验收](examples/delivery.json) | 手动把进行中的任务移到已完成 | 通过后保留内容并追加记录，退回时移至进行中，稍后提醒在一分钟后重新请求选择 |
 | [切换审查模型](examples/review-agent.json) | 执行 `switchModel`，提供 `{"modelName":"review-b"}` | 先整值赋值再改模型，`review` 使用 `patch.value`，原指令和列表不变，原常量仍为空模型 |
 | [项目盘点](examples/inventory.json) | 执行 `inventory`，指定需求路径和代理。模拟回复包含两项 `implemented` 和一项 `planned` | 顺序创建两张已完成和一张未完成卡，每张各发一次添加事件。两个数组均空时不创建 |

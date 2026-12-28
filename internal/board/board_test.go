@@ -19,7 +19,25 @@ import (
 // 测试直接控制每次回复的时机，不依赖模型或固定的等待时间。
 type invocation struct {
 	agent.Request
-	reply chan string
+	deadline time.Time
+	nativeID string
+	reply    chan agent.Result
+}
+
+func (c invocation) respond(text string) {
+	c.reply <- agent.Result{Text: text, SessionID: c.nativeID}
+}
+
+func (c invocation) summary(text string) {
+	c.respond(encode(object{"status": "completed", "reason": "", "summary": text, "outputs": nil}))
+}
+
+func (c invocation) outputs(raw string) {
+	c.respond(`{"status":"completed","reason":"","summary":"已完成","outputs":` + raw + `}`)
+}
+
+func (c invocation) fail() {
+	close(c.reply)
 }
 
 type controlledRunner chan invocation
@@ -29,22 +47,22 @@ func (r controlledRunner) Agents() []agent.Agent {
 }
 
 func (r controlledRunner) Run(ctx context.Context, req agent.Request) (agent.Result, error) {
-	call := invocation{req, make(chan string, 1)}
+	deadline, _ := ctx.Deadline()
+	call := invocation{Request: req, deadline: deadline, nativeID: req.SessionID, reply: make(chan agent.Result, 1)}
+	if call.nativeID == "" {
+		call.nativeID = uid()
+	}
 	select {
 	case r <- call:
 	case <-ctx.Done():
 		return agent.Result{}, ctx.Err()
 	}
 	select {
-	case text := <-call.reply:
-		if text == "失败" {
+	case result, ok := <-call.reply:
+		if !ok {
 			return agent.Result{}, errors.New("执行器报错")
 		}
-		id := req.SessionID
-		if id == "" {
-			id = uid()
-		}
-		return agent.Result{Text: text, SessionID: id}, nil
+		return result, nil
 	case <-ctx.Done():
 		return agent.Result{}, ctx.Err()
 	}
@@ -118,11 +136,14 @@ func waitRun(t *testing.T, b *Board, id, status string) Run {
 func TestDevelopmentGraphAndDisabledBoard(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	pr := sampleProject(t, b)
-	for _, c := range []struct{ reply, want string }{
-		{`{"complete":true,"report":"已实现"}`, "done"},
-		{`{"complete":false,"report":"待确认"}`, "todo"},
-		{`{"report":"缺少结论"}`, "todo"},
-		{"失败", "todo"},
+	for _, c := range []struct {
+		outputs, want string
+		corrections   int
+	}{
+		{`{"complete":true,"report":"已实现"}`, "done", 0},
+		{`{"complete":false,"report":"待确认"}`, "todo", 0},
+		{`{"report":"缺少结论"}`, "todo", 2},
+		{"", "todo", 0},
 	} {
 		m := must(b.ChangeTask(pr.ID, 0, object{"title": "导出订单", "content": "只导出选中项"}, false))
 		call := runner.next(t)
@@ -132,7 +153,14 @@ func TestDevelopmentGraphAndDisabledBoard(t *testing.T) {
 		if got := must(b.Task(m.Task.ID)); got.Status != "doing" {
 			t.Fatal(got)
 		}
-		call.reply <- c.reply
+		if c.outputs == "" {
+			call.fail()
+		} else {
+			call.outputs(c.outputs)
+			for range c.corrections {
+				runner.next(t).outputs(c.outputs)
+			}
+		}
 		waitRun(t, b, m.Events[0].RunIDs[0], "completed")
 		if got := must(b.Task(m.Task.ID)); got.Status != c.want || (got.CompletedAt != "") != (c.want == "done") {
 			t.Fatal(got)
@@ -350,7 +378,7 @@ func TestRollbackRemovesCardEventAndQueuedRun(t *testing.T) {
 		t.Fatal("回滚后仍有卡片、事件或执行", rows, err)
 	}
 	m := must(b.ChangeTask(pr.ID, 0, change, false))
-	runner.next(t).reply <- `{"complete":true,"report":"已完成"}`
+	runner.next(t).outputs(`{"complete":true,"report":"已完成"}`)
 	waitRun(t, b, m.Events[0].RunIDs[0], "completed")
 	if len(runner) != 0 || len(must(cards(b.db, pr.ID, false))) != 1 {
 		t.Fatal("重新提交时重复创建任务或启动代理")

@@ -260,6 +260,10 @@ func (b *Board) perform(w *work) {
 			if _, err = tx.Exec("UPDATE steps SET inputs_json=?,call_json=? WHERE id=?", encode(w.inputs), details, s.ID); err != nil {
 				return err
 			}
+		} else if call["reported"] != nil {
+			if _, err = tx.Exec("UPDATE steps SET call_json=? WHERE id=?", encode(call), s.ID); err != nil {
+				return err
+			}
 		}
 		if d != nil || external {
 			if w.session != nil && out["session"] != nil {

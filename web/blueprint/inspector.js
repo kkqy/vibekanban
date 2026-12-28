@@ -28,7 +28,7 @@ import { summary, typeName, providerCapabilities, hasSession } from '../fields.j
 import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
 import { connect, keyOf, pair, same, source, portAt, compatible, properties } from './document.js'
-import { pinColor, waitingLabel } from './cards.js'
+import { pinColor, stepLabel } from './cards.js'
 import { callAgent, ruleForm, boundaryForm, groupForm } from './config.js'
 import { modelSummary } from '../model-options.js'
 import { icon } from '../icons.js'
@@ -238,7 +238,7 @@ export function inspect(s) {
               .map((st) =>
                 option(
                   st.id,
-                  '步骤 ' + st.id + ' · 分支 ' + st.branchId.slice(0, 5) + ' · ' + statusNames[st.phase],
+                  '步骤 ' + st.id + ' · 分支 ' + st.branchId.slice(0, 5) + ' · ' + stepLabel(s.layout[st.nodeId].kind, st),
                   selected.id
                 )
               )
@@ -323,6 +323,7 @@ function callInfo(call) {
   const mode = { project: '跟随项目', profile: '指定配置', wire: '来自连线', literal: '自定义代理', session: '继续会话' }
   return `<dl class="report">
  <dt>本次代理</dt><dd>${esc(providerName(r.agent.provider))}</dd>
+ ${reported?.corrections ? `<dt>自动修正</dt><dd>${esc(reported.corrections)} 次</dd>` : ''}
  <dt>来源</dt><dd>${esc([mode[r.source], r.profileName || r.sourceNode].filter(Boolean).join(' · '))}</dd>
  ${r.directory ? `<dt>工作目录</dt><dd>${esc(r.directory)}</dd>` : ''}
  ${r.timeout ? `<dt>超时</dt><dd>${esc(r.timeout)} 秒</dd>` : ''}
@@ -352,11 +353,12 @@ async function stepDetails(s, holder, offset, open) {
       .map((l) => l.message)
       .join('\n')
     const progress = logs.filter((l) => l.kind !== 'display')
-    holder.innerHTML = `<div class="row spread">${badge(step.phase, waiting ? waitingLabel(kind, step) : undefined)}<time ${step.finishedAt ? '' : `data-start="${step.startedAt || step.createdAt}"`}>${duration(step.startedAt || step.createdAt, step.finishedAt)}</time></div>
+    holder.innerHTML = `<div class="row spread">${badge(step.phase, stepLabel(kind, step))}<time ${step.finishedAt ? '' : `data-start="${step.startedAt || step.createdAt}"`}>${duration(step.startedAt || step.createdAt, step.finishedAt)}</time></div>
  ${step.error ? errMsg(step.error, s) : ''}
  ${step.requestId && waiting ? requestButton(step.requestId, kind === 'debug.break' ? '查看断点' : '回答请求') : ''}
  ${step.wakeAt ? `<small>${stamp(step.wakeAt)}${kind === 'delay' ? ' 继续' : ' 再次检查'}</small>` : ''}
  ${kind === 'ui.diff' && outputs?.comparison ? comparison(outputs.comparison) : text ? (outputs.format === 'plain' ? `<pre class="path">${esc(text)}</pre>` : markdown(text)) : ''}
+ ${call?.reported?.summary ? `<details class="values" open><summary>执行说明</summary><pre class="path">${esc(call.reported.summary)}</pre></details>` : ''}
  ${call?.requested?.command ? commandOutput(outputs) : ''}${raw ? `<details class="values" open><summary>原始回复</summary><pre class="path">${esc(raw)}</pre></details>` : ''}
  ${callInfo(call)}${jsonPanel('本次输入', inputs)}${jsonPanel('本次输出', outputs)}
  ${functions?.length || Object.keys(functions || {}).length ? jsonPanel('同步函数取值', functions) : ''}
@@ -379,7 +381,7 @@ export function timeline(s) {
      (
        st
      ) => `<button class="visit ${st.phase}" data-do="step" data-step="${st.id}" aria-pressed="${s.stepId === st.id}">
- <span class="dot"></span><span>${esc(title(s, st.nodeId))}<small>#${st.id} · ${st.branchId.slice(0, 5)} · ${st.phase === 'waiting' ? waitingLabel(s.layout[st.nodeId].kind, st) : statusNames[st.phase]}</small></span></button>`
+ <span class="dot"></span><span>${esc(title(s, st.nodeId))}<small>#${st.id} · ${st.branchId.slice(0, 5)} · ${stepLabel(s.layout[st.nodeId].kind, st)}</small></span></button>`
    )
    .join('')}`
   host.scrollTop = scroll

@@ -22,8 +22,8 @@ func TestSettingsWakeQueueAndKeepActiveCall(t *testing.T) {
 	if b.ActiveAgents() != 2 || first.Keys["TEST_KEY"] != "first" || second.Keys["TEST_KEY"] != "second" || first.Agent != second.Agent {
 		t.Fatal("应立即唤醒排队调用，保留运行中调用的密钥和现有项目的默认客户端")
 	}
-	first.reply <- "完成"
-	second.reply <- "完成"
+	first.summary("完成")
+	second.summary("完成")
 	waitRun(t, b, r1, "completed")
 	waitRun(t, b, r2, "completed")
 	created := must(b.SaveProject("", object{"name": "新项目", "path": t.TempDir()}))

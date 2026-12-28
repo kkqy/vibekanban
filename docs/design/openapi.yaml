@@ -2166,6 +2166,7 @@ components:
         timeout: {"type": "number"}
         sourceNode: {"type": "string"}
         prompt: {"type": "string"}
+        responseInstructions: {"type": "string", "description": "在每轮提示末尾附加的无人值守指令和输出要求"}
       additionalProperties: false
     CallRecord:
       type: object
@@ -2191,9 +2192,12 @@ components:
                 tool: {"type": "string"}
               additionalProperties: false
         reported:
-          description: 保留旧版调用报告，当前外部客户端不提供此字段。
+          description: 代理步骤结束时记录最终结果与自动修正次数。历史记录可能只有模型、用量等字段。
           type: object
           properties:
+            status: {"type": "string", "enum": ["completed", "blocked", "failed"], "description": "本次代理调用的结果。受阻与失败均走失败出口，具体原因见步骤错误。"}
+            corrections: {"type": "integer", "minimum": 0, "maximum": 2, "description": "本步骤续接原会话进行自动修正的次数，不含首次调用"}
+            summary: {"type": "string", "description": "代理在具名结果之外提供的执行说明"}
             model: {"type": "string"}
             usage: {"type": "object", "additionalProperties": {}}
             tools: {"type": "array", "items": {"type": "object", "additionalProperties": {}}}

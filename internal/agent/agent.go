@@ -66,18 +66,20 @@ type Result struct {
 }
 
 type Request struct {
-	Keys       Keys   `json:"-"`
-	Node       string `json:"-"`
-	SessionID  string
-	SessionDir string
-	Supplier   Connection
-	Launch     Launch
-	Agent      string
-	Model      string
-	Dir        string
-	Prompt     string
-	Extensions []Extension
-	Log        func(string)
+	Keys                 Keys   `json:"-"`
+	Node                 string `json:"-"`
+	SessionID            string
+	SessionDir           string
+	Supplier             Connection
+	Launch               Launch
+	Agent                string
+	Model                string
+	Dir                  string
+	Prompt               string
+	ResponseInstructions string
+	OutputSchema         []byte
+	Extensions           []Extension
+	Log                  func(string)
 }
 
 func (r Runner) Run(ctx context.Context, req Request) (Result, error) {
@@ -104,6 +106,10 @@ func (r Runner) Run(ctx context.Context, req Request) (Result, error) {
 				fmt.Fprintf(&prompt, "\n已启用 MCP 服务 %s，可按需调用。", ext.Name)
 			}
 		}
+	}
+	if req.ResponseInstructions != "" {
+		prompt.WriteString("\n\n")
+		prompt.WriteString(req.ResponseInstructions)
 	}
 	req.Prompt = prompt.String()
 	return r.cli(ctx, req, servers)

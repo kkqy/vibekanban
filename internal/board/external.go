@@ -202,7 +202,11 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 		prompt = instructions + "\n\n" + prompt
 	}
 	req.Prompt = prompt
-	requested["prompt"] = prompt
+	req.ResponseInstructions = w.plan.AgentInstructions(w.node)
+	if req.Agent == "codex" {
+		req.OutputSchema = w.plan.AgentSchema(w.node)
+	}
+	requested["prompt"], requested["responseInstructions"] = prompt, req.ResponseInstructions
 	req.Log = func(msg string) {
 		if w.ctx.Err() != nil {
 			return
@@ -348,20 +352,48 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 		out["value"] = val
 		return out, record, nil
 	}
-	result, err := b.runner.Run(ctx, req)
-	if err != nil {
-		reason := err.Error()
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			reason = "调用超过时限 " + timeout.String()
+	// 自动修正只续接本轮会话，沿用当前步骤的时限、配置和并发名额。
+	reported := object{"status": "failed"}
+	record["reported"] = reported
+	for corrections := 0; ; corrections++ {
+		reported["corrections"] = corrections
+		result, err := b.runner.Run(ctx, req)
+		if err = cmp.Or(ctx.Err(), err); err != nil {
+			reason := err.Error()
+			if errors.Is(err, context.DeadlineExceeded) {
+				reason = "调用超过时限 " + timeout.String()
+			}
+			return object{"raw": result.Text}, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
 		}
-		return object{"raw": result.Text}, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
+		out, summary, d := w.plan.AgentReply(n, result.Text)
+		if result.SessionID != "" {
+			w.session.NativeID = result.SessionID
+			out["session"] = object{"id": w.session.ID}
+		}
+		switch {
+		case d == nil:
+			reported["status"] = "completed"
+			if summary != "" {
+				reported["summary"] = summary
+			}
+		case d.Code == "agent_blocked":
+			reported["status"] = "blocked"
+		case d.Code == "output_format" || d.Code == "output_type":
+			if result.SessionID == "" {
+				d.Message += "。客户端未提供可续接的会话，无法自动修正"
+				break
+			}
+			if corrections == 2 {
+				d.Message = fmt.Sprintf("自动修正 %d 次后仍未得到有效结果。%s", corrections, d.Message)
+				break
+			}
+			req.Log(fmt.Sprintf("第 %d 次自动修正。%s", corrections+1, d.Message))
+			req.SessionID = result.SessionID
+			req.Prompt = "上一轮回复未通过检查。" + d.Message + "。请根据已有进度完成剩余工作，不要重复已执行的操作，按要求返回最终结果。"
+			continue
+		}
+		return out, record, d
 	}
-	out, d := w.plan.Outputs(n, result.Text)
-	if result.SessionID != "" {
-		w.session.NativeID = result.SessionID
-		out["session"] = object{"id": w.session.ID}
-	}
-	return out, record, d
 }
 
 // 外部效果开始前先提交调用记录，重启时才能区别未开始与已中断的调用。

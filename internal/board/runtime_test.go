@@ -83,7 +83,7 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 	d := must(b.Trigger("review", m.Task.ID, object{}))
 	id := d.RunIDs[0]
 	planner := runner.next(t)
-	planner.reply <- `{"points":["编码","分页"]}`
+	planner.outputs(`{"points":["编码","分页"]}`)
 	first, second := runner.next(t), runner.next(t)
 	if b.ActiveAgents() != 2 || first.Agent == second.Agent {
 		t.Fatal("审查和测试应使用各自的代理并行运行")
@@ -93,9 +93,9 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 			t.Fatal("没有接到主代理的检查要点")
 		}
 		if call.Agent == "claude" {
-			call.reply <- `{"passed":false,"failures":["缺少表头"]}`
+			call.outputs(`{"passed":false,"failures":["缺少表头"]}`)
 		} else {
-			call.reply <- `{"verdict":"reject","issues":["缺少分页"]}`
+			call.outputs(`{"verdict":"reject","issues":["缺少分页"]}`)
 		}
 	}
 	merge := runner.next(t)
@@ -107,7 +107,7 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 			t.Fatalf("汇合未读取实际结果 %s", merge.Prompt)
 		}
 	}
-	merge.reply <- `{"report":"汇总","followUps":[{"title":"甲","content":"开发","priority":"low","files":[]},{"title":"乙","content":"测试","priority":"high","files":[]},{"title":"丙","content":"部署","priority":"normal","files":[]}]}`
+	merge.outputs(`{"report":"汇总","followUps":[{"title":"甲","content":"开发","priority":"low","files":[]},{"title":"乙","content":"测试","priority":"high","files":[]},{"title":"丙","content":"部署","priority":"normal","files":[]}]}`)
 	waitRun(t, b, id, "waiting")
 	if b.ActiveAgents() != 0 {
 		t.Fatal("等待用户不应占用代理")
@@ -220,7 +220,7 @@ func TestRestartRecoversQueueWithoutRepeatingInterruptedWork(t *testing.T) {
 	defer b.Close()
 	waitRun(t, b, r1, "failed")
 	awaitStep(t, b, r1, "work", "interrupted")
-	runner.next(t).reply <- "成功"
+	runner.next(t).summary("成功")
 	waitRun(t, b, r2, "completed")
 	if len(runner) > 0 || len(must(cards(b.db, p.ID, false))) != 2 {
 		t.Fatal("重复执行了已完成的步骤")
@@ -247,13 +247,13 @@ func TestRestartRecoversQueueWithoutRepeatingInterruptedWork(t *testing.T) {
 	if call.Prompt != "待开发" {
 		t.Fatal("从失败处重试没有复用上游结果")
 	}
-	call.reply <- "成功"
+	call.summary("成功")
 	waitRun(t, b, resumed.ID, "completed")
 	if len(must(cards(b.db, p.ID, false))) != 2 {
 		t.Fatal("继续执行时重复建卡")
 	}
 	restart := must(b.Retry(r1, "restart"))
-	runner.next(t).reply <- "成功"
+	runner.next(t).summary("成功")
 	waitRun(t, b, restart.ID, "completed")
 	if len(must(cards(b.db, p.ID, false))) != 3 {
 		t.Fatal("从头执行没有再次创建任务")
@@ -300,7 +300,7 @@ func TestVariableWritesDoNotMutateConstantsOrLoseProperties(t *testing.T) {
 	if second.Value.(object)["model"] != "模型丙" || len(first.Value.(object)["skillIds"].([]any)) != 0 {
 		t.Fatal("属性写入覆盖其他字段或改动了已返回快照")
 	}
-	call.reply <- "审查完成"
+	call.summary("审查完成")
 	waitRun(t, b, id, "completed")
 	if must(b.Revision(h.ID, 1)).Graph.Variables[0].Initial.(object)["model"] != "" {
 		t.Fatal("修改变量时覆盖了初始值")
@@ -365,11 +365,11 @@ func TestNestedForeachResumeContinuesOnlyUnfinishedItems(t *testing.T) {
 			t.Fatalf("第 %d 次取得 %s，期望 %s", i+1, call.Prompt, want)
 		}
 		if i == 1 {
-			call.reply <- "失败"
+			call.fail()
 			waitRun(t, b, id, "failed")
 			id = must(b.Retry(id, "resume")).ID
 		} else {
-			call.reply <- "完成"
+			call.summary("完成")
 		}
 	}
 	waitRun(t, b, id, "completed")
@@ -466,7 +466,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
 	if first.Prompt != "第一版" || first.Model != "模型甲" {
 		t.Fatal(first.Request)
 	}
-	first.reply <- "失败"
+	first.fail()
 	awaitStep(t, b, id, "work", "failed")
 	awaitStep(t, b, id, "join", "waiting")
 	next := must(b.Revision(h.ID, 1)).Graph
@@ -487,7 +487,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
 	if retry.Prompt != "第一版" || retry.Model != "模型乙" {
 		t.Fatal("重试混用了待生效的常量或旧变量", retry.Request)
 	}
-	retry.reply <- "已通过"
+	retry.summary("已通过")
 	waitRun(t, b, id, "completed")
 	steps := must(b.RunDetail(id))["steps"].([]Step)
 	counts := map[string]int{}
@@ -502,7 +502,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
 	if current.Prompt != "第二版" || current.Model != "模型乙" {
 		t.Fatal("新版本没有保留实时值", current.Request)
 	}
-	current.reply <- "已通过"
+	current.summary("已通过")
 	waitRun(t, b, id, "completed")
 }
 
@@ -636,13 +636,13 @@ func TestAgentInputsKeepVersionAndAssignmentSnapshots(t *testing.T) {
 			next.Nodes[1].Config["value"].(object)["model"] = "保存后继续编辑"
 		}
 		must(b.SetVariable(h.ID, "v", []string{"model"}, "乙", false))
-		first.reply <- "继续"
+		first.summary("继续")
 		for _, want := range []string{model, "甲", "乙"} {
 			call := runner.next(t)
 			if call.Model != want || !strings.Contains(call.Prompt, "保留指令") {
 				t.Fatalf("第 %d 版应取 %s 并保留指令，实际为 %+v", version+1, want, call.Request)
 			}
-			call.reply <- "已审查"
+			call.summary("已审查")
 		}
 		if r := waitRun(t, b, rid, "completed"); r.Version != version+1 {
 			t.Fatal(r)

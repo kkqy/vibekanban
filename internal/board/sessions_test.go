@@ -36,7 +36,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	if start.SessionID != "" || !strings.Contains(start.Prompt, "只讨论需求") || !strings.Contains(start.Prompt, "订单") {
 		t.Fatal(start.Request)
 	}
-	start.reply <- "任务拆解"
+	start.summary("任务拆解")
 	waitRun(t, b, initial, "completed")
 	links := must(b.TaskDetail(first))["sessions"].([]object)
 	if len(links) != 1 || links[0]["name"] != "需求讨论" || links[0]["provider"] != "claude" || links[0]["updatedAt"] == "" {
@@ -92,7 +92,14 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	settings := b.Settings()
 	settings.Concurrency = 1
 	must(b.SaveSettings(settings))
-	one.reply <- "已补充"
+	one.respond("请确认是否继续")
+	correction := runner.next(t)
+	if correction.SessionID != one.SessionID || correction.SessionDir != one.SessionDir || correction.Launch != launch ||
+		correction.ResponseInstructions == "" || correction.ResponseInstructions != one.ResponseInstructions || len(correction.OutputSchema) != 0 ||
+		b.ActiveAgents() != 2 || len(must(b.Requests(p.ID, first, resume, false))) != 0 {
+		t.Fatal("续接纠偏期间应保持会话锁和并发名额，不发起交互", correction.Request)
+	}
+	correction.summary("已补充")
 	waitRun(t, b, resume, "completed")
 	b.mu.Lock()
 	for _, call := range b.active {
@@ -101,12 +108,12 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 		}
 	}
 	b.mu.Unlock()
-	two.reply <- "客户"
+	two.summary("客户")
 	three := runner.next(t)
 	if three.SessionID != one.SessionID || three.Prompt != "继续推进" {
 		t.Fatal("原会话排队或取消失败", three.Request)
 	}
-	three.reply <- "完成"
+	three.summary("完成")
 	for _, id := range []string{resume, next, other} {
 		waitRun(t, b, id, "completed")
 	}
@@ -126,7 +133,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	if fresh.SessionID != "" || fresh.SessionDir == one.SessionDir {
 		t.Fatal("移除后仍自动复用", fresh.Request)
 	}
-	fresh.reply <- "已重新开始"
+	fresh.summary("已重新开始")
 	waitRun(t, b, restart, "completed")
 }
 
@@ -152,16 +159,31 @@ func TestSessionSurvivesOutputFailureAndVariableReset(t *testing.T) {
 	 {"kind":"data","from":["pick","value"],"to":["ask","session"]}]}`)
 	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
 	start := runner.next(t)
-	start.reply <- "已通过"
+	start.respond("已通过")
+	for range 2 {
+		correction := runner.next(t)
+		if correction.SessionID != start.nativeID || correction.SessionDir != start.SessionDir {
+			t.Fatal("纠偏必须在原会话内进行", correction.Request)
+		}
+		correction.respond("已通过")
+	}
 	ask := runner.next(t)
 	ref := must(b.Variables(graph.ID))[0].Value
-	if ask.SessionID == "" || ask.SessionDir != start.SessionDir || ref == nil {
+	if ask.SessionID != start.nativeID || ask.SessionDir != start.SessionDir || ref == nil {
 		t.Fatal("具名输出校验失败后，应能从变量和数组取回原会话", ask.Request)
+	}
+	step := must(b.RunDetail(id))["steps"].([]Step)[1]
+	detail := bp.Decode[object](must(b.StepDetail(id, step.ID)))
+	reported := detail["call"].(object)["reported"].(object)
+	if step.Error == nil || step.Error.Code != "output_format" || !strings.Contains(step.Error.Message, "自动修正 2 次") ||
+		reported["status"] != "failed" || reported["corrections"] != float64(2) ||
+		detail["outputs"].(object)["raw"] != "已通过" || len(detail["logs"].([]any)) != 2 {
+		t.Fatal(detail)
 	}
 	if must(b.SetVariable(graph.ID, "s", nil, nil, true)).Value != nil {
 		t.Fatal("恢复初始值后会话变量应为空")
 	}
-	ask.reply <- `{"ok":true}`
+	ask.summary("已通过")
 	waitRun(t, b, id, "completed")
 	if must(readSession(b.db, p.ID, object{"session": ref})).NativeID != ask.SessionID {
 		t.Fatal("重置变量不应删除原会话")
@@ -192,7 +214,7 @@ func TestUpgradeV4KeepsLegacyTextPinsInactive(t *testing.T) {
 		if c.SessionID != "" {
 			t.Fatal("旧连线不能自动续接")
 		}
-		c.reply <- "回复"
+		c.summary("回复")
 	}
 	waitRun(t, current, id, "failed")
 	steps := must(current.RunDetail(id))["steps"].([]Step)

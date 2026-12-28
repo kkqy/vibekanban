@@ -123,7 +123,9 @@ export function nodeIcon(kind) {
   return icon(icons[kind] || { array: 'list', time: 'clock', text: 'file' }[group] || 'folder', 17)
 }
 
-export function waitingLabel(kind, step) {
+export function stepLabel(kind, step) {
+  if (step.error?.code === 'agent_blocked') return '受阻'
+  if (step.phase !== 'waiting') return statusNames[step.phase]
   if (step.wakeAt) return kind === 'delay' ? '延时中' : '等待条件'
   if (kind === 'debug.break') return '断点暂停'
   return step.requestId ? '待回答' : '待汇合'
@@ -136,13 +138,14 @@ function nodeState(s, n, singleExit) {
     const st = active.at(-1)
     const waiting = st.phase === 'waiting'
     const label = waiting
-      ? waitingLabel(n.members ? s.layout[st.nodeId].kind : n.kind, st)
+      ? stepLabel(n.members ? s.layout[st.nodeId].kind : n.kind, st)
       : st.phase === 'ready' || (st.phase === 'evaluating' && n.kind === 'session.continue')
         ? '排队中'
         : '工作中'
     return [waiting ? 'waiting' : 'live', label + (active.length > 1 ? ' × ' + active.length : '')]
   }
-  if (steps.some((st) => st.error)) return ['error', steps.at(-1).phase === 'interrupted' ? '已中断' : '失败']
+  const failure = steps.findLast((st) => st.error)
+  if (failure) return ['error', stepLabel(n.kind, failure)]
   if (s.issues.some((d) => ids.includes(d.nodeId))) return ['error', '需修改']
   if (steps.length) {
     const phase = steps.at(-1).phase

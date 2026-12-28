@@ -5,7 +5,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 const { state } = await import('../../web/ui.js')
 const { palette } = await import('../../web/blueprint/palette.js')
 const { operationChanges, disconnectMissing } = await import('../../web/blueprint/document.js')
-const { waitingLabel } = await import('../../web/blueprint/cards.js')
+const { stepLabel } = await import('../../web/blueprint/cards.js')
 
 function library(...entries) {
   return entries.map(([kind, preset], order) => ({
@@ -117,11 +117,13 @@ test('删除复合操作参数时一起移除展开引脚、连线和原有默�
   assert.equal(graph.edges[0].kind, 'exec')
 })
 
-test('等待条件、延时和断点与等待汇合分别标注', () => {
-  assert.equal(waitingLabel('wait', { wakeAt: 12 }), '等待条件')
-  assert.equal(waitingLabel('delay', { wakeAt: 12 }), '延时中')
-  assert.equal(waitingLabel('debug.break', { requestId: 'abc' }), '断点暂停')
-  assert.equal(waitingLabel('join', {}), '待汇合')
+test('代理受阻与等待回答、等待条件、延时、断点和汇合分别标注', () => {
+  assert.equal(stepLabel('agent.call', { phase: 'failed', error: { code: 'agent_blocked' } }), '受阻')
+  assert.equal(stepLabel('ui.input', { phase: 'waiting', requestId: 'abc' }), '待回答')
+  assert.equal(stepLabel('wait', { phase: 'waiting', wakeAt: 12 }), '等待条件')
+  assert.equal(stepLabel('delay', { phase: 'waiting', wakeAt: 12 }), '延时中')
+  assert.equal(stepLabel('debug.break', { phase: 'waiting', requestId: 'abc' }), '断点暂停')
+  assert.equal(stepLabel('join', { phase: 'waiting' }), '待汇合')
 })
 
 test('会话连线只提供引用，不能添加会话常量、输入表单或转换节点', async () => {
