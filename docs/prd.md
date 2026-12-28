@@ -52,7 +52,7 @@ VibeKanban 面向个人开发者。用户通过 Web 看板管理任务，用类�
 
 ### 运行与交付
 
-Go 后端内嵌 Web 界面，支持独立可执行文件、Linux AppImage 和 Docker Compose。保留本机直连免登录、远程用户名密码验证和跨站写入限制。远程凭据由 `VK_USERNAME`、`VK_PASSWORD` 提供。
+Go 后端内嵌 Web 界面，支持独立可执行文件、Linux AppImage 和 Docker Compose。本机直连免登录。远程访问使用看板自带的登录页，账号密码由 `VK_USERNAME`、`VK_PASSWORD` 提供。登录后返回原页面，用户可查看当前账号并退出。登录仅在浏览器会话内有效，不设固定时长。退出后同一会话的标签页一起退出，服务重启后所有远程用户都需重新登录。保留跨站写入限制。
 
 GitHub Actions 构建可执行文件和 AppImage，并构建容器镜像发布到 GHCR。[Compose 模板](../compose.yaml) 直接引用 GHCR 镜像，采用相对路径挂载。只启用最小启动配置，其余选项以注释保留，并说明各环境变量的作用。
 

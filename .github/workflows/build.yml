@@ -141,8 +141,16 @@ jobs:
           trap 'docker logs vk-check; docker stop vk-check' EXIT
           url=http://127.0.0.1:18080
           curl -fsS --retry 8 --retry-connrefused "$url/" -o /dev/null
-          test "$(curl -sS -w '%{http_code}' -o /dev/null -H 'X-Forwarded-For: 192.0.2.8' "$url/api/board")" = 401
-          curl -fsS -u test:check -H 'X-Forwarded-For: 192.0.2.8' "$url/api/board"
+          mkdir -p .tmp
+          remote='X-Forwarded-For: 192.0.2.8'
+          cookies=.tmp/vk-check.cookies
+          curl -fsS -H "$remote" "$url/" | grep -q 'autocomplete="current-password"'
+          test "$(curl -sS -w '%{http_code}' -o /dev/null -H "$remote" "$url/api/board")" = 401
+          curl -fsS -H "$remote" -c "$cookies" --json '{"username":"test","password":"check"}' "$url/api/v1/auth/login"
+          curl -fsS -H "$remote" -b "$cookies" "$url/api/board" -o /dev/null
+          curl -fsS -H "$remote" -b "$cookies" -X POST "$url/api/v1/auth/logout"
+          # 复用原 Cookie，确认服务器已撤销会话。
+          test "$(curl -sS -w '%{http_code}' -o /dev/null -H "$remote" -b "$cookies" "$url/api/board")" = 401
           node tools/smoke.mjs "$url"
       - uses: docker/login-action@v4
         if: env.PUBLISH == 'true'

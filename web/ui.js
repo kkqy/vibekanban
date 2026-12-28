@@ -123,6 +123,13 @@ export function iconButton(action, label, name, extra = '') {
 export function empty(name, title, text = '', actions = '') {
   return `<div class="empty"><span class="empty-icon">${icon(name, 28)}</span><h2>${title}</h2><p>${text}</p>${actions}</div>`
 }
+let leaving = false
+export function returnToLogin() {
+  if (leaving) return
+  leaving = true
+  location.reload()
+}
+
 export async function api(url, method = 'GET', body, signal) {
   const response = await fetch('/api/' + url, {
     method,
@@ -130,6 +137,8 @@ export async function api(url, method = 'GET', body, signal) {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
+  if (response.status === 204) return
+  if (response.status === 401) returnToLogin()
   if (!response.ok) {
     const message = await response.text()
     let error

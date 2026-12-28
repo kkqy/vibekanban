@@ -171,6 +171,7 @@ export function eventPage(data) {
 export function systemInfo(online) {
   const { data } = state
   const fields = [
+    ['当前账号', state.session?.local ? '本机免登录' : state.session?.username || '正在读取'],
     ['连接状态', online ? '已连接' : '正在重连'],
     ['待处理', state.requests.length + ' 个请求'],
     ['运行中代理', data.activeAgents + ' / ' + data.concurrency],

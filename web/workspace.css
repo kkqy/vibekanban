@@ -762,12 +762,17 @@ nav a {
     padding: 8px;
   }
 }
+@media (max-width: 420px) {
+  .bar-end .connection span + span {
+    display: none;
+  }
+}
 @media (max-width: 365px) {
   .brand {
     font-size: 16px;
   }
-  .bar-end .connection span + span {
-    display: none;
+  .bar-end {
+    gap: 2px;
   }
   nav a {
     font-size: 11px;

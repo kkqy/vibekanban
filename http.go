@@ -8,14 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"mime"
-	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/kkqy/vibekanban/internal/agent"
@@ -33,6 +30,7 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Accel-Buffering", "no")
+		loggedOut, _ := r.Context().Value(logoutKey{}).(chan struct{})
 		tick := time.Tick(20 * time.Second)
 		controller := http.NewResponseController(w)
 		message := "data: update\n\n"
@@ -43,6 +41,9 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 			}
 			select {
 			case <-r.Context().Done():
+				return
+			case <-loggedOut:
+				fmt.Fprint(w, "event: logout\ndata: logout\n\n")
 				return
 			case <-tick:
 				message = ": keepalive\n\n"
@@ -178,47 +179,10 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 	origin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请在看板页面内提交操作，不允许跨站写入。", http.StatusForbidden)
 	}))
-	return authenticate(cfg, origin.Handler(mux))
+	return origin.Handler(authenticate(cfg, mux))
 }
 
 func taskID(r *http.Request) int64 {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id
-}
-
-// 只有直接访问本机回环地址才能免登录。代理转发的请求走远程鉴权，不信任客户端声明的地址。
-func isLocal(r *http.Request) bool {
-	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil || !peer.Addr().IsLoopback() {
-		return false
-	}
-	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "X-Forwarded-Proto"} {
-		if r.Header.Get(h) != "" {
-			return false
-		}
-	}
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = strings.Trim(r.Host, "[]")
-	}
-	ip, _ := netip.ParseAddr(host)
-	return strings.EqualFold(host, "localhost") || ip.IsLoopback()
-}
-
-func authenticate(cfg config, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLocal(r) {
-			if cfg.User == "" || cfg.Password == "" {
-				http.Error(w, "未开放远程访问，请在服务器上配置 VK_USERNAME 和 VK_PASSWORD。", http.StatusForbidden)
-				return
-			}
-			user, pass, ok := r.BasicAuth()
-			if !ok || user != cfg.User || pass != cfg.Password {
-				w.Header().Set("WWW-Authenticate", `Basic realm="VibeKanban", charset="UTF-8"`)
-				http.Error(w, "请输入正确的用户名和密码。", http.StatusUnauthorized)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
 }

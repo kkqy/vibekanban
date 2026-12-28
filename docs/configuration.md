@@ -104,11 +104,17 @@
 
 ### 访问规则
 
-- 只有客户端连接来自回环地址，且浏览器地址使用 `localhost` 或回环 IP，且请求没有代理转发标记，才免登录。通过局域网 IP、域名或反向代理访问均要求 HTTP Basic 登录。页面、接口、进度流和文件下载共用同一鉴权规则。
-- 远程登录共用一组账号。两项凭据都已设置时，未提供凭据或凭据错误会返回 401，浏览器将弹出登录框。使用 [HTTP Basic](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication) 时请通过 HTTPS 传输。
-- 推荐由同机 HTTPS 反向代理转发到 `127.0.0.1:8080`。保留原始 `Host`（包括非默认端口），设置 `Forwarded` 或 `X-Forwarded-For`，向上游传递 `Authorization`，关闭 `/api/stream` 的响应缓冲。如果代理把远程请求改写为本机直连且移除所有转发信息，服务将无法识别真实来源。
-- 需要从其他机器直接连接时，设置 `VK_ADDR=0.0.0.0:8080` 以及 `VK_USERNAME`、`VK_PASSWORD`。程序本身提供 HTTP，直接暴露 HTTP 不能保护密码。
-- 使用 [Go 标准库的跨来源保护](https://pkg.go.dev/net/http#CrossOriginProtection)。浏览器跨站提交、从同一机器其他端口发起的跨来源写操作会被拒绝。通过看板所在地址提交即可。
+本机直连免登录。客户端连接和浏览器地址都要指向本机回环地址（包括 `localhost`），请求中也不能有代理转发标记。
+
+通过局域网 IP、域名或反向代理访问时，在看板登录页输入 `VK_USERNAME` 和 `VK_PASSWORD`。两个变量中任意一个为空，远程访问都将返回 403。登录成功后会打开原来访问的页面。点击顶部连接状态可查看当前账号，右上角的退出按钮会让同一浏览器中共用该会话的标签页一起退出。其他浏览器不受影响。
+
+远程用户共用一组管理员账号。登录会话只保存在服务进程内存中，浏览器使用[会话 Cookie](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Headers/Set-Cookie)，没有固定的过期时间。服务重启后需要重新登录。部分浏览器恢复窗口时也会恢复 Cookie，共用电脑请主动退出。退出看板不会停止正在执行的任务，也不会清除外部代理的会话。
+
+- 推荐使用同机 HTTPS 反向代理转发到 `127.0.0.1:8080`。保留原始 `Host`（包括非默认端口），设置 `X-Forwarded-For` 和 `X-Forwarded-Proto: https`，转发 `Cookie` 及响应的 `Set-Cookie`，关闭 `/api/stream` 的响应缓冲。若代理把请求改写为本机直连且移除所有转发信息，服务将无法识别真实来源。
+- 需要从其他机器直接连接时，设置 `VK_ADDR=0.0.0.0:8080` 以及 `VK_USERNAME`、`VK_PASSWORD`。程序本身提供 HTTP，明文连接不能保护账号密码和会话 Cookie。
+- 登录、退出和其他写入都受 [Go 标准库的跨来源保护](https://pkg.go.dev/net/http#CrossOriginProtection) 约束。请从看板所在地址提交操作。
+
+旧脚本需要从 HTTP Basic 切换到[登录接口](design/openapi.yaml)。向 `POST /api/v1/auth/login` 提交含 `username`、`password` 的 JSON。成功时返回 204，客户端后续请求携带响应中的 `vk_session` Cookie。使用 `GET /api/v1/auth/session` 查看当前登录状态，使用 `POST /api/v1/auth/logout` 退出。账号密码不正确或会话失效时，接口返回 401。
 
 ### 持久化
 

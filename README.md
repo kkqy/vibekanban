@@ -71,6 +71,8 @@ chmod +x vibekanban-x86_64.AppImage
 
 模板采用[宿主机网络](https://docs.docker.com/engine/network/drivers/host/)，便于识别本机连接。适用于 Linux，Docker Desktop 4.34 及以上需在设置中启用 Host networking。远程访问须同时设置 `VK_USERNAME` 和 `VK_PASSWORD`，并通过 HTTPS 反向代理或调整 `VK_ADDR` 开放服务。
 
+本机直连免登录。远程访问时，在看板登录页输入上述账号和密码。右上角可退出登录，服务重启后需要重新登录。使用脚本或反向代理时，请按[访问规则](docs/configuration.md#访问规则)配置会话 Cookie。
+
 ## 新建项目
 
 点击「新建项目」，选择创建方式。目录浏览器显示看板后端所在机器或容器中的文件夹。项目说明、默认代理和项目命令都可稍后在项目设置中填写。

@@ -5,6 +5,7 @@ import {
   $$,
   esc,
   api,
+  returnToLogin,
   pages,
   relative,
   duration,
@@ -71,6 +72,38 @@ function connected(value) {
   el.setAttribute('aria-label', status + '，查看运行状态')
   el.title = status + '，查看运行状态'
   $('#connection-text').textContent = status
+}
+
+async function connect() {
+  try {
+    S.session = await request('auth/session')
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) returnToLogin()
+    else {
+      connected(false)
+      setTimeout(connect, 3000)
+    }
+    return
+  }
+  const logout = $('#logout')
+  logout.hidden = S.session.local
+  if (!S.session.local) logout.title = '退出登录（' + S.session.username + '）'
+
+  const events = new EventSource('/api/stream')
+  events.onopen = () => connected(true)
+  events.addEventListener('logout', returnToLogin)
+  events.onerror = () => {
+    connected(false)
+    // 普通断线由浏览器重连。代理返回 502 或会话失效时，浏览器停止重试，需重新检查会话。
+    if (events.readyState === EventSource.CLOSED) setTimeout(connect, 3000)
+  }
+  events.onmessage = () => {
+    if (!refreshTimer)
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null
+        refresh()
+      }, 220)
+  }
 }
 
 function nav() {
@@ -286,6 +319,10 @@ const actions = {
   },
   keys: keyboardHelp,
   system: () => systemInfo(online),
+  logout: async () => {
+    await request('auth/logout', 'POST')
+    returnToLogin()
+  },
   reload: refresh,
   close: (_, el) => (el.closest('dialog') === drawer ? closeTask() : el.closest('dialog').close()),
   'project-new': () => projectEditor(),
@@ -465,18 +502,9 @@ window.addEventListener('hashchange', () => {
   refresh()
 })
 window.addEventListener('vk-change', refresh)
-const events = new EventSource('/api/stream')
-events.onopen = () => connected(true)
-events.onerror = () => connected(false)
-events.onmessage = () => {
-  if (!refreshTimer)
-    refreshTimer = setTimeout(() => {
-      refreshTimer = null
-      refresh()
-    }, 220)
-}
 setInterval(() => {
   for (const el of $$('[data-time]')) el.textContent = relative(el.dataset.time)
   for (const el of $$('[data-start]')) el.textContent = duration(el.dataset.start)
 }, 1000)
+connect()
 refresh()

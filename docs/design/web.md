@@ -8,6 +8,7 @@
 
 | 流程 | 请求顺序 | 客户端处理 |
 | --- | --- | --- |
+| 登录与退出 | `POST /auth/login`、`GET /auth/session`、`POST /auth/logout` | 登录、退出返回 204。浏览器自动发送会话 Cookie。仅远程用户显示退出入口 |
 | 系统设置 | `GET /settings` 和 `PUT /settings` | 独立于项目。完整保存运行设置，后台通知不覆盖未提交的表单 |
 | 密钥 | `GET /settings/keys`，`PUT` 或 `DELETE /settings/keys/{name}` | 只显示名称、是否已保存和是否有同名环境变量。值只在写入请求中出现 |
 | 版本管理 | `POST /providers/{providerId}/versions`，`POST /providers/{providerId}/install` 或 `POST /providers/{providerId}/install/cancel` | 启动和取消操作返回 202。收到事件流通知后用 `GET /providers` 更新版本、任务状态和日志 |
@@ -75,7 +76,10 @@
 
 ### 兼容和访问
 
-- 现有页面、实时流和下载端点继续共用鉴权和跨站写入限制。远程未配置凭据时返回 403，用户名或密码不符时返回 401，沿用现有文本响应。API 业务错误使用上方 JSON。
+- 本机直连免登录。远程凭据不完整时返回 403。远程未登录时，`GET /` 仅提供登录页，登录成功后重新加载同一地址并保留片段。受保护的接口、实时流和下载未登录时返回 401 和 `login_required`，密码或用户名不符返回 401 和 `invalid_credentials`。两类错误均使用 JSON，不触发浏览器认证弹窗。
+- 每次远程登录生成随机会话标识，服务端在内存里保存。`vk_session` 使用 `Path=/`、`HttpOnly` 和 `SameSite=Lax`，HTTPS 直连或 `X-Forwarded-Proto: https` 时增加 `Secure`。不设置固定有效期。登录与退出沿用跨站写入限制。
+- 退出时撤销当前会话、清除 Cookie，向该会话已有实时流发送 `logout` 事件并关闭连接。服务重启后旧 Cookie 失效。客户端收到退出事件或接口返回 401 时回到登录页，不自动重发写操作。看板登录与代理会话相互独立。
+- 普通断线由浏览器自动重连。代理返回 502 等情况会让[实时流停止重试](https://html.spec.whatwg.org/multipage/server-sent-events.html)。此时页面每隔 3 秒查询一次登录状态，服务恢复后再根据结果恢复连接或返回登录页。
 - 保留 `GET /api/board` 的启动信息及 `version` 用于打包冒烟检查。新看板读取项目资源，旧 `POST /api/tasks/{id}/{action}` 等调度写路径随新界面一起退出。迁入卡片的历史由新任务详情中的 `legacy` 提供。
 - 保留 `POST /api/import`、`POST /api/mcp/test?id=…` 和 `DELETE /api/extensions?id=…` 的现有协议。迁入卡片的旧 `/api/tasks/{id}/files`、`/file?path=…` 和 `/patch` 从旧工作区读取。新执行的成果页展示其信息节点、回复及具名输出，不把共享项目目录下全部文件认作某张卡的成果。
 
