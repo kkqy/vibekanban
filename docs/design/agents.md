@@ -195,7 +195,7 @@ Codex 新建和续接都使用 [`--output-schema`](https://learn.chatgpt.com/doc
 
 ## 并行审查联调
 
-[并行审查样例](examples/parallel-review.json)从任务操作取任务快照和检查要求，主代理输出检查要点。`fork` 拆为测试与审查，两路分别使用项目默认代理和审查变量。成功出口接 `merge.in0` 和 `merge.in1`。汇总节点通过 `plan.session` 继续主代理原对话，显式接入要点、测试结果、审查结论和必要的错误信息，展示总结后可接 `ui.choose.multiple → foreach → task.create`。本例将测试与审查节点的失败出口也接到各自的汇合输入，并把错误文本传给汇总。关闭「运行测试」时「布尔判断」的「假」直接接入 `merge.in0`，汇总收到 `tested=false`，测试结果未提供。
+[并行审查样例](examples/parallel-review.json)从任务操作取任务快照和检查要求，主代理输出检查要点。`fork` 拆为测试与审查，两路分别使用项目默认代理和审查变量。成功出口接 `merge.in0` 和 `merge.in1`。汇总节点通过 `plan.session` 继续主代理原对话，显式接入要点、测试结果、审查结论和必要的错误信息，展示总结后可接 `ui.choose.multiple → foreach → task.create`。本例将测试与审查节点的失败出口也接到各自的汇合输入，并把错误文本传给汇总。关闭「运行测试」时「判断」的「假」直接接入 `merge.in0`，汇总收到 `tested=false`，测试结果未提供。
 
 | 模拟返回或决定 | 可核对的步骤 |
 | --- | --- |

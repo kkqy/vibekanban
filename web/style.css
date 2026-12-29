@@ -292,14 +292,12 @@ input::file-selector-button { margin-right:12px; border:1px solid var(--edge); p
 .answer-prompt { white-space:pre-wrap; overflow-wrap:anywhere }
 .answer-actions { display:flex; flex-wrap:wrap; gap:10px }
 .answer-actions button { max-width:100%; white-space:normal; overflow-wrap:anywhere }
-.route-entry { display:flex; gap:10px; align-items:flex-end }
+.route-rows { counter-reset:row }
+.route-entry { display:flex; gap:10px; align-items:flex-end; counter-increment:row }
 .route-entry .field { flex:1; min-width:0 }
 .route-entry .icon-btn { margin-bottom:4px }
-.field-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr)); gap:10px }
-.condition-rows,.route-rows { counter-reset:row }
-.condition-entry,.route-entry { counter-increment:row }
-.condition-entry b::after { content:" " counter(row) }
 .route-entry::before { content:counter(row); font:12px/42px var(--mono); color:var(--muted) }
+.field-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr)); gap:10px }
 .two-col { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:15px }
 .check-line,.choice,.preview-item,.addon summary { display:flex; align-items:center; gap:9px; color:var(--second); font-size:14px; cursor:pointer; min-height:26px; overflow-wrap:anywhere }
 .check-line:hover,.choice:hover,.addon summary:hover { color:var(--primary) }

@@ -40,13 +40,6 @@ func (n Node) Choice(c Catalog, v any) string {
 	return "other"
 }
 
-type Condition struct {
-	ID   string   `json:"id"`
-	Type string   `json:"type"`
-	Path []string `json:"path"`
-	Op   string   `json:"op"`
-}
-
 func validComparison(typ, op string) bool {
 	return hasOption(equalityOps, op) ||
 		hasOption(orderTypes, typ) && hasOption(orderOps, op) ||
@@ -95,34 +88,4 @@ func matches(op string, a, b any) bool {
 		return strings.HasSuffix(Text(a), Text(b))
 	}
 	return false
-}
-
-// 判断和筛选共用同一组条件。筛选的左值来自当前元素，判断的左值来自对应输入。
-func (n Node) condition(in Values, item any, conditions []Condition) (bool, error) {
-	one := n.Str("logic") == "any"
-	for i, c := range conditions {
-		x := item
-		if n.Kind == "branch" {
-			x = in[c.ID+".left"]
-		}
-		y := in[c.ID+".right"]
-		if x == nil || y == nil {
-			return false, fmt.Errorf("第 %d 个条件缺少输入", i+1)
-		}
-		if matches(c.Op, ReadPath(x, c.Path), y) == one {
-			return one, nil
-		}
-	}
-	return !one, nil
-}
-
-func (n Node) Decide(in Values) (bool, error) {
-	if n.Kind == "branch" {
-		return n.condition(in, nil, Decode[[]Condition](n.Config["conditions"]))
-	}
-	v, ok := in["condition"].(bool)
-	if !ok {
-		return false, fmt.Errorf("未提供判断条件")
-	}
-	return v, nil
 }

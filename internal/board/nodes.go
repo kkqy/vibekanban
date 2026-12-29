@@ -297,10 +297,10 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		out["eventId"] = d.EventID
 	case "switch":
 		exit = n.Choice(p.Catalog, in["key"])
-	case "branch.bool", "branch":
-		flag, err := n.Decide(in)
-		if err != nil {
-			return err
+	case "branch":
+		flag, ok := in["condition"].(bool)
+		if !ok {
+			return errors.New("未提供判断条件")
 		}
 		exit = "no"
 		if flag {

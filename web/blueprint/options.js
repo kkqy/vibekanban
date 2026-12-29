@@ -44,8 +44,8 @@ export const options = (names, current) =>
   Object.entries(names)
     .map(([v, l]) => option(v, l, current))
     .join('')
-export function operators(type, current) {
-  return nodeDefinition('branch').configSchema.op
+function operators(ops, type, current) {
+  return ops
     .filter(({ value: v }) => {
       if (type === 'text' || v === 'eq' || v === 'ne') return true
       return ['int', 'decimal'].includes(type) && ['lt', 'le', 'gt', 'ge'].includes(v)
@@ -151,88 +151,32 @@ export function routeEditor(el, kind, c) {
 
 export const sortable = (t) => ['text', 'bool', 'int', 'decimal'].includes(t) || t.startsWith('enum:')
 
-function fieldOptions(type, current, mode) {
-  const all = [{ path: [], name: '整个值', type }, ...properties(type)]
-  return all
-    .filter((f) => {
-      if (mode === 'project') return f.path.length > 0
-      if (mode === 'sort') return sortable(f.type)
-      return true
-    })
-    .map((f) => option(JSON.stringify(f.path), f.name + ' ' + typeName(f.type), JSON.stringify(current)))
-    .join('')
-}
-
-// 判断使用每行的左值输入，筛选和查找使用当前元素。右侧比较值都可以再连线。
-export function predicateEditor(host, kind, c) {
-  const branch = kind === 'branch'
-  host.innerHTML =
-    (branch ? '' : select('itemType', '元素类型', typeChoices(c.itemType, false))) +
-    select('logic', '组合条件', fixedOptions(kind, 'logic', c.logic)) +
-    '<div class="condition-rows stack"></div>' +
-    button('add-condition', '添加条件', 'plus', 'btn compact') +
-    '<small>在节点上填写比较值或连接数据。判断范围时可以组合上下限两个条件。</small>'
-  const element = host.querySelector('[name=itemType]')
-  const rows = host.querySelector('.condition-rows')
-  function append(test = {}) {
-    const row = document.createElement('div')
-    row.className = 'condition-entry subfields stack'
-    row.dataset.id = test.id || uid()
-    row.innerHTML =
-      `<div class="row spread"><b>条件</b>${iconButton('delete-condition', '移除条件', 'close')}</div>` +
-      (branch ? select('left', '左值类型', typeChoices(test.type || 'text')) : '') +
-      '<div class="two-col">' +
-      select('path', '比较字段', '') +
-      select('op', '比较方式', '') +
-      '</div>'
-    const type = row.querySelector('[name=left]') || element
-    const path = row.querySelector('[name=path]')
-    const op = row.querySelector('[name=op]')
-    path.onchange = () => {
-      const field = properties(type.value).find((f) => JSON.stringify(f.path) === path.value)
-      op.innerHTML = operators(field?.type || type.value, op.value || test.op)
-    }
-    row.refresh = () => {
-      path.innerHTML = fieldOptions(type.value, test.path)
-      path.onchange()
-    }
-    if (branch) type.onchange = row.refresh
-    row.querySelector('button').onclick = () => row.remove()
-    rows.append(row)
-    row.refresh()
-  }
-  host.querySelector('[data-do=add-condition]').onclick = () => append()
-  c.conditions.forEach(append)
-  if (element) element.onchange = () => {
-    for (const row of rows.children) row.refresh()
-  }
-  host.read = () => {
-    if (!rows.childElementCount) throw Error('请添加条件')
-    return {
-      ...(element ? { itemType: element.value } : {}),
-      logic: host.querySelector('[name=logic]').value,
-      conditions: [...rows.children].map((row) => ({
-        id: row.dataset.id,
-        ...(branch ? { type: row.querySelector('[name=left]').value } : {}),
-        path: JSON.parse(row.querySelector('[name=path]').value),
-        op: row.querySelector('[name=op]').value,
-      })),
-    }
-  }
-}
-
 export function arrayPropertyEditor(el, kind, c) {
   const mode = kind.slice(6)
+  const ops = nodeDefinition(kind).configSchema.op
   el.innerHTML =
     select('itemType', '元素类型', typeChoices(c.itemType, false)) +
     select('path', mode === 'project' ? '提取属性' : mode === 'sort' ? '排序依据' : '比较依据', '') +
+    (ops ? select('op', '比较方式', '') : '') +
     (mode === 'sort'
       ? select('order', '顺序', options({ asc: '升序', desc: '降序' }, c.descending ? 'desc' : 'asc'))
       : '')
   const type = el.querySelector('[name=itemType]')
   const path = el.querySelector('[name=path]')
+  const op = el.querySelector('[name=op]')
   type.onchange = () => {
-    path.innerHTML = fieldOptions(type.value, c.path, mode)
+    let fields = properties(type.value)
+    if (mode !== 'project') fields.unshift({ path: [], name: '整个值', type: type.value })
+    if (mode === 'sort') fields = fields.filter((f) => sortable(f.type))
+    path.innerHTML = fields
+      .map((f) => option(JSON.stringify(f.path), f.name + ' ' + typeName(f.type), JSON.stringify(c.path)))
+      .join('')
+    if (op) {
+      path.onchange = () => {
+        op.innerHTML = operators(ops, fields[path.selectedIndex].type, op.value || c.op)
+      }
+      path.onchange()
+    }
   }
   if (mode === 'project') {
     for (const opt of [...type.options]) if (!properties(opt.value).length) opt.remove()
@@ -243,6 +187,7 @@ export function arrayPropertyEditor(el, kind, c) {
     return {
       itemType: type.value,
       path: JSON.parse(path.value),
+      ...(op ? { op: op.value } : {}),
       ...(mode === 'sort' ? { descending: el.querySelector('[name=order]').value === 'desc' } : {}),
     }
   }

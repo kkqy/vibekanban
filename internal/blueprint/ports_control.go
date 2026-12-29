@@ -6,30 +6,6 @@ import (
 	"strings"
 )
 
-func (p *portBuilder) conditionPins(c Catalog, conditions []Condition) error {
-	if len(conditions) == 0 {
-		return fmt.Errorf("请至少添加一个条件")
-	}
-	n := p.node
-	item := n.Str("itemType")
-	for i, test := range conditions {
-		origin := item
-		if n.Kind == "branch" {
-			origin = test.Type
-			p.input(test.ID+".left", fmt.Sprintf("条件 %d 左值", i+1), origin)
-		}
-		t, e := c.FieldType(origin, test.Path, false)
-		if e != nil {
-			return e
-		}
-		if test.ID == "" || !validComparison(t, test.Op) {
-			return fmt.Errorf("请检查第 %d 个条件的字段及比较方式", i+1)
-		}
-		p.input(test.ID+".right", fmt.Sprintf("条件 %d 比较值", i+1), t)
-	}
-	return nil
-}
-
 func (p *portBuilder) control(c Catalog) error {
 	n := p.node
 	typ := n.Str("type")
@@ -84,14 +60,13 @@ func (p *portBuilder) control(c Catalog) error {
 			p.input("other", "其他", typ)
 			p.value(typ)
 		}
-	case "branch.bool", "branch":
+	case "branch":
+		if len(n.Config) != 0 {
+			return fmt.Errorf("判断只接收一个逻辑值，请把比较或逻辑运算的结果接到「条件」")
+		}
 		p.action()
 		p.failure = "失败"
-		if n.Kind == "branch.bool" {
-			p.input("condition", "条件", "bool")
-		} else if err := p.conditionPins(c, Decode[[]Condition](n.Config["conditions"])); err != nil {
-			return err
-		}
+		p.input("condition", "条件", "bool")
 		p.exec("out", "yes", "真")
 		p.exec("out", "no", "假")
 	case "fork":

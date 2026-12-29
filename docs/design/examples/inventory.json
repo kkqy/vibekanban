@@ -4,7 +4,7 @@
   "nodes": [
     {"id":"event","kind":"event.operation.project","at":[0,0],"config":{"operationId":"inventory"}},
     {"id":"hasDoc","kind":"provided","label":"选了项目文档","at":[266,213],"config":{"type":"document"}},
-    {"id":"choose","kind":"branch.bool","label":"使用项目文档","at":[526,0]},
+    {"id":"choose","kind":"branch","label":"使用项目文档","at":[526,0]},
     {"id":"read","kind":"document.read","at":[874,-200]},
     {"id":"doc","kind":"file.read","at":[900,283]},
     {"id":"source","kind":"select","label":"需求正文","at":[1200,164],"config":{"type":"text"}},
@@ -30,14 +30,14 @@
       "expand":[{"id":"title","port":"item","path":["title"]},{"id":"content","port":"item","path":["content"]}]
     },
     {"id":"doneCard","kind":"task.create","at":[2200,0],"inputs":{"status":{"default":"done"}}},
-    {"id":"linkDone","kind":"branch.bool","label":"关联需求文档","at":[2530,0]},
+    {"id":"linkDone","kind":"branch","label":"关联需求文档","at":[2530,0]},
     {"id":"doneSource","kind":"task.document.link","at":[2860,0]},
     {
       "id":"todoItems","kind":"foreach","at":[1870,365],"config":{"itemType":"struct:suggestion"},
       "expand":[{"id":"title","port":"item","path":["title"]},{"id":"content","port":"item","path":["content"]}]
     },
     {"id":"todoCard","kind":"task.create","at":[2200,365],"inputs":{"status":{"default":"todo"}}},
-    {"id":"linkTodo","kind":"branch.bool","label":"关联需求文档","at":[2530,365]},
+    {"id":"linkTodo","kind":"branch","label":"关联需求文档","at":[2530,365]},
     {"id":"todoSource","kind":"task.document.link","at":[2860,365]}
   ],
   "edges": [

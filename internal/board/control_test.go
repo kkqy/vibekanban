@@ -10,6 +10,33 @@ import (
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
+func TestBranchUsesBooleanResultAndFailsWithoutInput(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	pr := sampleProject(t, b)
+	op, _ := operationGraph(t, b, pr.ID, "组合条件", `{"format":1,"nodes":[
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
+ {"id":"either","kind":"or","inputs":{"left":{"default":false},"right":{"default":true}}},
+ {"id":"inverse","kind":"not"},
+ {"id":"first","kind":"branch"},
+ {"id":"second","kind":"branch"},
+ {"id":"missing","kind":"branch"},
+ {"id":"end","kind":"end"}],
+ "edges":[
+ {"kind":"data","from":["either","value"],"to":["first","condition"]},
+ {"kind":"data","from":["either","value"],"to":["inverse","value"]},
+ {"kind":"data","from":["inverse","value"],"to":["second","condition"]},
+ {"kind":"exec","from":["e","next"],"to":["first","in"]},
+ {"kind":"exec","from":["first","yes"],"to":["second","in"]},
+ {"kind":"exec","from":["second","no"],"to":["missing","in"]},
+ {"kind":"exec","from":["missing","fail"],"to":["end","in"]}]}`)
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
+	waitRun(t, b, id, "completed")
+	exits := must(collect(b.db, "SELECT exit_port FROM steps WHERE run_id=? AND node_id IN ('first','second','missing') ORDER BY id", scanString, id))
+	if !slices.Equal(exits, []string{"yes", "no", "fail"}) {
+		t.Fatal("判断应区分真、假和未提供条件", exits)
+	}
+}
+
 func TestNestedLoopsEvaluateWhileAgainAndBreakOnlyInner(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	p := sampleProject(t, b)

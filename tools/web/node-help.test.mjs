@@ -17,7 +17,7 @@ test('各事件名称、节点标识和多词查询能命中对应说明，名�
   const index = nodeIndex([
     topic('session.agent', '获取会话代理', '代理和工具'),
     ...events.map(([key, name]) => topic('event.' + key, name, '事件入口')),
-    topic('branch', '条件判断', '控制流程'),
+    topic('branch', '判断', '控制流程'),
     topic('equals', '相等', '比较和选择'),
     topic('compare.ne', '不相等', '比较和选择'),
     topic('agent.call', '调用 Agent', '代理和工具'),

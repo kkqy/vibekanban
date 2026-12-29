@@ -29,7 +29,6 @@ export function pinColor(pin) {
 
 const controls = [
   'branch',
-  'branch.bool',
   'switch',
   'fork',
   'join',
@@ -133,7 +132,6 @@ const icons = {
   'array.count': 'list',
   'array.at': 'target',
   branch: 'branch',
-  'branch.bool': 'branch',
   fork: 'network',
   join: 'git',
   foreach: 'refresh',
@@ -221,11 +219,16 @@ function caption(s, n) {
       const value = (conf.path || []).reduce((value, key) => value?.[key], live ? live.value : v.initial)
       return (live ? '当前值' : '初始值') + ' ' + summary(type, value, s.catalog)
     }
-    case 'field': {
-      const field = properties(conf.of, false, s.catalog).find(
+    case 'field':
+    case 'array.find':
+    case 'array.findIndex':
+    case 'array.filter': {
+      const field = properties(conf.of || conf.itemType, false, s.catalog).find(
         (p) => JSON.stringify(p.path) === JSON.stringify(conf.path)
       )
-      return [typeName(conf.of, s.catalog), field?.name].filter(Boolean).join(' ')
+      if (n.kind === 'field') return [typeName(conf.of, s.catalog), field?.name].filter(Boolean).join(' ')
+      const op = nodeDefinition(n.kind).configSchema.op.find((o) => o.value === conf.op)
+      return [field?.name || '整个值', op?.label, '比较值'].join('')
     }
     case 'and':
     case 'or':
@@ -253,11 +256,6 @@ function caption(s, n) {
       return conf.open ? '初始打开' : '初始关闭'
     case 'ui.show':
       return conf.format === 'plain' ? '纯文本' : 'Markdown'
-    case 'array.find':
-    case 'array.findIndex':
-    case 'array.filter':
-    case 'branch':
-      return (conf.logic === 'any' ? '任意满足' : '全部满足') + ' ' + (conf.conditions?.length || 0) + ' 项'
     case 'array.sort':
       return conf.descending ? '降序' : '升序'
     case 'agent.call': {

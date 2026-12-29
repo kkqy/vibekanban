@@ -31,7 +31,7 @@
       }
     },
     {"id":"split","kind":"fork","at":[680,0],"config":{"outputs":["testing","reviewing"]}},
-    {"id":"testEnabled","kind":"branch.bool","at":[960,0]},
+    {"id":"testEnabled","kind":"branch","at":[960,0]},
     {
       "id": "test",
       "kind": "agent.call",

@@ -14,12 +14,11 @@ type ConfigSchema map[string][]ConfigOption
 var noOptions = ConfigSchema{}
 
 var (
-	numberTypes    = []ConfigOption{{"int", "整数"}, {"decimal", "小数"}}
-	orderTypes     = slices.Concat([]ConfigOption{{"text", "文本"}}, numberTypes)
-	equalityOps    = []ConfigOption{{"eq", "等于"}, {"ne", "不等于"}}
-	orderOps       = []ConfigOption{{"lt", "小于"}, {"le", "小于等于"}, {"gt", "大于"}, {"ge", "大于等于"}}
-	textOps        = []ConfigOption{{"contains", "包含"}, {"starts", "开头是"}, {"ends", "结尾是"}}
-	conditionLogic = []ConfigOption{{"all", "全部满足"}, {"any", "满足任意一个"}}
+	numberTypes = []ConfigOption{{"int", "整数"}, {"decimal", "小数"}}
+	orderTypes  = slices.Concat([]ConfigOption{{"text", "文本"}}, numberTypes)
+	equalityOps = []ConfigOption{{"eq", "等于"}, {"ne", "不等于"}}
+	orderOps    = []ConfigOption{{"lt", "小于"}, {"le", "小于等于"}, {"gt", "大于"}, {"ge", "大于等于"}}
+	textOps     = []ConfigOption{{"contains", "包含"}, {"starts", "开头是"}, {"ends", "结尾是"}}
 )
 
 func hasOption(options []ConfigOption, value string) bool {
@@ -37,11 +36,11 @@ func eventFilters(typ, suffix string) []ConfigOption {
 
 var nodeOptions = func() map[string]ConfigSchema {
 	options := map[string]ConfigSchema{
-		"branch":          {"logic": conditionLogic, "op": slices.Concat(equalityOps, orderOps, textOps)},
-		"array.filter":    {"logic": conditionLogic},
-		"array.find":      {"logic": conditionLogic},
-		"array.findIndex": {"logic": conditionLogic},
-		"ui.show":         {"format": {{"markdown", "Markdown"}, {"plain", "纯文本"}}},
+		"ui.show": {"format": {{"markdown", "Markdown"}, {"plain", "纯文本"}}},
+	}
+	comparisonOps := slices.Concat(equalityOps, orderOps, textOps)
+	for _, kind := range []string{"array.filter", "array.find", "array.findIndex"} {
+		options[kind] = ConfigSchema{"op": comparisonOps}
 	}
 	for _, kind := range []string{"between", "random", "math.add", "math.sub", "math.mul", "math.div", "math.mod", "math.pow", "math.min", "math.max", "math.abs"} {
 		options[kind] = ConfigSchema{"type": numberTypes}

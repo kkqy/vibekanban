@@ -20,9 +20,10 @@
       "template":[{"text":"在独立会话中只读审查实际代码和测试覆盖。不要修改文件。只有实现符合需求并且验证证据充分才通过。发现未完成、仅给出计划或仍在提问时不通过，列出具体问题和修复建议。\n需求\n"},{"input":"card","path":["title"]},{"text":"\n"},{"input":"card","path":["content"]},{"text":"\n测试输出\n"},{"input":"log"},{"text":"\n标准错误\n"},{"input":"stderr"}],
       "outputs":[{"id":"passed","name":"是否通过","type":"bool","description":"实现和验收证据都符合需求"},{"id":"report","name":"审查意见","type":"text","description":"验收依据或具体修复建议"}]
     }},
-    {"id":"accept","kind":"branch.bool","label":"审查通过","at":[2320,0]},
+    {"id":"accept","kind":"branch","label":"审查通过","at":[2320,0]},
     {"id":"done","kind":"task.status","label":"验收完成","at":[2720,0],"inputs":{"status":{"default":"done"}}},
-    {"id":"allow","kind":"branch","label":"还有修复次数","at":[2320,530],"config":{"conditions":[{"id":"round","type":"int","op":"lt"}]}},
+    {"id":"belowLimit","kind":"compare.lt","at":[1910,568],"config":{"type":"int"}},
+    {"id":"allow","kind":"branch","label":"还有修复次数","at":[2320,530]},
     {"id":"fix","kind":"session.continue","label":"在开发会话中修复","at":[2720,530],"config":{
       "args":[
         {"id":"code","name":"退出码","type":"int","rule":{"optional":true}},
@@ -71,8 +72,9 @@
     {"kind":"data","from":["begin","task"],"to":["done","task"]},
     {"kind":"data","from":["begin","task"],"to":["rollback","task"]},
     {"kind":"data","from":["limit","value"],"to":["round","end"]},
-    {"kind":"data","from":["limit","value"],"to":["allow","round.right"]},
-    {"kind":"data","from":["round","index"],"to":["allow","round.left"]},
+    {"kind":"data","from":["round","index"],"to":["belowLimit","left"]},
+    {"kind":"data","from":["limit","value"],"to":["belowLimit","right"]},
+    {"kind":"data","from":["belowLimit","value"],"to":["allow","condition"]},
     {"kind":"data","from":["test","stdout"],"to":["review","log"]},
     {"kind":"data","from":["test","stderr"],"to":["review","stderr"]},
     {"kind":"data","from":["limit","value"],"to":["exhausted","attempts"]},

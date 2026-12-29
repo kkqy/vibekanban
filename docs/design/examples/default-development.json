@@ -2,20 +2,25 @@
   "format": 1,
   "variables": [],
   "nodes": [
-    {"id":"added","kind":"event.task.added","at":[0,0]},
     {
-      "id":"accept","kind":"branch","label":"用户新增的未完成任务","at":[250,0],
-      "config":{"logic":"all","conditions":[
-        {"id":"origin","type":"enum:source","op":"eq"},
-        {"id":"state","type":"task","path":["status"],"op":"eq"}
-      ]},
-      "inputs":{"origin.right":{"default":"user"},"state.right":{"default":"todo"}}
+      "id":"added","kind":"event.task.added","at":[0,0],
+      "expand":[{"id":"status","port":"after","path":["status"]}]
     },
-    {"id":"begin","kind":"task.status","at":[545,0],"inputs":{"status":{"default":"doing"}}},
+    {
+      "id":"origin","kind":"equals","label":"来源是用户","at":[240,190],
+      "config":{"type":"enum:source"},"inputs":{"right":{"default":"user"}}
+    },
+    {
+      "id":"state","kind":"equals","label":"状态为未完成","at":[240,370],
+      "config":{"type":"enum:status"},"inputs":{"right":{"default":"todo"}}
+    },
+    {"id":"eligible","kind":"and","at":[500,264]},
+    {"id":"accept","kind":"branch","label":"是否开始开发","at":[760,0]},
+    {"id":"begin","kind":"task.status","at":[1045,0],"inputs":{"status":{"default":"doing"}}},
     {
       "id": "work",
       "kind": "agent.call",
-      "at": [845,0],
+      "at": [1345,0],
       "config": {
         "args": [{"id":"card","name":"任务","type":"task","rule":{"optional":true}}],
         "template": [
@@ -31,13 +36,13 @@
       }
     },
     {
-      "id":"result","kind":"select","label":"按完成情况选择任务状态","at":[1145,265],
+      "id":"result","kind":"select","label":"按完成情况选择任务状态","at":[1645,265],
       "config":{"type":"enum:status"},"inputs":{"yes":{"default":"done"},"no":{"default":"todo"}}
     },
-    {"id":"finish","kind":"task.status","at":[1440,0]},
-    {"id":"rollback","kind":"task.status","at":[1440,510],"inputs":{"status":{"default":"todo"}}},
-    {"id":"show","kind":"ui.show","at":[1740,0]},
-    {"id":"error","kind":"ui.show","at":[1740,510]}
+    {"id":"finish","kind":"task.status","at":[1940,0]},
+    {"id":"rollback","kind":"task.status","at":[1940,510],"inputs":{"status":{"default":"todo"}}},
+    {"id":"show","kind":"ui.show","at":[2240,0]},
+    {"id":"error","kind":"ui.show","at":[2240,510]}
   ],
   "edges": [
     {"kind":"exec","from":["added","next"],"to":["accept","in"]},
@@ -47,8 +52,11 @@
     {"kind":"exec","from":["work","fail"],"to":["rollback","in"]},
     {"kind":"exec","from":["finish","next"],"to":["show","in"]},
     {"kind":"exec","from":["rollback","next"],"to":["error","in"]},
-    {"kind":"data","from":["added","source"],"to":["accept","origin.left"]},
-    {"kind":"data","from":["added","after"],"to":["accept","state.left"]},
+    {"kind":"data","from":["added","source"],"to":["origin","left"]},
+    {"kind":"data","from":["added","status"],"to":["state","left"]},
+    {"kind":"data","from":["origin","value"],"to":["eligible","left"]},
+    {"kind":"data","from":["state","value"],"to":["eligible","right"]},
+    {"kind":"data","from":["eligible","value"],"to":["accept","condition"]},
     {"kind":"data","from":["added","after"],"to":["begin","task"]},
     {"kind":"data","from":["begin","task"],"to":["work","card"]},
     {"kind":"data","from":["work","complete"],"to":["result","condition"]},

@@ -21,10 +21,7 @@ type nodeEntry struct {
 }
 
 func taskArrayPredicate() Values {
-	return Values{
-		"itemType": "task", "logic": "all",
-		"conditions": []Values{{"id": "match", "path": []string{"status"}, "op": "eq"}},
-	}
+	return Values{"itemType": "task", "path": []string{"status"}, "op": "eq"}
 }
 
 // 声明顺序即菜单顺序。绑定当前项目、变量或拖线引脚的值由编辑器生成。
@@ -88,8 +85,7 @@ var nodeGroups = []struct {
 		{"debug.error", "主动报错", nil},
 	}},
 	{"控制流程", "action", false, []nodeEntry{
-		{"branch.bool", "布尔判断", nil},
-		{"branch", "条件判断", Values{"logic": "all", "conditions": []Values{{"id": "first", "type": "text", "op": "eq"}}}},
+		{"branch", "判断", nil},
 		{"switch", "多路分支", Values{"keyType": "enum:status"}},
 		{"fork", "并发", Values{"outputs": []string{"a", "b"}}},
 		{"join", "WaitGroup 汇合", Values{"count": 2}},

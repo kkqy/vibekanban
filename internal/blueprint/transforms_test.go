@@ -76,27 +76,31 @@ func TestStructProjectionConversionAndTemplate(t *testing.T) {
 	}
 }
 
-func TestArrayConditionsAndStableResults(t *testing.T) {
+func TestArrayComparisonAndStableResults(t *testing.T) {
 	a := Values{"name": "订单一", "score": float64(0)}
 	b := Values{"name": "报告", "score": float64(1)}
 	c := Values{"name": "订单二", "score": float64(1)}
 	items := []any{a, b, c, a}
-	in := Values{"items": items, "name.right": "订单", "score.right": float64(1)}
-	config := Values{"logic": "all", "conditions": []Condition{{ID: "name", Path: []string{"name"}, Op: "contains"}, {ID: "score", Path: []string{"score"}, Op: "ge"}}}
-	eval := func(kind string, config Values, want any) {
+	in := Values{"items": items, "value": float64(1)}
+	config := Values{"path": []string{"score"}, "op": "ge"}
+	eval := func(kind string, config Values, want any) any {
 		t.Helper()
 		got, err := arrays(Node{Kind: "array." + kind, Config: config}, in)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s 得到 %v，期望 %v，错误 %v", kind, got, want, err)
 		}
+		return got
 	}
+	filtered := eval("filter", config, []any{b, c})
+	eval("find", config, b)
+	eval("findIndex", config, float64(1))
+	config = Values{"path": []string{"name"}, "op": "contains"}
+	in["value"] = "订单"
+	in["items"] = filtered
 	eval("filter", config, []any{c})
-	eval("find", config, c)
-	eval("findIndex", config, float64(2))
-	config["logic"] = "any"
-	eval("filter", config, items)
-	in["name.right"] = "不存在"
-	in["score.right"] = float64(3)
+	in["items"] = items
+	eval("filter", config, []any{a, c, a})
+	in["value"] = "不存在"
 	eval("find", config, nil)
 	eval("findIndex", config, float64(-1))
 	in["index"], in["value"] = float64(0), a

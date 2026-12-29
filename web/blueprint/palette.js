@@ -131,11 +131,8 @@ export function palette(s, bound) {
       case 'array.filter':
       case 'array.find':
         if (kind === 'array.findIndex' && pin?.direction === 'in') config.itemType = menu.preset.itemType
-        if (config.itemType !== 'task') config.conditions = config.conditions.map(c => ({ ...c, path: [] }))
-        break
-      case 'branch':
-        if (pin?.direction === 'out' && pin.type)
-          config.conditions = config.conditions.map(c => ({ ...c, type, path: [] }))
+        if (config.itemType !== menu.preset.itemType || (pin?.direction === 'out' && pin.type === config.itemType))
+          config.path = []
         break
       case 'array.sort':
       case 'array.project': {
@@ -196,11 +193,14 @@ function bindSearch(box, items, add) {
     if (tabs) tabs.hidden = !!term
     for (const group of box.querySelectorAll('details')) {
       const buttons = [...group.querySelectorAll('button')]
-      for (const btn of buttons)
+      for (const btn of buttons) {
+        const { kind } = items[btn.dataset.index]
         btn.hidden =
           !btn.textContent.toLowerCase().includes(term) &&
-          !items[btn.dataset.index].kind.toLowerCase().includes(term) &&
+          !kind.toLowerCase().includes(term) &&
+          !(kind === 'not' && term === '取非') &&
           !group.querySelector('summary').textContent.includes(term)
+      }
       group.hidden = !term && current ? current !== group.dataset.kind : !buttons.some((b) => !b.hidden)
       if (term) group.open = true
     }

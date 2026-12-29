@@ -2345,15 +2345,6 @@ components:
         path: {"type": "array", "items": {"type": "string"}}
         value: {"type": ["string", "number", "boolean", "object", "array"]}
       additionalProperties: false
-    NodeCondition:
-      type: object
-      required: ["id", "op"]
-      properties:
-        id: {"type": "string", "minLength": 1}
-        type: {"type": "string", "description": "条件判断的左值类型。数组条件直接使用元素类型。"}
-        path: {"type": "array", "items": {"type": "string"}, "description": "留空时比较整个值。"}
-        op: {"enum": ["eq", "ne", "lt", "le", "gt", "ge", "contains", "starts", "ends"]}
-      additionalProperties: false
     Node:
       type: object
       required: ["id", "kind", "at"]
@@ -2517,7 +2508,13 @@ components:
                   count: {"type": "integer", "minimum": 1}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"enum": ["branch.bool", "end", "ui.diff.text", "ui.diff.patch", "file.search.name", "file.search.content", "git.diff.working", "git.diff.staged", "git.diff.versions", "math.round", "math.floor", "math.ceil", "math.trunc", "text.starts", "text.ends"]}}}
+          if: {"properties": {"kind": {"const": "branch"}}}
+          then:
+            properties:
+              config: {"type": "object", "maxProperties": 0}
+              inputs: {"propertyNames": {"const": "condition"}, "description": "唯一的条件输入为逻辑值。多个比较结果先用并且、或者、取反组合。"}
+        -
+          if: {"properties": {"kind": {"enum": ["end", "ui.diff.text", "ui.diff.patch", "file.search.name", "file.search.content", "git.diff.working", "git.diff.staged", "git.diff.versions", "math.round", "math.floor", "math.ceil", "math.trunc", "text.starts", "text.ends"]}}}
           then: {"properties": {"config": {"type": "object", "maxProperties": 0}}}
         -
           if: {"properties": {"kind": {"enum": ["math.add", "math.sub", "math.mul", "math.div", "math.mod", "math.pow", "math.min", "math.max", "math.abs", "random", "between"]}}}
@@ -2538,29 +2535,18 @@ components:
             properties:
               config: {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}}, "additionalProperties": false}
         -
-          if: {"properties": {"kind": {"const": "branch"}}}
-          then:
-            required: ["config"]
-            properties:
-              config:
-                type: object
-                required: ["conditions"]
-                properties:
-                  logic: {"enum": ["all", "any"], "default": "all"}
-                  conditions: {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/NodeCondition", "required": ["type"]}}
-                additionalProperties: false
-        -
           if: {"properties": {"kind": {"enum": ["array.filter", "array.find", "array.findIndex"]}}}
           then:
             required: ["config"]
             properties:
+              inputs: {"propertyNames": {"enum": ["items", "value"]}}
               config:
                 type: object
-                required: ["itemType", "conditions"]
+                required: ["itemType", "op"]
                 properties:
                   itemType: {"type": "string"}
-                  logic: {"enum": ["all", "any"], "default": "all"}
-                  conditions: {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/NodeCondition"}}
+                  path: {"type": "array", "items": {"type": "string"}, "description": "要比较的属性，留空时比较整个元素。"}
+                  op: {"enum": ["eq", "ne", "lt", "le", "gt", "ge", "contains", "starts", "ends"], "description": "对每个元素执行一次比较，比较值由 value 引脚提供。"}
                 additionalProperties: false
         -
           if: {"properties": {"kind": {"const": "array.remove"}}}

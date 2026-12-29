@@ -30,7 +30,7 @@
 
 [节点目录](../../internal/blueprint/library.go)集中定义种类、名称、菜单分组、排列和静态初值。`GET /nodes` 仍按 `kind` 排列，编辑器按 `menu.order` 展示。菜单的 `style` 用于区分流程和数据分组，同一组可以包含不同执行类别的节点。
 
-当前目录有 17 个分组、162 种节点。每种行为使用独立的 `kind`，例如 `math.add` 固定接收两个数，`math.round` 只接收一个小数。组合由画布生成，另有一篇帮助。使用已移除节点类型的旧图不会自动迁移。
+当前目录有 17 个分组、161 种节点。每种行为使用独立的 `kind`，例如 `math.add` 固定接收两个数，`math.round` 只接收一个小数。组合由画布生成，另有一篇帮助。使用已移除节点类型或旧版条件组配置的图不兼容，不会自动迁移。
 
 [创建菜单](../../web/blueprint/palette.js)根据当前项目的操作、命令、代理配置、类型和图中变量展开选项。拖线时结合引脚类型和方向调整初值，再通过项目的 `ports` 接口筛选可连接的引脚。只把选定的 `kind` 和具体 `config` 写入新节点。编辑已有节点或回放历史版本时沿用图中的配置和对应目录快照，不重新套用菜单初值。
 
@@ -87,7 +87,7 @@
 | 函数 `math.abs` | `value` 接收整数或小数，绝对值输出保持同一类型 |
 | 函数 `math.round`、`math.floor`、`math.ceil`、`math.trunc` | 均接收 `value:decimal`，分别四舍五入、向下取整、向上取整、截去小数，输出 `value:int` |
 | 函数 `convert` | 按 `of` 与 `type` 指定源和目标类型。无法转换时报告出错的字段或数组项 |
-| 函数 `array.filter`、`array.find`、`array.findIndex` | 对 `items:T[]` 应用条件组。依次对应所有匹配项 `T[]`、首个匹配项 `T`、首个匹配下标 `int`。未找到时分别返回空数组、未提供、`-1` |
+| 函数 `array.filter`、`array.find`、`array.findIndex` | 将 `items:T[]` 中每项的完整值或指定字段与输入 `value` 做一次比较。依次对应所有匹配项 `T[]`、首个匹配项 `T`、首个匹配下标 `int`。未找到时分别返回空数组、未提供、`-1` |
 | 函数 `array.remove`、`array.removeAt` | 前者按 `value` 移除所有匹配项，可指定比较属性。后者按零基 `index` 移除一项。均输出 `value:T[]` |
 | 函数 `array.at`、`array.count` | 从 `items:T[]` 取零基下标 `index` 对应的元素或求数组长度。取项越界时报告下标 |
 | 创建任务 `task.create` | 取 `title, content, status`，内容默认空，初始状态默认 `todo`，输出新建的 `task` |
@@ -103,8 +103,7 @@
 | 触发文档操作 `operation.emit.document` | 绑定文档操作，除参数外接入目标 `document`，输出 `eventId:text` |
 | 写入变量 `variable.set` | 按 `variableId` 选定变量，以同类型的 `value` 替换整值，输出写入后的 `value` |
 | 写入变量属性 `variable.setField` | 按 `variableId` 和非空 `path` 选定可写属性，接收该属性类型的 `value`，输出完整变量 |
-| 布尔判断 `branch.bool` | 接收 `condition:bool`，按真假走 `yes/no` |
-| 条件判断 `branch` | 接收条件组生成的左值和比较值，按组合结果走 `yes/no` |
+| 判断 `branch` | 唯一数据输入为 `condition:bool`。为真走 `yes`，为假走 `no`，取值失败走 `fail` 并输出 `error:text` |
 | 成功结束 `end`、主动报错 `debug.error` | 分别以 `reason` 记录成功结束原因、以 `message` 记录失败信息。两者都没有后续出口 |
 | 动作 `fork / join / foreach` | 并发按 `outputs` 列表分路。WaitGroup 用 `count` 个输入 `in0…inN-1`、一个 `next`。遍历按 `itemType` 接 `items`，走 `body/done`，体内输出 `item,index`。见[分支规则](runtime.md#并发与汇合) |
 | 动作 `agent.call / session.continue` | 前者接受 `agent`，总是开始新对话。后者只按 `session` 续接。二者都提供 `raw` 和可用的 `session`，支持 `args, template, outputs`。见[调用契约](agents.md) |
@@ -129,7 +128,8 @@
 
 - `expand` 的元素为 `{"id":"cardTitle","port":"after","path":["title"]}`。引脚类型按字段逐级推导，边的来源为 `[节点ID,"cardTitle"]`，在读取时取原始输出中的字段。重命名和修改未展开的其他字段不改变该引脚。
 - `switch / pick` 的 `keyType` 是枚举、文本或整数。枚举由定义生成成员，其他类型配置 `cases`，每一项含 `id, name, value`。每项引脚为 `case.成员ID`，另有 `other`。`select / pick / coalesce` 只求需要的参数。
-- `branch`、`array.filter`、`array.find`、`array.findIndex` 的 `conditions` 至少一项，每项含 `id, op` 和可选的属性 `path`。`branch` 还指定左值 `type` 并生成 `ID.left`，数组使用当前元素。每项生成与比较字段类型一致的 `ID.right`。`logic` 为 `all` 或 `any`。
+- `branch` 直接读取逻辑值。多个比较结果由 `and`、`or`、`not` 组合后接入 `condition`。
+- `array.filter`、`array.find`、`array.findIndex` 各配置一项比较，创建预设为 `{"itemType":"task","path":["status"],"op":"eq"}`。`path` 为空数组时比较整个元素。`value` 的输入类型与所选字段或整个元素一致。
 - `fork.outputs` 记录分支 ID 顺序，`names` 按分支 ID 指定名称。`ui.buttons.buttons` 的每项有 `id, name`，对应出口为 `button.按钮ID`，另有 `cancel`。
 
 ### 变量与属性赋值
@@ -168,8 +168,8 @@
 
 | 图 | 测试输入 | 应观察的效果 |
 | --- | --- | --- |
-| [默认开发](examples/default-development.json) | `task.added`，来源 `user`，新任务 `todo`，[代理回复](agents.md#无人值守回复与具名输出)的业务字段为 `{"complete":false,"report":"分页测试未通过"}` | `doing → todo`，展示说明。改来源为 `blueprint` 时止于条件判断，不调用代理 |
-| [开发验收](examples/verified-development.json) | 用户添加未完成任务，测试通过，独立审查返回 `passed=false` | 「布尔判断」进入修复路径，「条件判断」核对剩余次数。允许修复时续接开发会话，次数耗尽时退回未完成、追加记录并主动报错 |
+| [默认开发](examples/default-development.json) | `task.added`，来源 `user`，新任务 `todo`，[代理回复](agents.md#无人值守回复与具名输出)的业务字段为 `{"complete":false,"report":"分页测试未通过"}` | `doing → todo`，展示说明。改来源为 `blueprint` 时止于「判断」的「假」出口，不调用代理 |
+| [开发验收](examples/verified-development.json) | 用户添加未完成任务，测试通过，独立审查返回 `passed=false` | 第一个「判断」走「假」，由「小于」比较修复次数与上限，第二个「判断」按结果分流。允许修复时续接开发会话，次数耗尽时退回未完成、追加记录并主动报错 |
 | [交付验收](examples/delivery.json) | 手动把进行中的任务移到已完成 | 通过后保留内容并追加记录，退回时移至进行中，稍后提醒在一分钟后再次显示验收按钮 |
 | [切换审查模型](examples/review-agent.json) | 执行 `switchModel`，提供 `{"modelName":"review-b"}` | 先整值赋值再改模型，`review` 使用 `patch.value`，原指令和列表不变，原常量仍为空模型 |
 | [项目盘点](examples/inventory.json) | 执行 `inventory`，指定 `requirements:document`，省略时才读取 `path`（默认 `docs/prd.md`）。模拟回复包含两项 `implemented` 和一项 `planned` | 顺序创建两张已完成和一张未完成卡，每张各发一次添加事件。若选了需求文档，两组新卡都关联它。两个数组均空时不创建 |

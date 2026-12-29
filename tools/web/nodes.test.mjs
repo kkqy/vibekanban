@@ -6,7 +6,7 @@ const { state } = await import('../../web/ui.js')
 const { palette } = await import('../../web/blueprint/palette.js')
 const { operationChanges, disconnectMissing, properties } = await import('../../web/blueprint/document.js')
 const { stepLabel, nodeShape } = await import('../../web/blueprint/cards.js')
-const { operators, fixedOptions } = await import('../../web/blueprint/options.js')
+const { fixedOptions } = await import('../../web/blueprint/options.js')
 const { nodeConfig } = await import('../../web/blueprint/node-config.js')
 
 const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }))
@@ -108,32 +108,61 @@ test('新建节点使用目录预设，拖线只改兼容的数值类型和对�
   assert.deepEqual(configs(), state.nodes.map((n) => n.menu.preset))
 })
 
-test('数组拖线保持单选、多选、查找元素和查找下标各自的用途', () => {
-  const predicate = { itemType: 'task', conditions: [{ id: 'match', path: ['status'], op: 'eq' }] }
+test('从数组拖线保留对应类型，单个元素连到比较值，下标输出不改变元素类型', () => {
+  const preset = { itemType: 'task', path: ['status'], op: 'eq' }
   state.nodes = library(
     ['ui.choose.single', { itemType: 'task' }],
     ['ui.choose.multiple', { itemType: 'task' }],
-    ['array.find', predicate],
-    ['array.findIndex', predicate]
+    ['array.find', preset],
+    ['array.findIndex', preset],
+    ['array.filter', preset]
   )
-  const items = palette({}, { pin: { type: 'text[]', direction: 'out' } })
-  assert.deepEqual(items.slice(0, 2).map(o => o.config), [{ itemType: 'text' }, { itemType: 'text' }])
-  assert.deepEqual(items.slice(2).map(o => o.config.conditions[0].path), [[], []])
-  assert.deepEqual(predicate.conditions[0].path, ['status'])
-  const [,, find, index] = palette({}, { pin: { type: 'int', direction: 'in' } })
-  assert.equal(find.config.itemType, 'int')
-  assert.equal(index.config.itemType, 'task')
+  const configs = (type, direction = 'out') => palette({}, { pin: { type, direction } }).map((o) => o.config)
+  const items = configs('text[]')
+  assert.deepEqual(items.slice(0, 2), [{ itemType: 'text' }, { itemType: 'text' }])
+  for (const config of items.slice(2)) assert.deepEqual(config, { itemType: 'text', path: [], op: 'eq' })
+  for (const config of configs('task').slice(2)) assert.deepEqual(config.path, [])
+  for (const config of configs('task[]').slice(2)) assert.deepEqual(config.path, ['status'])
+  const [,, find, index] = configs('int', 'in')
+  assert.deepEqual(find, { itemType: 'int', path: [], op: 'eq' })
+  assert.deepEqual(index, preset)
 })
 
-test('比较选项来自条件判断，算术节点只提供适用的数值类型', () => {
+test('数组比较方式来自当前节点，随比较字段和元素类型更新', (t) => {
+  state.catalog = { types: [] }
+  state.builtins = [{ kind: 'struct', id: 'task', fields: [
+    { id: 'title', name: '标题', type: 'text' },
+    { id: 'order', name: '顺序', type: 'int' },
+  ] }]
   state.nodes = library(
-    ['math.abs', { type: 'decimal' }, { type: choices({ int: '整数', decimal: '小数' }) }],
-    ['branch', {}, { op: choices({ eq: '等于', lt: '小于', starts: '以此开头' }) }]
+    ['array.find', {}, { op: choices({ eq: '等于' }) }],
+    ['array.filter', {}, { op: choices({ eq: '等于', lt: '小于', starts: '以此开头' }) }]
   )
+  const type = { value: 'task' }
+  const path = { value: '["title"]', selectedIndex: 1 }
+  const op = { value: '' }
+  const fields = { '[name=itemType]': type, '[name=path]': path, '[name=op]': op }
+  globalThis.document = { createElement: () => ({ querySelector: (key) => fields[key] }) }
+  t.after(() => delete globalThis.document)
+  const editor = nodeConfig({ kind: 'array.filter', config: { itemType: 'task', path: ['title'], op: 'starts' } })
+  assert.match(op.innerHTML, /selected[^>]*>以此开头/)
+  path.selectedIndex = 2
+  path.value = '["order"]'
+  path.onchange()
+  assert.match(op.innerHTML, /小于/)
+  assert.doesNotMatch(op.innerHTML, /以此开头/)
+  op.value = 'lt'
+  assert.deepEqual(editor.read(), { itemType: 'task', path: ['order'], op: 'lt' })
+  type.value = 'bool'
+  path.selectedIndex = 0
+  type.onchange()
+  assert.doesNotMatch(path.innerHTML, /标题|顺序/)
+  assert.doesNotMatch(op.innerHTML, /小于|以此开头/)
+})
+
+test('算术节点只提供适用的数值类型', () => {
+  state.nodes = library(['math.abs', { type: 'decimal' }, { type: choices({ int: '整数', decimal: '小数' }) }])
   assert.match(fixedOptions('math.abs', 'type', 'decimal'), /整数.*selected[^>]*>小数/)
-  assert.match(operators('text', 'starts'), /selected[^>]*>以此开头/)
-  assert.doesNotMatch(operators('int', 'starts'), /以此开头/)
-  assert.doesNotMatch(operators('bool', 'lt'), /小于|以此开头/)
 })
 
 test('独立事件只显示目录提供的筛选项，改名后卡片仍标明事件', (t) => {

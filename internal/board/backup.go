@@ -413,7 +413,7 @@ func (r backupRefs) graph(g bp.Graph) error {
 		for key, typ := range bindings {
 			bindings[key] = r.mapType(bp.Text(typ))
 		}
-		for _, key := range []string{"conditions", "args", "outputs", "fields"} {
+		for _, key := range []string{"args", "outputs", "fields"} {
 			fields, _ := n.Config[key].([]any)
 			for _, value := range fields {
 				field, _ := value.(object)

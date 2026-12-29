@@ -139,15 +139,15 @@ func TestActionNodesRejectUnrelatedInputs(t *testing.T) {
 		{"git.diff.working", "staged"},
 		{"git.diff.staged", "to"},
 		{"git.diff.versions", "staged"},
-		{"branch.bool", "first.left"},
+		{"branch", "first.left"},
 	} {
 		n := Node{ID: "action", Kind: tc.kind, Inputs: map[string]Values{tc.input: {"optional": true}}}
 		if _, issues := Compile(Graph{Format: 1, Nodes: []Node{n}}, Catalog{}); len(issues) != 1 || issues[0].PortID != tc.input {
 			t.Fatal("不适用的输入应定位到对应引脚", tc, issues)
 		}
 	}
-	if _, err := Describe(Node{Kind: "branch"}, Graph{}, Catalog{}); err == nil {
-		t.Fatal("条件判断缺少条件时不能变成布尔判断")
+	if _, err := Describe(Node{Kind: "branch", Config: Values{"logic": "any"}}, Graph{}, Catalog{}); err == nil {
+		t.Fatal("判断不能在节点内设置条件组合方式")
 	}
 }
 

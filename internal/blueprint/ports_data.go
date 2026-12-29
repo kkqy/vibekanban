@@ -106,7 +106,8 @@ func (p *portBuilder) array(c Catalog) error {
 	var path []string
 	t := item
 	switch n.Kind {
-	case "array.remove", "array.contains", "array.unique", "array.diff", "array.intersect", "array.sort", "array.project":
+	case "array.filter", "array.find", "array.findIndex", "array.remove", "array.contains",
+		"array.unique", "array.diff", "array.intersect", "array.sort", "array.project":
 		path = n.Path()
 		var err error
 		t, err = c.FieldType(item, path, false)
@@ -122,9 +123,10 @@ func (p *portBuilder) array(c Catalog) error {
 		p.inputDefault("index", "下标", "int", float64(0))
 		result = item
 	case "array.filter", "array.find", "array.findIndex":
-		if err := p.conditionPins(c, Decode[[]Condition](n.Config["conditions"])); err != nil {
-			return err
+		if !validComparison(t, n.Str("op")) {
+			return fmt.Errorf("请选择与字段类型匹配的比较方式")
 		}
+		p.input("value", "比较值", t)
 		if n.Kind == "array.find" {
 			result = item
 		} else if n.Kind == "array.findIndex" {

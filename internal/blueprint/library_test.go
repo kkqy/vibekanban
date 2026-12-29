@@ -74,9 +74,9 @@ func TestDataNodePresetsAndPins(t *testing.T) {
 		{"math.round", "value", "int"},
 		{"compare.le", "left right", "bool"},
 		{"text.starts", "text part", "bool"},
-		{"array.find", "items match.right", "task"},
-		{"array.findIndex", "items match.right", "int"},
-		{"array.filter", "items match.right", "task[]"},
+		{"array.find", "items value", "task"},
+		{"array.findIndex", "items value", "int"},
+		{"array.filter", "items value", "task[]"},
 		{"array.remove", "items value", "task[]"},
 		{"array.removeAt", "items index", "task[]"},
 	} {
@@ -86,6 +86,12 @@ func TestDataNodePresetsAndPins(t *testing.T) {
 		}
 		node := nodes[i]
 		for _, key := range []string{"op", "by", "result"} {
+			if key == "op" && (tc.kind == "array.filter" || tc.kind == "array.find" || tc.kind == "array.findIndex") {
+				if node.Menu.Preset[key] != "eq" || !hasOption(node.Config[key], "contains") || node.Ports[1].Type != "enum:status" {
+					t.Fatal("数组比较应默认按任务状态判断相等，并提供比较方式选项", tc.kind, node)
+				}
+				continue
+			}
 			if node.Menu.Preset[key] != nil || node.Config[key] != nil {
 				t.Fatal("操作由节点种类决定", tc.kind, key)
 			}
@@ -105,6 +111,7 @@ func TestDataNodePresetsAndPins(t *testing.T) {
 		{Kind: "math.add"},
 		{Kind: "compare.lt", Config: Values{"type": "bool"}},
 		{Kind: "array.find", Config: Values{"itemType": "text"}},
+		{Kind: "array.filter", Config: Values{"itemType": "task", "path": []string{"status"}, "op": "contains"}},
 	} {
 		if _, err := Describe(n, Graph{}, Catalog{}); err == nil {
 			t.Fatal("无效配置不应继承菜单预设", n)

@@ -108,13 +108,13 @@ func arrays(n Node, in Values) (any, error) {
 		}
 		return out, nil
 	}
-	conditions := Decode[[]Condition](n.Config["conditions"])
+	value := in["value"]
+	if value == nil {
+		return nil, fmt.Errorf("未提供比较值")
+	}
+	op := n.Str("op")
 	for i, v := range items {
-		match, err := n.condition(in, v, conditions)
-		if err != nil {
-			return nil, err
-		}
-		if !match {
+		if !matches(op, ReadPath(v, path), value) {
 			continue
 		}
 		switch n.Kind {

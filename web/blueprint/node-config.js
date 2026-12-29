@@ -3,7 +3,7 @@ import { valueEditor, fieldsEditor, typeChoices, typeName } from '../fields.js'
 import { properties, operationTarget } from './document.js'
 import { commandEditor, templateEditor, toolEditor } from './call-config.js'
 import {
-  routeEditor, predicateEditor, arrayPropertyEditor, fixedOptions, changeEventDefinition,
+  routeEditor, arrayPropertyEditor, fixedOptions, changeEventDefinition,
   list, typed, shapeTypes, nodeDefinition,
 } from './options.js'
 
@@ -91,12 +91,9 @@ export function nodeConfig({ kind, config }) {
       el.innerHTML = check('open', '初始状态为打开', c.open)
       el.read = () => ({ open: el.querySelector('input').checked })
       break
-    case 'branch':
     case 'array.find':
     case 'array.findIndex':
     case 'array.filter':
-      predicateEditor(el, kind, c)
-      break
     case 'array.sort':
     case 'array.remove':
     case 'array.contains':
