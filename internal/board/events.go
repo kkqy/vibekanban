@@ -104,8 +104,14 @@ func (b *Board) dispatchEvent(tx *sql.Tx, pid, kind, opID string, tid int64, pay
 	if opID != "" {
 		key = "operation:" + opID
 	}
-	_, err := tx.Exec(`INSERT INTO trigger_events(id,project_id,kind,source,operation_id,task_id,parent_run_id,parent_step_id,payload_json,created_at)
- VALUES(?,?,?,?,?,nullif(?,0),?,nullif(?,0),?,?)`, d.EventID, pid, kind, source, optional(opID), tid, optional(origin.RunID), origin.StepID, encode(payload), now())
+	root, depth := d.EventID, 0
+	if origin.RunID != "" {
+		if err := tx.QueryRow(`SELECT e.root_id,e.depth+1 FROM runs r JOIN trigger_events e ON e.id=r.event_id WHERE r.id=?`, origin.RunID).Scan(&root, &depth); err != nil {
+			return d, err
+		}
+	}
+	_, err := tx.Exec(`INSERT INTO trigger_events(id,project_id,kind,source,operation_id,task_id,parent_run_id,parent_step_id,payload_json,created_at,root_id,depth)
+ VALUES(?,?,?,?,?,nullif(?,0),?,nullif(?,0),?,?,?,?)`, d.EventID, pid, kind, source, optional(opID), tid, optional(origin.RunID), origin.StepID, encode(payload), now(), root, depth)
 	if err != nil {
 		return d, err
 	}
@@ -113,6 +119,9 @@ func (b *Board) dispatchEvent(tx *sql.Tx, pid, kind, opID string, tid int64, pay
 	if err != nil {
 		return d, err
 	}
+	// 只在事件实际命中入口时计数。每次触发的所有分支共用一个额度。
+	limit := b.settings.Load().chainLimit()
+	count := -1
 	for _, l := range plans {
 		for _, entry := range l.plan.Entries[key] {
 			n := l.plan.Nodes[entry]
@@ -132,6 +141,16 @@ func (b *Board) dispatchEvent(tx *sql.Tx, pid, kind, opID string, tid int64, pay
 					continue
 				}
 			}
+			if count < 0 {
+				if err := tx.QueryRow(`SELECT count(*) FROM trigger_events e JOIN runs r ON r.event_id=e.id
+				  WHERE e.root_id=? AND r.retry_of IS NULL`, root).Scan(&count); err != nil {
+					return d, err
+				}
+			}
+			if count >= limit {
+				return d, fmt.Errorf("同一事件链已达到 %d 次执行上限，请检查蓝图是否反复触发相同操作", limit)
+			}
+			count++
 			r := Run{ID: uid(), EventID: d.EventID, BlueprintID: l.id, Version: l.version, EntryID: entry}
 			if tid != 0 {
 				r.TaskIDs = []int64{tid}
@@ -167,19 +186,21 @@ func enqueue(tx *sql.Tx, run, branch string, target bp.Endpoint, a arrival) erro
 	return err
 }
 
-const eventSQL = `SELECT id,project_id,kind,source,coalesce(operation_id,''),coalesce(task_id,0),coalesce(parent_run_id,''),coalesce(parent_step_id,0),payload_json,created_at FROM trigger_events`
+const eventSQL = `SELECT id,project_id,kind,source,coalesce(operation_id,''),coalesce(task_id,0),coalesce(parent_run_id,''),coalesce(parent_step_id,0),payload_json,created_at,root_id,depth FROM trigger_events`
 
 func scanEvent(s scanner) (object, error) {
-	var id, pid, kind, src, op, parent string
+	var id, pid, kind, src, op, parent, root string
+	var depth int
 	var tid, step, ts int64
 	var raw []byte
-	if err := s.Scan(&id, &pid, &kind, &src, &op, &tid, &parent, &step, &raw, &ts); err != nil {
+	if err := s.Scan(&id, &pid, &kind, &src, &op, &tid, &parent, &step, &raw, &ts, &root, &depth); err != nil {
 		return nil, err
 	}
 	e := object{}
 	if err := json.Unmarshal(raw, &e); err != nil {
 		return nil, err
 	}
+	e["rootId"], e["depth"] = root, depth
 	e["id"], e["projectId"], e["kind"], e["source"], e["createdAt"] = id, pid, kind, src, stamp(ts)
 	if op != "" {
 		e["operationId"] = op

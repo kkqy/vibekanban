@@ -384,3 +384,12 @@ func TestRollbackRemovesCardEventAndQueuedRun(t *testing.T) {
 		t.Fatal("重新提交时重复创建任务或启动代理")
 	}
 }
+
+// 旧版升级样例先移除 v6 新增列。
+const downgradeV5 = `DROP INDEX events_root;
+DROP INDEX steps_finished;
+ALTER TABLE trigger_events DROP COLUMN root_id;
+ALTER TABLE trigger_events DROP COLUMN depth;
+ALTER TABLE cards DROP COLUMN content_version;
+ALTER TABLE projects DROP COLUMN concurrency;
+`

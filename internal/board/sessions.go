@@ -12,13 +12,14 @@ import (
 
 // 蓝图只传 {id}。绑定保留首轮最终选定的配置和扩展标识，不复制凭据、技能正文或对话。
 type session struct {
-	ID         string           `json:"-"`
-	NativeID   string           `json:"nativeId"`
-	Value      object           `json:"agent"`
-	Dir        string           `json:"directory"`
-	Executable string           `json:"executable"`
-	Launch     agent.Launch     `json:"launch"`
-	Supplier   agent.Connection `json:"supplier"`
+	ID               string           `json:"-"`
+	NativeID         string           `json:"nativeId"`
+	Value            object           `json:"agent"`
+	Dir              string           `json:"directory"`
+	DirectoryChanged bool             `json:"directoryChanged,omitzero"`
+	Executable       string           `json:"executable"`
+	Launch           agent.Launch     `json:"launch"`
+	Supplier         agent.Connection `json:"supplier"`
 }
 
 func sessionID(in object) string {
@@ -40,6 +41,9 @@ func readSession(q queryer, pid string, in object) (session, error) {
 		return s, err
 	}
 	err = json.Unmarshal(raw, &s)
+	if err == nil && s.DirectoryChanged {
+		return s, errors.New("项目目录已更改，无法继续旧会话，请重新调用 Agent")
+	}
 	return s, err
 }
 
@@ -63,7 +67,8 @@ func taskSession(q queryer, pid string, in object) (any, error) {
 		return nil, err
 	}
 	var id string
-	err = q.QueryRow("SELECT session_id FROM task_sessions WHERE task_id=? AND name=?", tid, name).Scan(&id)
+	err = q.QueryRow(`SELECT s.id FROM task_sessions t JOIN sessions s ON s.id=t.session_id
+		WHERE t.task_id=? AND t.name=? AND json_extract(s.binding_json,'$.directoryChanged') IS NOT TRUE`, tid, name).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		// 首次执行可用「是否提供」判断是否需要发起新对话。
 		return nil, nil

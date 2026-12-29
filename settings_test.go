@@ -116,7 +116,8 @@ printf '#!/bin/sh\n[ "%s" = "1.0.0" ] || exit 1\necho "%s"\n' "$version" "$versi
 /bin/cat >> node_modules/.bin/codex <<'SCRIPT'
 if [ "$1" = exec ]; then
     echo '{"type":"thread.started","thread_id":"local"}'
-    echo '{"type":"item.completed","item":{"type":"agent_message","text":"安装生效"}}'
+    printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"status\":\"completed\",\"reason\":\"\",\"summary\":\"安装生效\",\"outputs\":null}"}}'
+    echo '{"type":"turn.completed"}'
 fi
 SCRIPT
 /bin/chmod +x node_modules/.bin/codex

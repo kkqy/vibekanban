@@ -43,6 +43,7 @@ import {
 import { renderManager, manageActions } from './manage.js'
 import { renderSuppliers, supplierActions } from './suppliers.js'
 import { renderSettings, settingsActions } from './settings.js'
+import { monitorContent, monitorRoute } from './monitor.js'
 import { catalogPage, catalogActions } from './catalog.js'
 import { renderDetail } from './detail.js'
 
@@ -115,6 +116,7 @@ function nav() {
       types: 'blueprints',
       run: 'history',
       event: 'history',
+      monitor: 'history',
     }[S.page] || S.page
   const nav = $('#nav')
   const signature = active + '-' + S.requests.length
@@ -142,7 +144,7 @@ async function load(changes) {
   const [page = 'board', id, tab] = route.split('/')
   const query = new URLSearchParams(search)
   const graph = ['blueprint', 'run'].includes(page)
-  const management = ['agents', 'extensions', 'suppliers', 'settings'].includes(page)
+  const management = ['agents', 'extensions', 'suppliers', 'settings', 'monitor'].includes(page)
   const first = hash !== rendered || !S.loaded
   const full = changes.global || (first && !(S.page === 'task' && page === 'board'))
   if (!full) {
@@ -153,9 +155,12 @@ async function load(changes) {
     }
     // 其他项目也会影响全局待办数。日志和安装进度仅在对应面板打开时读取。
     if (management || !changes.projects.has(S.project?.id)) {
-      const [requests, providers] = await Promise.all([
+      const pid = query.get('projectId')
+      const [requests, providers, monitor] = await Promise.all([
         changes.projects.size ? request('requests?summary=true') : null,
         changes.installation && page === 'agents' && id === 'clients' ? request('providers') : null,
+        page === 'monitor' && (pid ? changes.projects.has(pid) : changes.projects.size)
+          ? request('monitor?' + query) : null,
       ])
       if (hash !== location.hash) return
       if (requests) {
@@ -167,20 +172,18 @@ async function load(changes) {
         S.providers = S.data.agents = providers
         renderManager(main, false)
       }
+      if (monitor) $('#monitor').innerHTML = monitorContent(query, monitor)
       if (page === 'run' && changes.steps.size) editor.refreshLogs(changes.steps)
       return
     }
   }
-  const more =
-    page === 'event'
-      ? 'events/' + id
-      : page === 'run'
-        ? 'runs/' + id
-        : page === 'blueprint' && !editor?.matches(page, id)
-          ? 'blueprints/' + id
-          : page === 'task' && first
-            ? 'tasks/' + id
-            : ''
+  let more = ''
+  if (page === 'monitor') more = 'monitor?' + query
+  else if (page === 'event') more = 'events/' + id
+  else if (page === 'run') more = 'runs/' + id
+  else if (page === 'blueprint' && !editor?.matches(page, id, tab))
+    more = 'blueprints/' + id + (tab ? '?version=' + encodeURIComponent(tab) : '')
+  else if (page === 'task' && first) more = 'tasks/' + id
   const [data, projects, profiles, suppliers, requests, extra, nodes, builtins] =
     await Promise.all([
       full ? api('board') : S.data,
@@ -229,7 +232,7 @@ async function load(changes) {
     loaded: true,
   })
   nav()
-  if (editor && !editor.matches(page, id)) {
+  if (editor && !editor.matches(page, id, tab)) {
     editor.destroy()
     editor = null
   }
@@ -285,6 +288,10 @@ async function load(changes) {
         break
       case 'event':
         main.innerHTML = eventPage(extra)
+        break
+      case 'monitor':
+        main.innerHTML = historyPage()
+        $('#monitor').innerHTML = monitorContent(query, extra)
         break
       case 'history': {
         const signature = JSON.stringify([projects, project, blueprints.map((h) => h.name), catalog.operations])
@@ -483,6 +490,7 @@ document.addEventListener('input', (e) => {
 })
 document.addEventListener('change', async (e) => {
   const el = e.target
+  if (el.id === 'monitor-project') location.hash = monitorRoute(el.value, S.query.get('state'))
   if (el.id === 'project') {
     if (el.value === '+') {
       el.value = S.project.id

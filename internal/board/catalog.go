@@ -88,28 +88,8 @@ func (b *Board) SaveType(pid, id string, t bp.TypeDef) (bp.TypeDef, error) {
 		if err != nil {
 			return err
 		}
-		switch t.Kind {
-		case "struct":
-			if len(t.Fields) == 0 {
-				return errors.New("请至少添加一个字段")
-			}
-			if err = c.CheckFields(t.Fields, false); err != nil {
-				return err
-			}
-		case "enum":
-			if len(t.Members) == 0 || !slices.Contains([]string{"text", "bool", "int", "decimal"}, t.Base) {
-				return errors.New("请设置枚举类型和成员")
-			}
-			for i, m := range t.Members {
-				if m.Name == "" || m.ID == "" || c.Check(t.Base, m.Value) != nil {
-					return fmt.Errorf("枚举成员 %d 无效", i+1)
-				}
-				if slices.ContainsFunc(t.Members[:i], func(prev bp.Member) bool { return prev.ID == m.ID || prev.Value == m.Value }) {
-					return errors.New("枚举成员标识和值不能重复")
-				}
-			}
-		default:
-			return errors.New("未知类型定义")
+		if err := checkType(c, t); err != nil {
+			return err
 		}
 		if id == "" || !sameSignature(old, t) {
 			t.ID = uid()
@@ -120,6 +100,33 @@ func (b *Board) SaveType(pid, id string, t bp.TypeDef) (bp.TypeDef, error) {
 		return err
 	})
 	return t, err
+}
+
+func checkType(c bp.Catalog, t bp.TypeDef) error {
+	switch t.Kind {
+	case "struct":
+		if len(t.Fields) == 0 {
+			return errors.New("请至少添加一个字段")
+		}
+		if err := c.CheckFields(t.Fields, false); err != nil {
+			return err
+		}
+	case "enum":
+		if len(t.Members) == 0 || !slices.Contains([]string{"text", "bool", "int", "decimal"}, t.Base) {
+			return errors.New("请设置枚举类型和成员")
+		}
+		for i, m := range t.Members {
+			if m.Name == "" || m.ID == "" || c.Check(t.Base, m.Value) != nil {
+				return fmt.Errorf("枚举成员 %d 无效", i+1)
+			}
+			if slices.ContainsFunc(t.Members[:i], func(prev bp.Member) bool { return prev.ID == m.ID || prev.Value == m.Value }) {
+				return errors.New("枚举成员标识和值不能重复")
+			}
+		}
+	default:
+		return errors.New("未知类型定义")
+	}
+	return nil
 }
 
 func sameSignature(a, b bp.TypeDef) bool {
@@ -175,28 +182,35 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 				}
 			}
 		}
-		op.Name = strings.TrimSpace(op.Name)
-		if op.Name == "" || op.Target != "project" && op.Target != "task" {
-			return errors.New("请填写操作名称并选择项目或任务")
-		}
-		if op.Params == nil {
-			op.Params = []bp.Field{}
-		}
 		c, err := catalog(tx, pid)
 		if err != nil {
 			return err
 		}
-		if err := c.CheckFields(op.Params, true); err != nil {
+		if err := checkOperation(c, &op); err != nil {
 			return err
-		}
-		for _, f := range op.Params {
-			if f.ID == "next" || f.ID == "task" && op.Target == "task" {
-				return fmt.Errorf("参数标识 %s 已由事件使用", f.ID)
-			}
 		}
 		return writeOperation(tx, pid, op)
 	})
 	return op, err
+}
+
+func checkOperation(c bp.Catalog, op *bp.Operation) error {
+	op.Name = strings.TrimSpace(op.Name)
+	if op.Name == "" || op.Target != "project" && op.Target != "task" {
+		return errors.New("请填写操作名称并选择项目或任务")
+	}
+	if op.Params == nil {
+		op.Params = []bp.Field{}
+	}
+	if err := c.CheckFields(op.Params, true); err != nil {
+		return err
+	}
+	for _, f := range op.Params {
+		if f.ID == "next" || f.ID == "task" && op.Target == "task" {
+			return fmt.Errorf("参数标识 %s 已由事件使用", f.ID)
+		}
+	}
+	return nil
 }
 
 func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.Operation, error) {

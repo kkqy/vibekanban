@@ -22,7 +22,7 @@ func fixture[T any](t *testing.T, name string) T {
 
 func TestTemplates(t *testing.T) {
 	c := fixture[Catalog](t, "catalog")
-	for _, name := range []string{"default-development", "inventory", "review-agent", "parallel-review", "delivery", "task-session"} {
+	for _, name := range []string{"default-development", "inventory", "review-agent", "parallel-review", "delivery", "task-session", "verified-development"} {
 		t.Run(name, func(t *testing.T) {
 			g := fixture[Graph](t, name)
 			plan, issues := Compile(g, c)

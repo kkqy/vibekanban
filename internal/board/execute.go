@@ -28,13 +28,14 @@ type Run struct {
 }
 
 type checkpoint struct {
-	Locals    object                        `json:"locals,omitempty"`
-	Branches  map[string]object             `json:"branches,omitempty"`
-	Flags     map[string]bool               `json:"flags,omitempty"`
-	Joins     map[string]map[string][]int64 `json:"joins,omitempty"`
-	Loops     map[string]*iteration         `json:"loops,omitempty"`
-	Unhandled []int64                       `json:"unhandled,omitempty"`
-	Variables object                        `json:"variables,omitempty"`
+	TaskVersions map[int64]int64               `json:"taskVersions,omitempty"`
+	Locals       object                        `json:"locals,omitempty"`
+	Branches     map[string]object             `json:"branches,omitempty"`
+	Flags        map[string]bool               `json:"flags,omitempty"`
+	Joins        map[string]map[string][]int64 `json:"joins,omitempty"`
+	Loops        map[string]*iteration         `json:"loops,omitempty"`
+	Unhandled    []int64                       `json:"unhandled,omitempty"`
+	Variables    object                        `json:"variables,omitempty"`
 }
 
 type iteration struct {
@@ -462,6 +463,34 @@ func (b *Board) recoverRuns(tx *sql.Tx) error {
 	return nil
 }
 
+func stopRun(tx *sql.Tx, r *Run) error {
+	if r.FinishedAt != "" {
+		return ErrConflict
+	}
+	ts := now()
+	if _, err := tx.Exec("UPDATE interactions SET state='stopped',answered_at=? WHERE state='pending' AND step_id IN (SELECT id FROM steps WHERE run_id=?)", ts, r.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE steps SET phase='stopped',finished_at=? WHERE run_id=? AND phase IN ('ready','waiting','calling','evaluating')", ts, r.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE runs SET status='stopped',finished_at=? WHERE id=?", ts, r.ID); err != nil {
+		return err
+	}
+	r.Status, r.FinishedAt = "stopped", stamp(ts)
+	return activateIfIdle(tx, r.BlueprintID)
+}
+
+func (b *Board) cancelCalls(ids map[string]bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, a := range b.active {
+		if ids[a.runID] {
+			a.cancel()
+		}
+	}
+}
+
 func (b *Board) Stop(id string) (Run, error) {
 	var r Run
 	err := b.updateProject(&r.ProjectID, func(tx *sql.Tx) error {
@@ -470,30 +499,36 @@ func (b *Board) Stop(id string) (Run, error) {
 		if err != nil {
 			return err
 		}
-		if r.FinishedAt != "" {
-			return ErrConflict
-		}
-		ts := now()
-		if _, err = tx.Exec("UPDATE interactions SET state='stopped',answered_at=? WHERE state='pending' AND step_id IN (SELECT id FROM steps WHERE run_id=?)", ts, id); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("UPDATE steps SET phase='stopped',finished_at=? WHERE run_id=? AND phase IN ('ready','waiting','calling','evaluating')", ts, id); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("UPDATE runs SET status='stopped',finished_at=? WHERE id=?", ts, id); err != nil {
-			return err
-		}
-		r.Status, r.FinishedAt = "stopped", stamp(ts)
-		return activateIfIdle(tx, r.BlueprintID)
+		return stopRun(tx, &r)
 	})
 	if err == nil {
-		b.mu.Lock()
-		for _, a := range b.active {
-			if a.runID == id {
-				a.cancel()
-			}
-		}
-		b.mu.Unlock()
+		b.cancelCalls(map[string]bool{id: true})
 	}
 	return r, err
+}
+
+// StopChain 在同一写事务中确定范围并停止，已完成的上游和其他根事件保持原样。
+func (b *Board) StopChain(eventID string) (object, error) {
+	var root, pid string
+	ids := map[string]bool{}
+	err := b.updateProject(&pid, func(tx *sql.Tx) error {
+		if err := tx.QueryRow("SELECT root_id,project_id FROM trigger_events WHERE id=?", eventID).Scan(&root, &pid); err != nil {
+			return err
+		}
+		runs, err := collect(tx, runListSQL+" JOIN trigger_events e ON e.id=r.event_id WHERE e.root_id=? AND "+liveRuns, scanRun, root)
+		if err != nil {
+			return err
+		}
+		for _, r := range runs {
+			if err := stopRun(tx, &r); err != nil {
+				return err
+			}
+			ids[r.ID] = true
+		}
+		return nil
+	})
+	if err == nil {
+		b.cancelCalls(ids)
+	}
+	return object{"rootId": root, "stopped": len(ids)}, err
 }

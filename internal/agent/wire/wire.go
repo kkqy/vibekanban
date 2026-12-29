@@ -121,8 +121,12 @@ func (e *Exchange) Reply(ctx context.Context, dst io.Writer, src io.Reader) erro
 	if err != nil {
 		return err
 	}
-	if !jsontext.Value(data).IsValid() || gjson.GetBytes(data, "error.message").Exists() {
+	if !jsontext.Value(data).IsValid() {
 		return errResponse
+	}
+	reason, err := e.finishReason(data)
+	if err != nil {
+		return err
 	}
 	var ids callIDs
 	provider := e.to
@@ -141,6 +145,7 @@ func (e *Exchange) Reply(ctx context.Context, dst io.Writer, src io.Reader) erro
 	var state any
 	output := registry.TranslateNonStream(ctx, provider, e.from, e.model, e.original, e.replyRequest(), data, &state)
 	output = ids.restore(e.from, output)
+	output = e.restoreFinish(output, reason)
 	if !jsontext.Value(output).IsValid() {
 		return errResponse
 	}

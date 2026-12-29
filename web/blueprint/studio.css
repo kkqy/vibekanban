@@ -983,3 +983,26 @@ aside:not(.docked) .panel-grip:active {
     --panel-height: calc(100% - 16px);
   }
 }
+
+#versions,
+.graph-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.graph-changes {
+  margin-block: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.graph-changes > * {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.graph-changes .change-preview {
+  margin-top: 10px;
+}
+.graph-changes .diff {
+  max-height: 220px;
+}

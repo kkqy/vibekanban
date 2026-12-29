@@ -59,10 +59,12 @@ func (Runner) Agents() []Agent {
 	return items
 }
 
-// Result 只把本轮回复和客户端的原生会话标识交给编排层。
+// Result 中模型和令牌用量只取自客户端报告，缺失时不回填配置值。
 type Result struct {
 	Text      string
 	SessionID string
+	Model     string
+	Usage     map[string]int64
 }
 
 type Request struct {

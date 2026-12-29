@@ -3,6 +3,7 @@ package board
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,6 +147,14 @@ func (b *Board) prepareAgent(w *work, requested object) (agent.Request, error) {
 	var err error
 	if w.node.Kind == "session.continue" {
 		s, err = readSession(b.db, w.project.ID, w.inputs.Values)
+		if err == nil {
+			// 兼容升级前已经改过项目目录的会话，并重新检查首轮选择的子目录。
+			rel, relErr := filepath.Rel(w.project.Path, s.Dir)
+			if relErr != nil || !filepath.IsLocal(rel) {
+				return agent.Request{}, errors.New("会话工作目录已不在当前项目内，请重新调用 Agent")
+			}
+			s.Dir, err = workingDir(w.project.Path, rel)
+		}
 		requested["source"], requested["session"] = "session", w.inputs.Values["session"]
 		requested["agent"] = s.Value
 		requested["mcpMode"], requested["skillMode"] = "session", "session"
@@ -355,15 +364,39 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 	// 自动修正只续接本轮会话，沿用当前步骤的时限、配置和并发名额。
 	reported := object{"status": "failed"}
 	record["reported"] = reported
+	usage := map[string]int64{}
+	usageCalls := 0
+	var duration time.Duration
 	for corrections := 0; ; corrections++ {
 		reported["corrections"] = corrections
+		start := time.Now()
 		result, err := b.runner.Run(ctx, req)
+		duration += time.Since(start)
+		reported["calls"], reported["durationMs"] = corrections+1, duration.Milliseconds()
+		if result.Model != "" {
+			reported["model"] = result.Model
+		}
+		if len(result.Usage) > 0 {
+			if _, ok := result.Usage["totalTokens"]; ok {
+				usageCalls++
+				reported["usageCalls"] = usageCalls
+			}
+			for name, count := range result.Usage {
+				usage[name] += count
+			}
+			reported["usage"] = usage
+		}
 		if err = cmp.Or(ctx.Err(), err); err != nil {
 			reason := err.Error()
 			if errors.Is(err, context.DeadlineExceeded) {
 				reason = "调用超过时限 " + timeout.String()
 			}
-			return object{"raw": result.Text}, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
+			out := object{"raw": result.Text}
+			if corrections > 0 {
+				// 修正报错时沿用上一轮确认的会话，不采纳本轮可能返回的替代标识。
+				out["session"] = object{"id": w.session.ID}
+			}
+			return out, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
 		}
 		out, summary, d := w.plan.AgentReply(n, result.Text)
 		if result.SessionID != "" {
@@ -398,12 +431,26 @@ func (b *Board) external(w *work) (object, object, *bp.Diagnostic) {
 
 // 外部效果开始前先提交调用记录，重启时才能区别未开始与已中断的调用。
 func (b *Board) beginCall(w *work, record object) error {
+	inputs, details := encode(w.inputs), encode(record)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var id int64
-	err := b.writer.QueryRow(`UPDATE steps SET phase='calling',inputs_json=?,call_json=? WHERE id=? AND phase='evaluating' RETURNING id`, encode(w.inputs), encode(record), w.step.ID).Scan(&id)
-	if err != nil {
-		return err
+	// 取参或准备调用期间也可能到达断点，开始前在同一次写入中检查。
+	for {
+		err := b.writer.QueryRow(`UPDATE steps AS s SET phase='calling',inputs_json=?,call_json=?
+			WHERE id=? AND phase='evaluating' AND `+runnable+" RETURNING id", inputs, details, w.step.ID).Scan(&id)
+		if !errors.Is(err, sql.ErrNoRows) {
+			if err != nil {
+				return err
+			}
+			break
+		}
+		b.mu.Unlock()
+		b.waitForTurn(w, sessionID(w.inputs.Values))
+		b.mu.Lock()
+		if w.ctx.Err() != nil {
+			return w.ctx.Err()
+		}
 	}
 	if w.node.IsAgentCall() {
 		call := b.active[id]

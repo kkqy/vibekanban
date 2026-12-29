@@ -18,15 +18,22 @@ import (
 
 // 每次保存完整替换一份设置。调度和取参只读当前快照，已启动的调用沿用原参数。
 type Settings struct {
-	ProjectsDir  string `json:"projectsDir"`
-	ImportDir    string `json:"importDir"`
-	DefaultAgent string `json:"defaultAgent"`
-	Concurrency  int    `json:"concurrency"`
-	Timeout      string `json:"timeout"`
-	limit        time.Duration
+	ChainLimit    int    `json:"chainLimit"`
+	RetentionDays int    `json:"retentionDays"`
+	ProjectsDir   string `json:"projectsDir"`
+	ImportDir     string `json:"importDir"`
+	DefaultAgent  string `json:"defaultAgent"`
+	Concurrency   int    `json:"concurrency"`
+	Timeout       string `json:"timeout"`
+	limit         time.Duration
 }
 
+func (s Settings) chainLimit() int { return cmp.Or(s.ChainLimit, 100) }
+
 func (s *Settings) normalize() error {
+	if s.ChainLimit < 0 || s.RetentionDays < 0 {
+		return errors.New("事件链上限和保留天数不能为负数")
+	}
 	if s.Concurrency < 1 {
 		return errors.New("并发上限必须是正整数")
 	}

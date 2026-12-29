@@ -188,7 +188,7 @@ func TestUpgradeFromVersionOneKeepsSavedGraphsAndCards(t *testing.T) {
 	}
 	// 只在本测试的临时库还原 v1 结构，保留真实任务、图和已完成的执行。
 	db := must(sql.Open("sqlite", filepath.Join(b.dataDir, "board.db")))
-	must(db.Exec(`DROP TABLE agent_defaults;
+	must(db.Exec(downgradeV5 + `DROP TABLE agent_defaults;
 	DROP TABLE suppliers;
 	DROP TABLE agent_launches;
 	DROP INDEX steps_wake;

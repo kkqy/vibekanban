@@ -3,24 +3,23 @@ package board
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"log"
-	"slices"
 	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
 type work struct {
-	run     Run
-	step    Step
-	plan    *bp.Plan
-	node    bp.Node
-	project Project
-	inputs  bp.Evaluation
-	session *session
-	ctx     context.Context
-	cancel  context.CancelFunc
+	run          Run
+	step         Step
+	plan         *bp.Plan
+	node         bp.Node
+	project      Project
+	inputs       bp.Evaluation
+	session      *session
+	taskVersions map[int64]int64
+	ctx          context.Context
+	cancel       context.CancelFunc
 }
 
 // 断点挂起本次执行的后续步骤，已开始的外部调用仍可记录结果。
@@ -62,25 +61,18 @@ func (b *Board) schedule() {
 	}
 }
 
-// 同一会话只允许一轮对话在执行。等待时让出全局名额，由调度器重新分配。
-func (b *Board) waitForSession(w *work, id string) {
+// 取参后才能确定续接的会话。等待时让出名额，调度器按步骤顺序重新分配。
+func (b *Board) waitForTurn(w *work, id string) {
 	b.mu.Lock()
 	call := b.active[w.step.ID]
 	call.session = id
-	for _, other := range b.active {
-		if other.session == id && other.wait == nil {
-			call.wait = make(chan struct{})
-			b.notify(viewChange{project: w.run.ProjectID})
-			break
-		}
-	}
+	call.wait = make(chan struct{})
 	b.active[w.step.ID] = call
+	b.notify(viewChange{project: w.run.ProjectID})
 	b.mu.Unlock()
-	if call.wait != nil {
-		select {
-		case <-call.wait:
-		case <-w.ctx.Done():
-		}
+	select {
+	case <-call.wait:
+	case <-w.ctx.Done():
 	}
 }
 
@@ -100,47 +92,11 @@ func (b *Board) claim() (*work, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	remaining := b.Concurrency()
-	busySessions := map[string]bool{}
-	var waiting []int64
-	for id, call := range b.active {
-		if call.wait != nil {
-			waiting = append(waiting, id)
-		} else if call.agent {
-			remaining--
-			busySessions[call.session] = true
-		}
+	id, err := b.nextStep(tx)
+	if err != nil || id == 0 {
+		return nil, err
 	}
-	// 续接在取参后才知道要等哪个会话。按步骤顺序恢复，同时遵守当前并发上限。
-	slices.Sort(waiting)
-	for _, id := range waiting {
-		if remaining <= 0 {
-			break
-		}
-		call := b.active[id]
-		if busySessions[call.session] {
-			continue
-		}
-		busySessions[call.session] = true
-		remaining--
-		close(call.wait)
-		call.wait = nil
-		b.active[id] = call
-	}
-	var s Step
-	if remaining > 0 {
-		s, err = scanStep(tx.QueryRow(stepSQL+" WHERE "+readyStep+" ORDER BY s.id LIMIT 1", now()))
-	} else {
-		var id int64
-		id, err = b.nextNonAgent(tx)
-		if err != nil || id == 0 {
-			return nil, err
-		}
-		s, err = step(tx, id)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	s, err := step(tx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -168,33 +124,66 @@ func (b *Board) claim() (*work, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
-	b.active[s.ID] = runningCall{runID: r.ID, agent: agent, cancel: cancel}
+	b.active[s.ID] = runningCall{runID: r.ID, projectID: pr.ID, agent: agent, cancel: cancel}
 	return &work{run: r, step: s, plan: p, node: n, project: pr, ctx: ctx, cancel: cancel}, nil
 }
 
-const readyStep = "(s.phase='ready' OR (s.phase='waiting' AND s.wake_at<=?)) AND " + runnable
-
-// 名额已满时只查候选节点的标识，不为每个排队代理加载步骤上下文和运行检查点。
-func (b *Board) nextNonAgent(tx *sql.Tx) (int64, error) {
-	rows, err := tx.Query(`SELECT s.id,s.node_id,r.blueprint_id,r.version FROM steps s JOIN runs r ON r.id=s.run_id WHERE `+readyStep+" ORDER BY s.id", now())
+// 已取参的会话与新步骤共用同一条队列，均受断点、全局和项目上限约束。
+// 只查候选节点的标识，不为每个排队代理加载步骤上下文和运行检查点。
+func (b *Board) nextStep(tx *sql.Tx) (int64, error) {
+	remaining := b.Concurrency()
+	used := map[string]int{}
+	busy := map[string]bool{}
+	for _, call := range b.active {
+		if call.agent && call.wait == nil {
+			remaining--
+			used[call.projectID]++
+			busy[call.session] = true
+		}
+	}
+	rows, err := tx.Query(`SELECT s.id,s.phase,s.node_id,r.blueprint_id,r.version,p.id,p.concurrency
+		FROM steps s JOIN runs r ON r.id=s.run_id JOIN blueprints b ON b.id=r.blueprint_id JOIN projects p ON p.id=b.project_id
+		WHERE (s.phase IN ('ready','evaluating') OR (s.phase='waiting' AND s.wake_at<=?)) AND `+runnable+" ORDER BY s.id", now())
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var node, blueprint string
-		var version int
-		if err := rows.Scan(&id, &node, &blueprint, &version); err != nil {
+		var phase, node, blueprint, pid string
+		var version, limit int
+		if err := rows.Scan(&id, &phase, &node, &blueprint, &version, &pid, &limit); err != nil {
 			return 0, err
 		}
-		plan, err := b.plan(tx, blueprint, version)
-		if err != nil {
-			return 0, err
+		free := remaining > 0 && (limit == 0 || used[pid] < limit)
+		if phase == "evaluating" {
+			call := b.active[id]
+			if call.wait == nil {
+				continue
+			}
+			if call.agent {
+				if !free || call.session != "" && busy[call.session] {
+					continue
+				}
+				busy[call.session] = true
+				remaining--
+				used[pid]++
+			}
+			close(call.wait)
+			call.wait = nil
+			b.active[id] = call
+			continue
 		}
-		if !plan.Nodes[node].IsAgentCall() {
-			return id, nil
+		if !free {
+			plan, err := b.plan(tx, blueprint, version)
+			if err != nil {
+				return 0, err
+			}
+			if plan.Nodes[node].IsAgentCall() {
+				continue
+			}
 		}
+		return id, nil
 	}
 	return 0, rows.Err()
 }
@@ -213,7 +202,7 @@ func (b *Board) perform(w *work) {
 	}
 	if d == nil && w.node.Kind == "session.continue" {
 		if id := sessionID(w.inputs.Values); id != "" {
-			b.waitForSession(w, id)
+			b.waitForTurn(w, id)
 		}
 	}
 	external := false
@@ -237,13 +226,19 @@ func (b *Board) perform(w *work) {
 			}
 		}
 	}
-	if w.ctx.Err() != nil {
+	if w.ctx.Err() != nil && (b.ctx.Err() != nil || call["reported"] == nil) {
 		return
 	}
 	finish := func(tx *sql.Tx) error {
 		s, err := step(tx, w.step.ID)
 		if err != nil {
 			return err
+		}
+		// 手动停止时仍统计已经发生的调用，不写回结果或推进后继节点。
+		if call["reported"] != nil {
+			if _, err = tx.Exec("UPDATE steps SET call_json=? WHERE id=?", encode(call), s.ID); err != nil {
+				return err
+			}
 		}
 		if s.Phase == "stopped" {
 			return nil
@@ -260,12 +255,19 @@ func (b *Board) perform(w *work) {
 			if _, err = tx.Exec("UPDATE steps SET inputs_json=?,call_json=? WHERE id=?", encode(w.inputs), details, s.ID); err != nil {
 				return err
 			}
-		} else if call["reported"] != nil {
-			if _, err = tx.Exec("UPDATE steps SET call_json=? WHERE id=?", encode(call), s.ID); err != nil {
-				return err
-			}
 		}
 		if d != nil || external {
+			// 从失败位置重试会复用上游成果，因此也要保留当时的需求版本。
+			if s.Phase == "calling" && len(w.taskVersions) > 0 {
+				if r.State.TaskVersions == nil {
+					r.State.TaskVersions = map[int64]int64{}
+				}
+				for id, version := range w.taskVersions {
+					if old := r.State.TaskVersions[id]; old == 0 || version < old {
+						r.State.TaskVersions[id] = version
+					}
+				}
+			}
 			if w.session != nil && out["session"] != nil {
 				ts := now()
 				_, err = tx.Exec(`INSERT INTO sessions(id,project_id,binding_json,created_at,updated_at) VALUES(?,?,?,?,?)

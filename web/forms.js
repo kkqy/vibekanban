@@ -15,7 +15,6 @@ import {
   request,
   post,
   patch,
-  projectPath,
   stages,
   byID,
   input,
@@ -102,11 +101,16 @@ export function projectEditor(project) {
     '<section class="project-setup stack"></section><fieldset class="project-options stack">' +
       area('description', '项目说明', project?.description, 'rows="2" placeholder="可选，简要说明项目的用途和范围"') +
       picker +
+      input(
+        'concurrency', '项目代理并发上限', project?.concurrency ?? 0,
+        'type="number" min="0" step="1" required',
+        '填 0 跟随全局上限（当前 ' + state.data.concurrency + '），填 1 逐个执行，更大值允许并行。所有项目共用全局名额。'
+      ) +
       '<section class="project-commands stack"></section>' +
       '<p class="hint">代理将直接在项目目录工作。新项目会启用默认开发蓝图，可在蓝图页停用。</p></fieldset>',
     editing ? '保存设置' : '创建项目',
     async (data) => {
-      const body = { description: data.get('description'), commands: commands() }
+      const body = { description: data.get('description'), commands: commands(), concurrency: Number(data.get('concurrency')) }
       if (editing || data.get('defaultProfileId'))
         body.defaultProfileId = data.get('defaultProfileId') || null
       const saved = await save(body)
@@ -126,10 +130,12 @@ export function projectEditor(project) {
 }
 
 export function taskEditor(task, status = 'todo') {
+  const project = state.project
+  const projectId = task?.projectId || project.id
   const selected = task?.status || status
   const auto = state.blueprints.some((b) => b.enabled)
   const form = modalForm(
-    task ? '编辑任务' : '新建任务',
+    task ? '编辑任务' : '新建任务 · ' + project.name,
     input('title', '任务标题', task?.title, 'required autofocus placeholder="如，订单列表支持导出 CSV"') +
       area('content', '任务内容', task?.content, 'rows="6" placeholder="写下需求、限制和验收方式"') +
       select('status', '任务状态', stages.map((col) => option(col.id, col.title, selected)).join('')) +
@@ -139,17 +145,25 @@ export function taskEditor(task, status = 'todo') {
     task ? '保存修改' : '创建任务',
     async (data) => {
       const body = Object.fromEntries(data)
-      if (task) await patch('tasks/' + task.id, body)
-      else {
-        await post(projectPath('tasks'), body)
-        state.search = ''
-        state.archived = false
+      if (task) {
+        for (const [key, value] of initial) {
+          if (body[key] === value) delete body[key]
+        }
+        if (!Object.keys(body).length) return
+        await patch('tasks/' + task.id, body)
+      } else {
+        await post('projects/' + projectId + '/tasks', body)
+        if (state.project?.id === projectId) {
+          state.search = ''
+          state.archived = false
+        }
       }
-      changed(task?.projectId || state.project.id)
-      toast(task ? '任务已更新' : '任务已创建')
+      changed(projectId)
+      toast(task ? '任务已更新' : '已在「' + project.name + '」创建任务')
     },
     'editor'
   )
+  const initial = task && new FormData(form)
   form.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()

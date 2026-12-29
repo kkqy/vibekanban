@@ -6,6 +6,7 @@ import {
   iconButton,
   empty,
   modalForm,
+  showModal,
   byID,
   versionLabel,
   actionLink,
@@ -34,7 +35,7 @@ const tabs = {
 export function catalogPage() {
   const [, label, key] = tabs[S.page]
   const content = S.page === 'blueprints' ? blueprints() : S.page === 'operations' ? operations() : types()
-  return `<div class="page-title"><h1>蓝图</h1>${button(key, label, 'plus', 'btn primary')}</div>
+  return `<div class="page-title"><h1>蓝图</h1><div class="actions wrap">${S.page === 'blueprints' ? button('verification-new', '开发验收模板', 'check') : ''}${button(key, label, 'plus', 'btn primary')}</div></div>
  <div class="toolbar">${projectPicker()}<div class="tabs">${Object.entries(tabs)
    .map(([k, [text]]) => `<a href="#${k}" ${k === S.page ? 'aria-current="page"' : ''}>${text}</a>`)
    .join('')}</div></div>
@@ -262,7 +263,33 @@ function typeForm(t) {
   sel.onchange()
 }
 
+function verificationForm() {
+  const project = S.project
+  if (!project.commands.length) {
+    showModal('开发验收模板', `<div class="modal-body">添加一条项目测试命令后，就能让蓝图先运行测试，再交给独立会话审查。</div>
+      <footer>${button('close', '取消')}${button('project-edit', '打开项目设置', 'settings', 'btn primary')}</footer>`)
+    return
+  }
+  modalForm(
+    '开发验收模板 · ' + project.name,
+    '<p class="hint">用户添加未完成任务后，开发代理实现需求。项目测试和独立审查都通过，卡片才进入已完成。</p>' +
+      input('name', '蓝图名称', '开发与自动验收', 'required') +
+      select('commandId', '测试命令', project.commands.map((c) => option(c.id, c.name)).join('')) +
+      select('reviewerId', '审查代理', option('', '跟随项目') + S.profiles.map((p) => option(p.id, p.name)).join(''), '', '每次审查都开启新会话。') +
+      input('repairs', '最多修复次数', 2, 'type="number" min="0" step="1" required', '测试或审查未通过时，在开发会话中修复并重新验收。填 0 则直接退回未完成。') +
+      '<p class="notice">创建后默认停用。启用前请先停用「默认开发」，以免同一需求开发两次。</p>',
+    '创建并查看',
+    async (data) => {
+      const h = await post('projects/' + project.id + '/verification-blueprint', {
+        ...Object.fromEntries(data), repairs: Number(data.get('repairs')),
+      })
+      location.hash = 'blueprint/' + h.id
+    }
+  )
+}
+
 export const catalogActions = {
+  'verification-new': verificationForm,
   'blueprint-new': () => blueprintForm(),
   rename: ({ id }) => blueprintForm(byID(S.blueprints, id)),
   toggle: async ({ id }) => {

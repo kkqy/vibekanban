@@ -121,7 +121,7 @@ function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = 
  ${operationButtons(t.id)}
  ${sessions.length ? `<div class="stack"><h3>关联会话</h3>${sessions.map((s) =>
    `<div class="row"><span>${icon('session', 16)}</span><b>${esc(s.name)}</b>
-   <small>${esc(providerName(s.provider))} · ${esc(s.id.slice(0, 8))}</small><span class="space"></span><time>${stamp(s.updatedAt)}</time></div>`
+   <small>${esc(providerName(s.provider))} · ${esc(s.id.slice(0, 8))}${s.directoryChanged ? ' · 目录已变更，无法续接' : ''}</small><span class="space"></span><time>${stamp(s.updatedAt)}</time></div>`
  ).join('')}</div>` : ''}
  ${
    runs.length

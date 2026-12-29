@@ -16,6 +16,7 @@ async function api(path, data) {
 }
 for (const path of [
   '/blueprint/studio.js',
+  '/blueprint/versions.js',
   '/vendor/graph.js',
   '/vendor/markdown.js',
   '/manage.js',
@@ -23,6 +24,8 @@ for (const path of [
   '/supplier-forms.js',
   '/clients.js',
   '/settings.js',
+  '/maintenance.js',
+  '/monitor.js',
   '/manage-forms.js',
   '/project-setup.js',
 ]) {
@@ -91,4 +94,7 @@ for (const rid of [...change.events[0].runIds, ...dispatch.runIds]) {
 const view = await api(project + 'board')
 assert.equal(view.cards[0].task.status, 'done')
 assert.equal(view.activeAgents, 0)
+assert.equal((await api('monitor?projectId=' + id)).total, 0)
+assert.equal((await api(project + 'backup')).tasks.length, 1)
+assert.equal((await api('storage?days=1')).eligible.runs, 0)
 console.log('已验证内嵌资源、模板、看板和操作执行')

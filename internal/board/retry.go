@@ -62,9 +62,11 @@ func (b *Board) Retry(id, mode string) (Run, error) {
 				return ErrConflict
 			}
 			var waiting bool
-			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM steps WHERE run_id=? AND phase='waiting')
- AND NOT EXISTS(SELECT 1 FROM steps s LEFT JOIN interactions i ON i.step_id=s.id
- WHERE s.run_id=? AND (s.phase IN ('ready','calling','evaluating') OR i.state='pending'))`, id, id).Scan(&waiting); err != nil {
+			// 只有汇合步骤会同时等待、没有唤醒时间、也没有交互请求。
+			if err = tx.QueryRow(`SELECT count(*)>0 AND count(*)=count(*) FILTER(
+				WHERE s.phase='waiting' AND s.wake_at IS NULL AND i.id IS NULL)
+				FROM steps s LEFT JOIN interactions i ON i.step_id=s.id
+				WHERE s.run_id=? AND s.finished_at IS NULL`, id).Scan(&waiting); err != nil {
 				return err
 			}
 			if !waiting {

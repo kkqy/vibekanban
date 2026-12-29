@@ -188,13 +188,25 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			defer os.Remove(path)
 			args = append(args, "--output-schema", path)
 		}
+		// Codex 的所有 MCP 服务共用启动环境，同名变量只能传一个值。
+		owners := make(map[string]struct{ server, value string })
 		for _, s := range servers {
 			if s.Transport == "sse" {
 				return Result{}, fmt.Errorf("Codex 不支持 SSE，请为 %s 配置 Streamable HTTP", s.Name)
 			}
 			flags, extraEnv := codexConfig(s)
 			args = append(args, flags...)
-			env = append(env, extraEnv...)
+			for _, entry := range extraEnv {
+				name, value, _ := strings.Cut(entry, "=")
+				if prev, ok := owners[name]; ok {
+					if prev.value != value {
+						return Result{}, fmt.Errorf("Codex 的 MCP 服务「%s」和「%s」为环境变量 %s 设置了不同的值，请改用不同的变量名", prev.server, s.Name, name)
+					}
+					continue
+				}
+				owners[name] = struct{ server, value string }{s.Name, value}
+				env = append(env, entry)
+			}
 		}
 	} else if settings != nil {
 		data, err := json.Marshal(settings)
@@ -295,11 +307,12 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		return response, fmt.Errorf("%s 执行失败（%w）：%s", req.Agent, err, detail)
 	}
 	if sessionMismatch {
-		return Result{}, fmt.Errorf("%s 未能续接指定的会话，请检查原会话是否仍可用", req.Agent)
+		response.Text = ""
+		return response, fmt.Errorf("%s 未能续接指定的会话，请检查原会话是否仍可用", req.Agent)
 	}
 	// 带回复要求且有原生会话时，由看板统一校验空回复并决定是否续接。
 	if response.Text == "" && (req.ResponseInstructions == "" || response.SessionID == "") {
-		return Result{}, fmt.Errorf("%s 没有返回执行结果，请检查登录状态和执行记录", req.Agent)
+		return Result{Model: response.Model, Usage: response.Usage}, fmt.Errorf("%s 没有返回执行结果，请检查登录状态和执行记录", req.Agent)
 	}
 	return response, nil
 }

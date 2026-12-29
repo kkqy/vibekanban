@@ -81,10 +81,18 @@ export function historyPage() {
     events = q.has('events')
   const options = (field, all, items) =>
     option('', all, q.get(field)) + items.map((p) => option(p.id, p.name, q.get(field))).join('')
-  return `<div class="page-title"><h1>执行记录</h1>${button('reload', '刷新', 'refresh')}</div>
- <div class="toolbar">${projectPicker()}<div class="tabs">
- ${['执行明细', '按事件分组'].map((name, i) => `<a href="#history${i ? '?events=1' : ''}" ${!!i === events ? 'aria-current="page"' : ''}>${name}</a>`).join('')}</div></div>
- <form class="history-filters">
+  const monitor = state.page === 'monitor'
+  const picker = monitor
+    ? `<div class="project-switch"><label class="select-wrap">${icon('folder', 17)}
+        <select id="monitor-project" aria-label="监控项目">${options('projectId', '所有项目', state.projects)}</select>${icon('down', 14)}</label></div>`
+    : projectPicker()
+  const tabs = [['history', '执行明细'], ['history?events=1', '按事件分组'], ['monitor', '运行监控']]
+  const selected = monitor ? 2 : events ? 1 : 0
+  const header = `<div class="page-title"><h1>执行记录</h1>${button('reload', '刷新', 'refresh')}</div>
+ <div class="toolbar">${picker}<div class="tabs">
+ ${tabs.map(([route, name], i) => `<a href="#${route}" ${i === selected ? 'aria-current="page"' : ''}>${name}</a>`).join('')}</div></div>`
+  if (monitor) return header + '<div id="monitor"></div>'
+  return header + `<form class="history-filters">
  ${
    events
      ? '<input type="hidden" name="events" value="1">' +
@@ -180,7 +188,8 @@ export function systemInfo(online) {
   ]
   showModal(
     '运行状态',
-    `<div class="modal-body"><dl>${fields.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>`,
+    `<div class="modal-body"><dl>${fields.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>
+     <footer><a href="#monitor" data-do="close" class="btn primary">${icon('activity', 17)}运行监控</a></footer>`,
     'small'
   )
 }

@@ -120,6 +120,13 @@ export function duration(start, end) {
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
 }
+export function callDuration(ms) {
+  if (ms < 1000) return ms + ' 毫秒'
+  if (ms < 60000) return (ms / 1000).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' 秒'
+  const seconds = Math.floor(ms / 1000)
+  const hours = Math.floor(seconds / 3600)
+  return (hours ? hours + ' 小时 ' : '') + (Math.floor(seconds / 60) % 60) + ' 分 ' + (seconds % 60) + ' 秒'
+}
 export function button(action, label, name, style = 'btn', extra = '') {
   return `<button type="button" class="${style}" data-do="${action}" ${extra}>${name ? icon(name, 17) : ''}${label}</button>`
 }

@@ -28,6 +28,12 @@ type Revision struct {
 	Catalog   bp.Catalog `json:"catalog"`
 	CreatedAt string     `json:"createdAt"`
 }
+type VersionInfo struct {
+	Version   int    `json:"version"`
+	CreatedAt string `json:"createdAt"`
+}
+
+var ErrBlueprintConflict = errors.New("蓝图已有更新，请先对比最新版本")
 
 type InvalidGraph []bp.Diagnostic
 
@@ -80,6 +86,20 @@ func loadVersion(q queryer, id string, version int) (Revision, error) {
 
 func (b *Board) Revision(id string, version int) (Revision, error) {
 	return revision(b.db, id, version)
+}
+
+func (b *Board) Versions(id string) ([]VersionInfo, error) {
+	list, err := collect(b.db, `SELECT version,created_at FROM blueprint_versions
+ WHERE blueprint_id=? ORDER BY version DESC`, func(s scanner) (VersionInfo, error) {
+		var version int
+		var ts int64
+		err := s.Scan(&version, &ts)
+		return VersionInfo{Version: version, CreatedAt: stamp(ts)}, err
+	}, id)
+	if err == nil && len(list) == 0 {
+		return nil, ErrMissing
+	}
+	return list, err
 }
 
 func (b *Board) plan(q queryer, id string, ver int) (*bp.Plan, error) {
@@ -252,6 +272,14 @@ func (b *Board) CreateBlueprint(pid, name string, enabled bool, g bp.Graph) (Blu
 }
 
 func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool, g *bp.Graph) (Blueprint, error) {
+	return b.updateBlueprint(id, name, enabled, g, nil)
+}
+
+func (b *Board) SaveBlueprint(id string, baseVersion int, g bp.Graph) (Blueprint, error) {
+	return b.updateBlueprint(id, nil, nil, &g, &baseVersion)
+}
+
+func (b *Board) updateBlueprint(id string, name *string, enabled *bool, g *bp.Graph, baseVersion *int) (Blueprint, error) {
 	b.definitions.Lock()
 	defer b.definitions.Unlock()
 	h := Blueprint{ID: id}
@@ -259,6 +287,9 @@ func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool, g *bp.Gr
 	if g != nil {
 		if err := b.db.QueryRow("SELECT project_id,saved_version FROM blueprints WHERE id=?", id).Scan(&h.ProjectID, &h.SavedVersion); err != nil {
 			return h, err
+		}
+		if baseVersion != nil && *baseVersion != h.SavedVersion {
+			return h, ErrBlueprintConflict
 		}
 		var err error
 		rev, err = prepareRevision(b.db, h, *g)

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 统一概念 | [领域词汇](../CONTEXT.md) · [产品验收](prd.md#12-验收示例) | [场景与工程验收](design/acceptance.md) · [本地联调记录](design/acceptance.md#本地联调记录) |
 | 存储和升级 | [实体、事务、迁移与回退](design/data.md) | [SQLite 运行表](design/schema.sql) · [会话表](design/sessions.sql) |
-| 蓝图编译和编辑 | [节点使用指南](design/nodes.md) · [类型、引脚、节点目录与组合](design/graph.md) | [默认开发](design/examples/default-development.json) · [切换审查模型](design/examples/review-agent.json) · [项目盘点](design/examples/inventory.json) · [并行审查](design/examples/parallel-review.json) · [任务讨论](design/examples/task-session.json) · [交付验收](design/examples/delivery.json) |
+| 蓝图编译和编辑 | [节点使用指南](design/nodes.md) · [类型、引脚、节点目录与组合](design/graph.md) | [默认开发](design/examples/default-development.json) · [开发验收](design/examples/verified-development.json) · [切换审查模型](design/examples/review-agent.json) · [项目盘点](design/examples/inventory.json) · [并行审查](design/examples/parallel-review.json) · [任务讨论](design/examples/task-session.json) · [交付验收](design/examples/delivery.json) |
 | 执行引擎 | [调度、汇合、交互、恢复与版本](design/runtime.md) | [执行验收](design/acceptance.md#交互执行与恢复) |
 | 代理和工具 | [供应商、客户端、代理配置与扩展](design/agents.md) | [代理验收](design/acceptance.md#agent-调用与扩展) |
 | HTTP 与 Web | [接口用法、页面和交互](design/web.md) | [OpenAPI 3.1 契约](design/openapi.yaml) |
@@ -62,7 +62,7 @@ flowchart LR
 | --- | --- | --- |
 | [main.go](../main.go)、[http.go](../http.go)、[auth.go](../auth.go) | 进程生命周期、配置、静态资源、登录会话、跨站写入限制、SSE | 按资源注册新路由，HTTP 只解码、调用用例和返回可定位的错误 |
 | [store.go](../internal/board/store.go) | `Board` 作为用例入口，数据库连接、写入串行化、变更通知 | 启动依次迁移、恢复、调度。表中保存运行事实，内存维护编译缓存、活动调用和安装进度。进度日志只通知界面，产生就绪步骤时同时唤醒调度器 |
-| [tasks.go](../internal/board/tasks.go)、[execute.go](../internal/board/execute.go) | 任务读写入口、进程取消与全局并发额度 | 以任务变更、事件分发和执行推进取代按任务出队及固定分工。按 `runId` 停止，主、子代理均由图调用 |
+| [tasks.go](../internal/board/tasks.go)、[execute.go](../internal/board/execute.go) | 任务内容版本、进程取消、全局与项目并发额度 | 以任务变更、事件分发和执行推进取代按任务出队及固定分工。可按执行或整条事件链停止，主、子代理均由图调用 |
 | [workspace.go](../internal/board/workspace.go) | 旧工作树、文件和补丁查看 | 项目可以是普通目录，默认工作目录为项目自身。保留旧成果的读取路径 |
 | [project_setup.go](../internal/board/project_setup.go) · [project-setup.js](../web/project-setup.js) | 新建、打开或克隆项目 | 浏览服务端目录，预览名称与路径，确认手填值冲突时的建议，准备目录后再登记项目 |
 | [internal/blueprint](../internal/blueprint) | 纯 Go，输入是定义、类型目录和值 | 编译图、校验引脚、按需解释数据线、拼装提示词和校验具名输出。通过调用参数接收读取函数，不依赖 HTTP、SQL 或具体代理 |

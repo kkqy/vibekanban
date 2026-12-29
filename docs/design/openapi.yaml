@@ -64,12 +64,48 @@ paths:
               schema: {"type": "string"}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
+  /monitor:
+    get:
+      summary: 查看运行中的步骤、近期异常及客户端用量
+      operationId: getMonitor
+      description: 执行、排队和等待取当前状态。受阻、失败和中断取近 24 小时结束的步骤，包含已由失败分支处理的步骤。
+      parameters:
+        - {"name": "projectId", "in": "query", "schema": {"type": "string"}, "description": "省略时查看所有项目"}
+        - {"name": "state", "in": "query", "schema": {"$ref": "#/components/schemas/MonitorState"}, "description": "仅筛选步骤列表和总数，省略时显示所有状态"}
+        - {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}, "description": "跳过的步骤数"}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Monitor"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /storage:
+    get:
+      summary: 统计存储占用和可清理的历史记录
+      operationId: getStorage
+      parameters:
+        - {"name": "days", "in": "query", "schema": {"type": "integer", "minimum": 0}, "description": "按保留天数预览，省略沿用系统设置，0 只统计现有记录"}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageStats"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /storage/cleanup:
+    post:
+      summary: 按保留天数清理所有项目的历史记录
+      operationId: cleanHistory
+      description: 仅清理整条链已结束且期限内无活动的事件和过期蓝图版本。保留生效版、最新保存版、仍被执行引用的版本及全部卡片和会话，不更改自动清理设置。
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CleanupInput"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageStats", "required": ["removed"]}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /settings:
     get:
       summary: 读取生效的运行设置
       operationId: getSettings
       responses:
-        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings"}}}}
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings", "required": ["chainLimit", "retentionDays"]}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -78,7 +114,7 @@ paths:
       operationId: saveSettings
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings"}}}}
       responses:
-        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings"}}}}
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RuntimeSettings", "required": ["chainLimit", "retentionDays"]}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -154,6 +190,29 @@ paths:
       responses:
         "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
         "409": {"$ref": "#/components/responses/Error"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/restore:
+    post:
+      summary: 将备份恢复为新项目
+      operationId: restoreProject
+      description: 重新分配标识并更新引用，不触发任务事件。所有蓝图从版本 1 开始，初始停用。
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RestoreInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
+        "409": {"$ref": "#/components/responses/Error"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/backup:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 导出项目定义及全部卡片
+      operationId: exportProject
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectBackup"}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -348,6 +407,18 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/verification-blueprint:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    post:
+      summary: 创建包含测试、独立审查和限次修复的停用蓝图
+      operationId: createVerificationBlueprint
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VerificationTemplate"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Blueprint"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /projects/{projectId}/blueprints:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}
@@ -390,7 +461,7 @@ paths:
     post:
       summary: 校验图并定位到节点和引脚
       operationId: validateGraph
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SaveGraph"}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ValidateGraph"}}}}
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Validation"}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
@@ -421,12 +492,23 @@ paths:
   /blueprints/{blueprintId}/versions:
     parameters:
       - {"$ref": "#/components/parameters/blueprintId"}
+    get:
+      summary: 按版本号倒序列出保留的蓝图版本
+      operationId: listBlueprintVersions
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/VersionInfo"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
     post:
       summary: 保存不可变版本并返回当前两版指针
+      description: 缺少有效的基础版本返回 400。基础版本与最新保存版不符时返回 409，不覆盖已有更新。
       operationId: saveBlueprint
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SaveGraph"}}}}
       responses:
         "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Blueprint"}}}}
+        "400": {"$ref": "#/components/responses/Error"}
+        "409": {"$ref": "#/components/responses/Error"}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -490,6 +572,18 @@ paths:
       operationId: getEvent
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EventGroup"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /events/{eventId}/stop:
+    parameters:
+      - {"$ref": "#/components/parameters/eventId"}
+    post:
+      summary: 停止同一根事件下所有未结束的执行
+      operationId: stopChain
+      description: 可传入链中任一事件的标识。已结束的执行保持原状。
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StopChainResult"}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -558,6 +652,7 @@ paths:
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Retry"}}}}
       responses:
         "202": {"description": "已接受，执行异步推进", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}}
+        "409": {"$ref": "#/components/responses/Error"}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -935,14 +1030,46 @@ components:
       additionalProperties: false
     Project:
       type: object
-      required: ["id", "name", "path", "description"]
+      required: ["id", "name", "path", "description", "commands", "concurrency"]
       properties:
         id: {"type": "string"}
         name: {"type": "string"}
         path: {"type": "string"}
         description: {"type": "string"}
         commands: {"type": "array", "items": {"$ref": "#/components/schemas/ProjectCommand"}}
+        concurrency: {"type": "integer", "minimum": 0, "description": "项目内代理步骤的并发上限，0 沿用系统上限，1 串行执行"}
         defaultProfileId: {"type": "string"}
+      additionalProperties: false
+    ProjectBackup:
+      type: object
+      description: 导出时清空项目标识、目录和卡片的项目标识。不含目录文件、全局配置、执行历史、会话和变量当前值。
+      required: ["format", "project", "types", "operations", "blueprints", "tasks"]
+      properties:
+        format: {"const": 1}
+        project: {"$ref": "#/components/schemas/Project"}
+        profileNames: {"type": "object", "additionalProperties": {"type": "string"}, "description": "仅包含被此项目引用的代理配置标识与名称"}
+        types: {"type": "array", "items": {"$ref": "#/components/schemas/TypeDef"}}
+        operations: {"type": "array", "items": {"$ref": "#/components/schemas/Operation"}}
+        blueprints:
+          type: array
+          description: 各蓝图的最新保存版
+          items:
+            type: object
+            required: ["name", "graph"]
+            properties:
+              name: {"type": "string"}
+              graph: {"$ref": "#/components/schemas/Graph"}
+            additionalProperties: false
+        tasks: {"type": "array", "items": {"$ref": "#/components/schemas/Task"}, "description": "包含归档卡片"}
+      additionalProperties: false
+    RestoreInput:
+      type: object
+      required: ["backup"]
+      properties:
+        backup: {"$ref": "#/components/schemas/ProjectBackup"}
+        profileBindings: {"type": "object", "additionalProperties": {"type": "string"}, "description": "备份中的代理配置标识到目标看板已有配置标识的映射。未指定则沿用原标识。"}
+        name: {"type": "string", "description": "留空沿用原项目名并自动避开重名。指定名称已被占用时返回 409。"}
+        path: {"type": "string", "description": "未被其他项目关联的已有目录，省略时新建空目录"}
       additionalProperties: false
     DirectoryList:
       type: object
@@ -975,6 +1102,7 @@ components:
         branch: {"type": "string", "description": "克隆时可指定分支，留空使用默认分支。"}
         description: {"type": "string"}
         commands: {"type": "array", "items": {"$ref": "#/components/schemas/ProjectCommand"}}
+        concurrency: {"type": "integer", "minimum": 0, "description": "项目内代理步骤的并发上限，0 沿用系统上限，1 串行执行"}
         defaultProfileId: {"type": "string"}
         managed: {"type": "boolean", "deprecated": true, "description": "兼容旧版。true 对应 blank 模式。"}
       additionalProperties: false
@@ -987,20 +1115,26 @@ components:
       type: object
       properties:
         name: {"type": "string"}
-        path: {"type": "string"}
+        path: {"type": "string", "description": "存在未结束的执行时不能更改目录。更改后不能续接原目录的会话。"}
         description: {"type": "string"}
         commands: {"type": "array", "items": {"$ref": "#/components/schemas/ProjectCommand"}}
+        concurrency: {"type": "integer", "minimum": 0, "description": "项目内代理步骤的并发上限，0 沿用系统上限，1 串行执行"}
         defaultProfileId: {"type": ["string", "null"]}
       additionalProperties: false
       minProperties: 1
     Task:
+      $ref: "#/components/schemas/TaskSnapshot"
+      required: ["contentVersion"]
+    TaskSnapshot:
       type: object
+      description: 升级前已存入事件的快照可能没有内容版本。
       required: ["id", "projectId", "title", "content", "status", "position", "createdAt", "updatedAt"]
       properties:
         id: {"type": "integer"}
         projectId: {"type": "string"}
         title: {"type": "string"}
         content: {"type": "string"}
+        contentVersion: {"type": "integer", "minimum": 1, "description": "标题或正文发生变化时递增"}
         status: {"type": "string", "enum": ["todo", "doing", "done"]}
         position: {"type": "integer"}
         createdAt: {"type": "string", "format": "date-time"}
@@ -1076,11 +1210,12 @@ components:
       additionalProperties: false
     TaskSession:
       type: object
-      required: ["id", "name", "provider", "updatedAt"]
+      required: ["id", "name", "provider", "updatedAt", "directoryChanged"]
       properties:
         id: {"type": "string", "description": "会话引用的内部标识"}
         name: {"type": "string"}
         provider: {"$ref": "#/components/schemas/ProviderId"}
+        directoryChanged: {"type": "boolean", "description": "项目目录已更改，原会话仅供查看"}
         updatedAt: {"type": "string", "format": "date-time"}
       additionalProperties: false
     TaskDetail:
@@ -1107,6 +1242,83 @@ components:
         task: {"$ref": "#/components/schemas/Task"}
         events: {"type": "array", "items": {"$ref": "#/components/schemas/Dispatch"}}
       additionalProperties: false
+    MonitorState:
+      type: string
+      enum: ["running", "queued", "waiting", "blocked", "failed"]
+      description: 等待占用中的会话计入排队，中断计入失败。
+    MonitoredStep:
+      type: object
+      required: ["state", "projectId", "projectName", "blueprintId", "blueprintName", "version", "runId", "stepId", "nodeId", "label", "kind", "at"]
+      properties:
+        state: {"$ref": "#/components/schemas/MonitorState"}
+        projectId: {"type": "string"}
+        projectName: {"type": "string"}
+        blueprintId: {"type": "string"}
+        blueprintName: {"type": "string"}
+        version: {"type": "integer", "minimum": 1}
+        runId: {"type": "string"}
+        stepId: {"type": "integer"}
+        nodeId: {"type": "string"}
+        label: {"type": "string"}
+        kind: {"type": "string"}
+        taskId: {"type": "integer"}
+        taskTitle: {"type": "string"}
+        reason: {"type": "string"}
+        at: {"type": "string", "format": "date-time", "description": "依次取步骤结束、开始或创建时间"}
+      additionalProperties: false
+    ClientUsage:
+      type: object
+      required: ["provider", "calls", "durationMs", "usageCalls"]
+      properties:
+        provider: {"$ref": "#/components/schemas/ProviderId"}
+        calls: {"type": "integer", "minimum": 0, "description": "实际调用次数，含报错和自动修正"}
+        durationMs: {"type": "integer", "minimum": 0, "description": "调用总耗时，不含排队"}
+        usageCalls: {"type": "integer", "minimum": 0, "description": "上报词元总数的调用次数"}
+        totalTokens: {"type": "integer", "minimum": 0, "description": "仅累计已上报的词元总数，无报告时省略"}
+      additionalProperties: false
+    Monitor:
+      type: object
+      required: ["counts", "steps", "usage", "total", "offset", "limit"]
+      properties:
+        counts:
+          type: object
+          required: ["running", "queued", "waiting", "blocked", "failed"]
+          propertyNames: {"$ref": "#/components/schemas/MonitorState"}
+          additionalProperties: {"type": "integer", "minimum": 0}
+        steps: {"type": "array", "items": {"$ref": "#/components/schemas/MonitoredStep"}}
+        usage: {"type": "array", "items": {"$ref": "#/components/schemas/ClientUsage"}, "description": "按客户端汇总近 24 小时已结束且记录了调用次数的步骤"}
+        total: {"type": "integer", "minimum": 0, "description": "筛选后步骤总数"}
+        offset: {"type": "integer", "minimum": 0}
+        limit: {"const": 50}
+      additionalProperties: false
+    CleanupInput:
+      type: object
+      required: ["days"]
+      properties:
+        days: {"type": "integer", "minimum": 1, "description": "本次清理保留的天数"}
+      additionalProperties: false
+    HistoryCounts:
+      type: object
+      required: ["events", "runs", "steps", "logs", "interactions", "versions"]
+      properties:
+        events: {"type": "integer", "minimum": 0}
+        runs: {"type": "integer", "minimum": 0}
+        steps: {"type": "integer", "minimum": 0}
+        logs: {"type": "integer", "minimum": 0}
+        interactions: {"type": "integer", "minimum": 0}
+        versions: {"type": "integer", "minimum": 0}
+      additionalProperties: false
+    StorageStats:
+      type: object
+      required: ["databaseBytes", "walBytes", "days", "records", "eligible"]
+      properties:
+        databaseBytes: {"type": "integer", "minimum": 0, "description": "数据库文件字节数，清理后空间可复用，文件不一定缩小"}
+        walBytes: {"type": "integer", "minimum": 0, "description": "预写日志文件字节数"}
+        days: {"type": "integer", "minimum": 0}
+        records: {"$ref": "#/components/schemas/HistoryCounts", "description": "现有记录数"}
+        eligible: {"$ref": "#/components/schemas/HistoryCounts", "description": "当前可清理数，保留天数为 0 时各项均为 0"}
+        removed: {"$ref": "#/components/schemas/HistoryCounts", "description": "手动清理实际删除数，其余统计为清理后的值"}
+      additionalProperties: false
     RuntimeSettings:
       type: object
       required: ["projectsDir", "importDir", "defaultAgent", "concurrency", "timeout"]
@@ -1115,6 +1327,8 @@ components:
         importDir: {"type": "string", "minLength": 1, "description": "服务端扩展扫描目录"}
         defaultAgent: {"oneOf": [{"const": ""}, {"$ref": "#/components/schemas/ProviderId"}], "description": "新项目默认客户端，空字符串表示自动选择"}
         concurrency: {"type": "integer", "minimum": 1}
+        chainLimit: {"type": "integer", "minimum": 0, "description": "同一事件链可触发的执行数，不含重试，0 使用默认值 100"}
+        retentionDays: {"type": "integer", "minimum": 0, "description": "历史保留天数。0 关闭自动清理，正数在启动时及此后每 24 小时清理一次。"}
         timeout: {"type": "string", "description": "单次调用的正时长，例如 30m、2h"}
       additionalProperties: false
     KeyStatus:
@@ -1381,7 +1595,7 @@ components:
         skills: {"type": "boolean"}
         structured: {"type": "string", "enum": ["native", "validated", "none"]}
         progress: {"type": "boolean"}
-        usage: {"type": "boolean"}
+        usage: {"type": "boolean", "description": "支持读取客户端用量，实际返回的字段取决于客户端报告"}
         description: {"type": "string"}
       additionalProperties: false
     Extension:
@@ -1901,10 +2115,34 @@ components:
         catalog: {"$ref": "#/components/schemas/Catalog"}
         createdAt: {"type": "string", "format": "date-time"}
       additionalProperties: false
-    SaveGraph:
+    VerificationTemplate:
+      type: object
+      required: ["name", "commandId"]
+      properties:
+        name: {"type": "string", "minLength": 1}
+        commandId: {"type": "string", "description": "项目中已有的测试命令标识"}
+        reviewerId: {"type": "string", "description": "审查代理配置标识，留空跟随项目"}
+        repairs: {"type": "integer", "minimum": 0, "default": 0, "description": "最多自动修复次数，0 只验证"}
+      additionalProperties: false
+    VersionInfo:
+      type: object
+      required: ["version", "createdAt"]
+      properties:
+        version: {"type": "integer", "minimum": 1}
+        createdAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    ValidateGraph:
       type: object
       required: ["graph"]
       properties:
+        graph: {"$ref": "#/components/schemas/Graph"}
+        baseVersion: {"type": "integer", "description": "校验时忽略"}
+      additionalProperties: false
+    SaveGraph:
+      type: object
+      required: ["graph", "baseVersion"]
+      properties:
+        baseVersion: {"type": "integer", "minimum": 1, "description": "编辑开始时的最新保存版本号。恢复历史版本也需以最新保存版为基础。"}
         graph: {"$ref": "#/components/schemas/Graph"}
       additionalProperties: false
     Validation:
@@ -1916,9 +2154,11 @@ components:
       additionalProperties: false
     TriggerEvent:
       type: object
-      required: ["id", "projectId", "kind", "source", "createdAt"]
+      required: ["id", "rootId", "depth", "projectId", "kind", "source", "createdAt"]
       properties:
         id: {"type": "string"}
+        rootId: {"type": "string", "description": "所属事件链的根事件标识"}
+        depth: {"type": "integer", "minimum": 0, "description": "根事件为 0，子事件逐级加 1"}
         projectId: {"type": "string"}
         kind:
           type: string
@@ -1927,13 +2167,20 @@ components:
         operationId: {"type": "string"}
         operationName: {"type": "string"}
         taskId: {"type": "integer"}
-        task: {"$ref": "#/components/schemas/Task"}
-        before: {"$ref": "#/components/schemas/Task"}
-        after: {"$ref": "#/components/schemas/Task"}
+        task: {"$ref": "#/components/schemas/TaskSnapshot"}
+        before: {"$ref": "#/components/schemas/TaskSnapshot"}
+        after: {"$ref": "#/components/schemas/TaskSnapshot"}
         args: {"type": "object", "additionalProperties": {}}
         parentRunId: {"type": "string"}
         parentStepId: {"type": "integer"}
         createdAt: {"type": "string", "format": "date-time"}
+      additionalProperties: false
+    StopChainResult:
+      type: object
+      required: ["rootId", "stopped"]
+      properties:
+        rootId: {"type": "string"}
+        stopped: {"type": "integer", "minimum": 0, "description": "本次停止的执行数"}
       additionalProperties: false
     EventGroup:
       type: object
@@ -1983,7 +2230,7 @@ components:
         startedAt: {"type": "string", "format": "date-time"}
         finishedAt: {"type": "string", "format": "date-time"}
         requestId: {"type": "string"}
-        error: {"$ref": "#/components/schemas/Diagnostic"}
+        error: {"$ref": "#/components/schemas/Diagnostic", "description": "蓝图将任务改为已完成或未完成时，若任务快照或代理读取的内容版本已过期，报告 task_changed。"}
       additionalProperties: false
     Branch:
       type: object
@@ -2048,7 +2295,7 @@ components:
       type: object
       required: ["mode"]
       properties:
-        mode: {"type": "string", "enum": ["restart", "resume", "branch"]}
+        mode: {"type": "string", "enum": ["restart", "resume", "branch"], "description": "branch 仅适用于存在未处理失败且其余未结束步骤都在等待汇合的执行。"}
       additionalProperties: false
     InteractionBase:
       type: object
@@ -2198,8 +2445,21 @@ components:
             status: {"type": "string", "enum": ["completed", "blocked", "failed"], "description": "本次代理调用的结果。受阻与失败均走失败出口，具体原因见步骤错误。"}
             corrections: {"type": "integer", "minimum": 0, "maximum": 2, "description": "本步骤续接原会话进行自动修正的次数，不含首次调用"}
             summary: {"type": "string", "description": "代理在具名结果之外提供的执行说明"}
-            model: {"type": "string"}
-            usage: {"type": "object", "additionalProperties": {}}
+            calls: {"type": "integer", "minimum": 1, "maximum": 3, "description": "实际调用次数，含报错和自动修正"}
+            durationMs: {"type": "integer", "minimum": 0, "description": "各轮调用耗时之和，不含排队"}
+            usageCalls: {"type": "integer", "minimum": 1, "maximum": 3, "description": "上报词元总数的调用次数，无报告时省略"}
+            model: {"type": "string", "description": "最后一次上报的实际模型，同轮上报模型列表时用顿号分隔"}
+            usage:
+              type: object
+              description: 按字段累加各轮已上报的词元数，未上报的字段省略。兼容历史用量字段。
+              properties:
+                inputTokens: {"type": "integer", "minimum": 0, "description": "输入，含缓存"}
+                outputTokens: {"type": "integer", "minimum": 0, "description": "输出，含推理"}
+                cachedInputTokens: {"type": "integer", "minimum": 0, "description": "读取缓存"}
+                cacheWriteTokens: {"type": "integer", "minimum": 0, "description": "写入缓存"}
+                reasoningTokens: {"type": "integer", "minimum": 0, "description": "推理"}
+                totalTokens: {"type": "integer", "minimum": 0}
+              additionalProperties: {}
             tools: {"type": "array", "items": {"type": "object", "additionalProperties": {}}}
           additionalProperties: false
       additionalProperties: false

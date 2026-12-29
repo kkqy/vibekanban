@@ -49,12 +49,13 @@ type Board struct {
 }
 
 type runningCall struct {
-	runID   string
-	agent   bool
-	calling bool
-	cancel  context.CancelFunc
-	session string
-	wait    chan struct{}
+	projectID string
+	runID     string
+	agent     bool
+	calling   bool
+	cancel    context.CancelFunc
+	session   string
+	wait      chan struct{}
 }
 
 type queryer interface {
@@ -113,6 +114,18 @@ func Open(parent context.Context, dataDir string, runner Runner) (*Board, error)
 	}
 	b.db.SetMaxOpenConns(4)
 	b.db.SetMaxIdleConns(4)
+	b.autoCleanHistory()
+	b.wg.Go(func() {
+		daily := time.Tick(24 * time.Hour)
+		for {
+			select {
+			case <-b.ctx.Done():
+				return
+			case <-daily:
+				b.autoCleanHistory()
+			}
+		}
+	})
 	b.wg.Go(b.schedule)
 	return b, nil
 }

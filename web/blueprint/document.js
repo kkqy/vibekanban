@@ -198,6 +198,16 @@ export function removeNodes(g, ids) {
   }
 }
 
+export function repeatedOperations(g, catalog) {
+  const listeners = new Set()
+  const triggers = new Set()
+  for (const node of g.nodes) {
+    if (node.kind === 'event.operation') listeners.add(node.config.operationId)
+    if (node.kind === 'operation.emit') triggers.add(node.config.operationId)
+  }
+  return catalog.operations.filter((op) => listeners.has(op.id) && triggers.has(op.id)).map((op) => op.name)
+}
+
 // 操作按参数标识匹配。只有牵涉连线、默认值或组合端口的旧参数需要作者手工处理。
 export function operationChanges(g, previous, current) {
   const changes = []

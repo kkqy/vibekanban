@@ -76,6 +76,21 @@ type projectIndex struct {
 	paths map[string]string
 }
 
+// 新建目录按预留的路径查重。已有目录还要识别符号链接、大小写别名等。
+func (index projectIndex) lookup(path string) (string, bool) {
+	if id, ok := index.paths[path]; ok {
+		return id, true
+	}
+	if info, err := os.Stat(path); err == nil {
+		for other, id := range index.paths {
+			if existing, err := os.Stat(other); err == nil && os.SameFile(info, existing) {
+				return id, true
+			}
+		}
+	}
+	return "", false
+}
+
 // 调用方持有 b.mu，克隆中的目录还没有项目 ID。
 func (b *Board) projectLocations(q queryer, except string) (projectIndex, error) {
 	index := projectIndex{names: map[string]bool{}, paths: map[string]string{}}
@@ -107,10 +122,13 @@ func (b *Board) checkProjectLocation(q queryer, before, next Project) error {
 	if err != nil {
 		return err
 	}
-	_, taken := index.paths[next.Path]
-	if before.Name != next.Name && index.names[strings.ToLower(next.Name)] ||
-		before.Path != next.Path && taken {
+	if before.Name != next.Name && index.names[strings.ToLower(next.Name)] {
 		return ErrProjectConflict
+	}
+	if before.Path != next.Path {
+		if _, taken := index.lookup(next.Path); taken {
+			return ErrProjectConflict
+		}
 	}
 	return nil
 }
@@ -152,10 +170,10 @@ func repositoryName(repository string) (string, error) {
 }
 
 func (b *Board) PreviewProject(input object) (ProjectPreview, error) {
-	return b.planProject(input, false)
+	return b.planProject(input, false, "")
 }
 
-func (b *Board) planProject(input object, reserve bool) (ProjectPreview, error) {
+func (b *Board) planProject(input object, reserve bool, defaultName string) (ProjectPreview, error) {
 	name := strings.TrimSpace(bp.Text(input["name"]))
 	path := strings.TrimSpace(bp.Text(input["path"]))
 	mode := bp.Text(input["mode"])
@@ -167,7 +185,7 @@ func (b *Board) planProject(input object, reserve bool) (ProjectPreview, error) 
 		}
 	}
 	preview := ProjectPreview{Mode: mode}
-	base := name
+	base := cmp.Or(name, defaultName)
 	switch mode {
 	case "existing":
 		dir, err := b.projectDir(path)
@@ -175,7 +193,7 @@ func (b *Board) planProject(input object, reserve bool) (ProjectPreview, error) 
 			return preview, err
 		}
 		path = dir
-		base = cmp.Or(name, filepath.Base(dir))
+		base = cmp.Or(base, filepath.Base(dir))
 	case "clone":
 		repository := strings.TrimSpace(bp.Text(input["repository"]))
 		if repository == "" {
@@ -209,7 +227,7 @@ func (b *Board) planProject(input object, reserve bool) (ProjectPreview, error) 
 	preview.Name = base
 	preview.Path = cmp.Or(path, filepath.Join(parent, base))
 	if mode == "existing" {
-		if id, taken := index.paths[path]; taken {
+		if id, taken := index.lookup(path); taken {
 			if id == "" {
 				return preview, fmt.Errorf("%w，该目录正在创建项目，请稍后再打开", ErrProjectConflict)
 			}
@@ -261,7 +279,15 @@ func (b *Board) planProject(input object, reserve bool) (ProjectPreview, error) 
 }
 
 func (b *Board) CreateProject(ctx context.Context, input object) (Project, error) {
-	plan, err := b.planProject(input, true)
+	return b.createProject(ctx, input, nil)
+}
+
+func (b *Board) createProject(ctx context.Context, input object, backup *ProjectBackup) (Project, error) {
+	var defaultName string
+	if backup != nil {
+		defaultName = strings.TrimSpace(backup.Project.Name)
+	}
+	plan, err := b.planProject(input, true, defaultName)
 	if err != nil {
 		return Project{}, err
 	}
@@ -317,6 +343,13 @@ func (b *Board) CreateProject(ctx context.Context, input object) (Project, error
 	}
 	// Git 在事务外执行，克隆期间其他项目仍能读写看板。
 	err = b.update(func(tx *sql.Tx) error {
+		if backup != nil {
+			p.ID = uid()
+			if err := writeProject(tx, p); err != nil {
+				return err
+			}
+			return backup.restore(tx, p)
+		}
 		var err error
 		p, err = b.insertProject(tx, p)
 		return err

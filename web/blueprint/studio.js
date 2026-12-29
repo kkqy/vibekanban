@@ -14,6 +14,8 @@ import {
   projectPath,
   badge,
   option,
+  showModal,
+  confirmAction,
 } from '../ui.js'
 import { icon } from '../icons.js'
 import {
@@ -24,6 +26,7 @@ import {
   removeNodes,
   portAt,
   operationChanges,
+  repeatedOperations,
   properties,
   disconnectMissing,
 } from './document.js'
@@ -31,15 +34,17 @@ import { renderPalette, variableList, showPicker, closePicker } from './palette.
 import { setupCanvas } from './canvas.js'
 import { configureNode, variableForm, liveForm } from './config.js'
 import { inspect, inspectActions, timeline } from './inspector.js'
+import { graphChanges, revisionView, versionPanel } from './versions.js'
 
 const drafts = new Map()
 const snap = (g) => JSON.stringify(g)
 
 function structure(s) {
-  const steps = s.readonly ? '执行步骤' : '节点库'
-  const right = s.readonly ? '执行详情' : '节点属性'
-  const glyph = s.readonly ? 'activity' : 'layers'
-  const back = s.readonly ? '返回执行记录' : '返回蓝图列表'
+  const steps = s.preview ? '版本历史' : s.detail ? '执行步骤' : '节点库'
+  const right = s.detail ? '执行详情' : '节点属性'
+  const glyph = s.preview ? 'history' : s.detail ? 'activity' : 'layers'
+  const back = s.preview ? '返回编辑器' : s.detail ? '返回执行记录' : '返回蓝图列表'
+  const backPath = s.preview ? 'blueprint/' + s.bid : s.detail ? 'history' : 'blueprints'
   const tool = (action, name, image, attr = '') =>
     button(
       action,
@@ -53,7 +58,7 @@ function structure(s) {
     ${iconButton('dock', '停靠面板', 'dock')}${iconButton(side, '关闭面板', 'close')}
   </div>`
   return `<div class="studio-bar">
-   <a class="studio-back" href="#${s.readonly ? 'history' : 'blueprints'}" aria-label="${back}" title="${back}">${icon('left', 17)}<span>${icon('workflow', 19)}</span></a>
+   <a class="studio-back" href="#${esc(backPath)}" aria-label="${back}" title="${back}">${icon('left', 17)}<span>${icon('workflow', 19)}</span></a>
    <div class="graph-title"><div class="row"><h1></h1><span id="enabled"></span><b id="dirty"></b></div><div id="version"></div></div>
    <div id="studio-actions" class="actions wrap"></div>
   </div>
@@ -68,7 +73,7 @@ function structure(s) {
   <div id="workspace" class="workspace">
     <aside id="library" aria-label="${steps}">
       ${panelHead(steps, glyph, 'left')}
-      <div id="${s.readonly ? 'timeline' : 'palette'}" class="side-scroll"></div>
+      <div id="${s.preview ? 'versions' : s.detail ? 'timeline' : 'palette'}" class="side-scroll"></div>
       <div id="variables" class="side-scroll stack" hidden></div>
     </aside>
     <section id="viewport" aria-label="蓝图画布">
@@ -130,12 +135,17 @@ function header(s) {
   const h = s.head
   const pending = h.activeVersion !== h.savedVersion
   $('.graph-title h1').textContent = h.name
-  $('#enabled').innerHTML = s.readonly
+  $('#enabled').innerHTML = s.detail
     ? badge(s.detail.run.status)
     : `<small class="${h.enabled ? 'is-enabled' : ''}">${h.enabled ? '已启用' : '已停用'}</small>`
   const status = $('#version')
   status.classList.toggle('pending', pending)
-  if (s.readonly) {
+  if (s.preview) {
+    status.textContent = '只读预览 v' + s.version + ' · ' + versionLabel(h)
+    $('#studio-actions').innerHTML =
+      actionLink('blueprint/' + s.bid, '返回编辑器', 'edit', 'btn compact') +
+      (s.version !== h.savedVersion ? button('restore', '恢复为新版本', 'undo', 'btn primary compact') : '')
+  } else if (s.detail) {
     const r = s.detail.run
     status.textContent = r.finishedAt
       ? '历史执行 v' + r.version + ' · ' + (pending ? versionLabel(h) : '当前生效 v' + h.activeVersion)
@@ -143,6 +153,7 @@ function header(s) {
         r.version +
         (pending ? ' · 已保存 v' + h.savedVersion + ' · 全部节点退出后自动切换' : '')
     let actions = r.finishedAt ? '' : button('stop', '停止执行', 'stop', 'btn compact red')
+    actions += button('stop-chain', '停止整条事件链', 'stop', 'btn compact red')
     if (r.status === 'failed')
       actions +=
         button('retry', '从头执行', 'refresh', 'btn compact', 'data-mode="restart"') +
@@ -182,6 +193,7 @@ function header(s) {
         'btn compact',
         `data-id="${h.id}"`
       ) +
+      actionLink('blueprint/' + s.bid + '/' + h.savedVersion, '版本历史', 'history', 'btn compact') +
       button('validate', '检查', 'check', 'btn compact') +
       button('save', '保存蓝图', 'save', 'btn primary compact')
     editTools(s)
@@ -193,7 +205,9 @@ function header(s) {
       button('outside', '返回蓝图', 'layers', 'text-btn') + icon('right', 14) + esc(inside.name)
   const issues = $('#issues')
   const changes = s.readonly ? [] : operationChanges(s.g, s.baseCatalog, s.catalog)
-  issues.hidden = !s.issues.length && !changes.length
+  const repeated = s.readonly ? [] : repeatedOperations(s.g, s.catalog)
+  const stale = !s.readonly && h.savedVersion > s.version
+  issues.hidden = !s.issues.length && !changes.length && !repeated.length && !stale
   issues.innerHTML = s.issues
     .map((d) =>
       button(
@@ -205,6 +219,10 @@ function header(s) {
       )
     )
     .join('')
+  if (stale)
+    issues.innerHTML += `<div class="row wrap"><small>已有人保存 v${h.savedVersion}，当前仍在编辑 v${s.version}。</small>${button('compare', '对比新版', 'history', 'btn compact')}</div>`
+  if (repeated.length)
+    issues.innerHTML += `<small>蓝图同时监听和触发「${esc(repeated.join('、'))}」，可能反复触发自身。请检查结束条件。</small>`
   if (changes.length) {
     const labels = [...new Set(changes.map((c) => c.name))]
     const missing = [...new Set(changes.flatMap((c) => c.missing.map((p) => p.name)))]
@@ -214,6 +232,7 @@ function header(s) {
 }
 
 async function liveState(s) {
+  if (s.preview) return
   const live = request('blueprints/' + s.bid + '/variables')
   if (s.readonly) s.steps = s.detail.steps
   else {
@@ -282,9 +301,9 @@ function setupPanels(s) {
       }
     }
   }
-  if (s.readonly && window.innerWidth >= 880) {
-    dock($('#inspector'))
-    reveal('right', true)
+  if (s.preview || (s.detail && window.innerWidth >= 880)) {
+    if (window.innerWidth >= 880) dock($(s.preview ? '#library' : '#inspector'))
+    reveal(s.preview ? 'left' : 'right', true)
   }
   const locate = $('.jump select')
   locate.onchange = () => {
@@ -308,30 +327,33 @@ async function describe(s, graph) {
 }
 
 export async function openStudio(root, page, id, tab, data) {
-  const readonly = page === 'run'
-  const rev = readonly
+  const preview = page === 'blueprint' && !!tab
+  const readonly = page === 'run' || preview
+  const rev = page === 'run'
     ? await request('blueprints/' + data.run.blueprintId + '?version=' + data.run.version)
     : data
   const draft = !readonly && drafts.get(id)
   const g = normalize(rev.graph)
   const s = {
     id,
+    preview,
     readonly,
     bid: rev.blueprint.id,
     head: rev.blueprint,
     version: rev.version,
     g,
-    detail: readonly ? data : null,
+    detail: page === 'run' ? data : null,
     baseCatalog: rev.catalog,
     catalog: readonly ? rev.catalog : S.catalog,
     steps: [],
+    live: [],
     ids: [],
     issues: [],
     inside: null,
     undo: [],
     redo: [],
     saved: snap(g),
-    matches: (p, k) => p === page && k === id,
+    matches: (p, k, version) => p === page && k === id && (page === 'run' || version === tab),
     ...(draft || {}),
   }
   root.innerHTML = structure(s)
@@ -347,7 +369,7 @@ export async function openStudio(root, page, id, tab, data) {
     locate.disabled = !s.g.nodes.length
     if (fit) s.canvas.fit(true)
     if (!readonly && menu) renderPalette(s)
-    if (readonly) timeline(s)
+    if (s.detail) timeline(s)
     variableList(s)
     header(s)
     inspect(s)
@@ -355,7 +377,7 @@ export async function openStudio(root, page, id, tab, data) {
   function selected(ids, edge) {
     s.ids = ids
     s.edge = edge
-    if (readonly) {
+    if (s.detail) {
       const node = s.view.nodes.get(ids[0])
       const latest = s.steps.findLast((st) => (node?.members || ids).includes(st.nodeId))
       s.stepId = latest?.id
@@ -482,29 +504,57 @@ export async function openStudio(root, page, id, tab, data) {
       toast('有 ' + s.issues.length + ' 处需要修改', true)
     }
   }
-  async function save() {
-    if (readonly) return
+  async function compareLatest() {
+    const latest = await request('blueprints/' + s.bid)
+    const base = await revisionView(latest)
+    s.head = latest.blueprint
+    header(s)
+    const dirty = snap(s.g) !== s.saved
+    showModal(
+      '蓝图已更新至 v' + latest.version,
+      `<div class="modal-body">
+        <p>${dirty ? '草稿已保留。保存为新版本会采用整份草稿，不会自动合并他人的修改。' : '可以载入最新版本后继续编辑。'}</p>
+        <h3>v${latest.version} → ${dirty ? '当前草稿' : 'v' + s.version}</h3>
+        ${graphChanges(base, s)}
+      </div>
+      <footer>${button('close', '返回')}${button('load-latest', '载入新版', 'refresh')}
+      ${dirty ? button('publish-draft', '将草稿保存为新版', 'save', 'btn primary') : ''}</footer>`,
+      'editor'
+    )
+    $('#modal [data-do=load-latest]').onclick = () => perform('load-latest', { latest, dirty })
+    if (dirty) $('#modal [data-do=publish-draft]').onclick = () => {
+      $('#modal').close()
+      perform('save', { baseVersion: latest.version })
+    }
+  }
+  async function save({ baseVersion = s.version } = {}) {
+    if (readonly && !preview) return
     const submitted = snap(s.g)
     let h
     try {
-      h = await post('blueprints/' + s.bid + '/versions', { graph: s.g })
+      h = await post('blueprints/' + s.bid + '/versions', { graph: s.g, baseVersion })
     } catch (err) {
+      if (err.status === 409 && !preview) return compareLatest()
       if (err.status !== 422 || err.code !== 'invalid_graph') throw err
       showIssues(err.diagnostics)
       return
     }
-    s.saved = submitted
-    s.baseCatalog = s.catalog
-    s.head = h
-    s.version = h.savedVersion
-    drafts.delete(id)
-    showIssues([])
+    if (preview) {
+      location.hash = 'blueprint/' + id + (drafts.has(id) ? '/' + h.savedVersion : '')
+    } else {
+      s.saved = submitted
+      s.baseCatalog = s.catalog
+      s.head = h
+      s.version = h.savedVersion
+      drafts.delete(id)
+      showIssues([])
+    }
     toast(
       h.savedVersion === h.activeVersion
         ? '蓝图 v' + h.savedVersion + ' 已生效'
         : '已保存 v' + h.savedVersion + '，全部执行结束后自动生效'
     )
-    changed(S.project.id)
+    changed(h.projectId)
   }
   const actions = {
     ...inspectActions(s),
@@ -574,6 +624,28 @@ export async function openStudio(root, page, id, tab, data) {
       showIssues(result.diagnostics)
       if (result.valid) toast('蓝图检查通过')
     },
+    compare: compareLatest,
+    'load-latest': async ({ latest, dirty }) => {
+      if (dirty && !(await confirmAction('载入最新版？', '当前未保存的修改将被丢弃。', '丢弃草稿并载入'))) return
+      const g = normalize(latest.graph)
+      const layout = await describe(s, g)
+      Object.assign(s, {
+        g, layout, version: latest.version, saved: snap(g), baseCatalog: latest.catalog,
+        undo: [], redo: [], ids: [], issues: [], edge: null, inside: null,
+      })
+      drafts.delete(id)
+      $('#modal').close()
+      draw(true, true)
+      changed(s.head.projectId)
+    },
+    restore: async () => {
+      const baseVersion = s.head.savedVersion
+      if (await confirmAction(
+        '将 v' + s.version + ' 恢复为新版本？',
+        '将使用当前项目的操作和类型检查旧图，并在 v' + baseVersion + ' 之后新增一个版本。原有版本和未保存的草稿都会保留。',
+        '恢复为新版本'
+      )) await save({ baseVersion })
+    },
     save,
   }
   const perform = async (action, attrs) => {
@@ -618,7 +690,14 @@ export async function openStudio(root, page, id, tab, data) {
   }
   s.refresh = async (extra, step) => {
     const h = byID(S.blueprints, s.bid)
+    const previous = s.head
     if (h) s.head = h
+    if (preview) {
+      header(s)
+      if (previous.savedVersion !== s.head.savedVersion || previous.activeVersion !== s.head.activeVersion)
+        await versionPanel(s)
+      return
+    }
     if (readonly) s.detail = extra
     else if (snap(s.catalog) !== snap(S.catalog)) {
       s.catalog = S.catalog
@@ -654,6 +733,7 @@ export async function openStudio(root, page, id, tab, data) {
     s.canvas.destroy()
   }
   draw(true, true)
-  if (readonly && tab) s.chooseStep(Number(tab))
+  if (preview) await versionPanel(s)
+  else if (readonly && tab) s.chooseStep(Number(tab))
   return s
 }

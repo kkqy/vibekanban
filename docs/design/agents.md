@@ -47,6 +47,8 @@
 
 [协议转换](../../internal/agent/wire/wire.go)只复用 [CLIProxyAPI v6.10.9 的内置转换器](https://github.com/router-for-me/CLIProxyAPI/tree/v6.10.9/sdk/translator/builtin)，[MIT 许可](../../web/vendor/CLIProxyAPI.LICENSE.txt)随程序分发。运行时不启动该项目的代理服务、账号管理或模型目录更新。普通请求返回 JSON，流式请求按 SSE 事件即时回写，单次请求内保留文本和工具参数的增量状态，处理结束事件与用量。Gemini 省略调用 ID 时，按函数名与调用顺序关联结果。
 
+[结束原因](../../internal/agent/wire/finish.go)在转换前读取。达到输出上限和内容过滤分别映射到 Responses 的 `max_output_tokens / content_filter`、Claude 的 `max_tokens / refusal`、Gemini 的 `MAX_TOKENS / SAFETY`。Responses 同时标记 `incomplete`，流式终止事件为 `response.incomplete`。流式回复须有上游结束标记，Claude 还需收到 `message_stop`。提前断流、只有 `[DONE]` 或无法识别的结束原因均按转接失败处理。
+
 跨协议优先支持文本和普通函数工具。协议之间没有对应字段的功能可能丢失，例如 Codex 的工具命名空间、供应商托管搜索、专有推理选项及缓存控制。转接不提供独立的计数、文件上传或服务端会话接口。依赖这些能力时应使用原生接口。上游还需支持所选模型的工具调用和请求的流式模式。
 
 ## 代理值与优先级
@@ -88,13 +90,17 @@
 | 边界 | 输入 | 返回和副作用 |
 | --- | --- | --- |
 | `GET /api/v1/providers` | 客户端安装状态和已保存的方案 | 程序路径、可用性、方案及当前默认模型、扩展、会话和输出能力 |
-| `Run` | 可取消上下文、供应商接口与密钥名称、启动方案、代理与模型、工作目录、提示词、选定扩展、原生会话标识、进度回调 | `agent.Result` 包含本轮回复和客户端返回的会话标识。每次启动独立进程 |
+| `Run` | 可取消上下文、供应商接口与密钥名称、启动方案、代理与模型、工作目录、提示词、选定扩展、原生会话标识、进度回调 | `agent.Result` 包含本轮回复、客户端返回的会话标识及上报的模型和用量。每次启动独立进程 |
 | `Server.Tools` | 服务 ID、工作目录 | 工具名、说明、参数定义及可用输出定义 |
 | `Server.Call` | 可取消上下文、服务、工具名、参数 | 工具原始内容、可识别的结构化结果或调用错误 |
 
 执行前在 `steps.call_json.requested` 记录来源、代理值、有效模型和扩展选择。`source` 取 `project / profile / literal / wire / session`，分别对应跟随项目、指定配置、固定值、数据线或已有会话。连线时 `sourceNode` 记录实际取值的节点名称。`prompt` 保存任务提示词及首轮代理指令，`responseInstructions` 保存无人值守指令与结果要求。`agent` 保存首轮引脚原值或续接时的代理配置，`supplier` 保存本次接入快照，`launch` 保存命名启动方案快照，`executable` 记录检测到的程序。`mcpMode, skillMode` 标明继承、覆盖或沿用会话选择，`extensions` 保存最终提供的条目摘要。
 
-`outputs_json` 存业务回复、会话引用及通过校验的动态输出。步骤结束时，`call_json.reported.status` 记录最终结果，`corrections` 记录实际修正次数。具名输出校验通过时，代理提供的补充说明单独保存到 `reported.summary`。校验失败时仍保留可用的会话引用，便于从失败分支继续处理。进度和修正原因写入 `run_logs`。启动方案只记录配置路径或名称。旧记录的模型和用量仍可读，未上报的数据不作推测。
+`outputs_json` 存业务回复、会话引用及通过校验的动态输出。步骤结束时，`call_json.reported.status` 记录最终结果，`corrections` 记录实际修正次数。具名输出校验通过时，代理提供的补充说明单独保存到 `reported.summary`。校验失败时仍保留可用的会话引用，便于从失败分支继续处理。进度和修正原因写入 `run_logs`。启动方案只记录配置路径或名称。
+
+`reported.calls` 包含首轮与自动修正，`durationMs` 累加各轮执行器耗时，包含报错轮次，不计排队时间。`usageCalls` 统计其中有总词元数的调用次数，便于核对用量覆盖情况。一次客户端调用内部可能发出多个模型请求。`reported.model` 取最近一次有报告的轮次。客户端只给出分模型计数时，按模型名排序并列出。
+
+`reported.usage` 逐轮累加，输入 `inputTokens` 已包含缓存读取和写入，输出 `outputTokens` 已包含推理。明细 `cachedInputTokens`、`cacheWriteTokens`、`reasoningTokens` 不再重复计入总量。`totalTokens` 优先使用已报告的总数，否则在输入、输出均已知时相加。未上报的字段省略，旧记录仍可查看。
 
 ### 客户端安装与密钥
 
@@ -117,7 +123,7 @@
 
 | 接入 | 启动方案、供应商与扩展 |
 | --- | --- |
-| Codex | `codex exec --profile` 选择已有命名配置。指定供应商时用 `-c` 传入 [Responses 接口和密钥环境变量名](https://developers.openai.com/codex/config-advanced/)。MCP 通过本次命令参数及环境注入，不支持旧版 SSE |
+| Codex | `codex exec --profile` 选择已有命名配置。指定供应商时用 `-c` 传入 [Responses 接口和密钥环境变量名](https://developers.openai.com/codex/config-advanced/)。MCP 通过本次命令参数及环境注入，不支持旧版 SSE。多项服务共享同名环境变量时，解析出的值须一致。冲突时启动前提示两个服务名和变量名，隐藏变量值 |
 | Claude Code | `claude -p --settings` 指定设置文件。选择供应商时按[宿主管理选项](https://code.claude.com/docs/en/env-vars)设置 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`、`ANTHROPIC_BASE_URL` 及 API Key 或 Bearer 变量。本次服务用 `--mcp-config` 单独提供 |
 | Gemini CLI | 用 `GEMINI_CLI_HOME` 指定用户目录。指定供应商或附加 MCP 时，在 `VK_DATA_DIR/sessions/<会话引用>` 合并指定的 `.gemini/settings.json` 和本次设置。调用结束删除临时设置，保留会话文件。供应商地址用 [`GOOGLE_GEMINI_BASE_URL`](https://geminicli.com/docs/reference/configuration/)，有密钥时选 `gemini-api-key`，无密钥网关使用 `gateway` 和外部认证。保留项目自身的认证约束 |
 | OpenCode | 用 `OPENCODE_CONFIG` 指定配置文件。通过 `OPENCODE_CONFIG_CONTENT` 合并本次[供应商](https://opencode.ai/docs/providers/)和 MCP。2.x 用 `--standalone`、`providers` 和 `mcp.servers`，旧版使用 `provider` 和 `mcp`。为模型名加本次供应商前缀 |
@@ -126,14 +132,16 @@
 
 `config.args` 使用带类型的具名输入，`template` 是文本段和引用段的有序数组。`{"input":"card","path":["title"]}` 只插入标题，`{"input":"card"}` 插入完整任务。文本原样插入，数字、逻辑、结构体和数组用 JSON 表达。缺省可选字段用空片段表示，输入记录仍保留未提供语义。每轮按需加入输出约束。代理指令、技能正文和 MCP 说明仅在首轮写入提示词，MCP 服务配置每轮提供。其余任务、变量、历史和未引用字段不自动拼入。
 
-[会话绑定](../../internal/board/sessions.go)将蓝图引用映射到原生会话。首轮成功且客户端返回标识时，`agent.call` 输出 `session`。自定义启动脚本可直接返回符合下方格式的结果，无会话标识时仅支持单次调用。续接成功时 `session.continue` 传出同一个引用。缺少会话、客户端拒绝恢复或返回不同标识时走失败分支。旧图中的文本 `sessionId` 不会转换为会话，传入非空值时提示改用新节点。
+[会话绑定](../../internal/board/sessions.go)将蓝图引用映射到原生会话。首轮客户端正常返回会话标识时，`agent.call` 输出 `session`。自定义启动脚本可直接返回符合下方格式的结果，无会话标识时仅支持单次调用。续接成功时 `session.continue` 传出同一个引用。缺少会话、客户端拒绝恢复或返回不同标识时走失败分支。旧图中的文本 `sessionId` 不会转换为会话，传入非空值时提示改用新节点。
 
 | 客户端 | [回复解析](../../internal/agent/reply.go) | 续接命令参数 |
 | --- | --- | --- |
-| Codex | 从 JSON 事件读取 `thread_id` 和末条代理消息 | `exec … resume <id> -` |
-| Claude Code | 从 JSON 读取 `session_id` 和 `result` | `--resume <id>` |
-| Gemini CLI | 从 JSON 读取 `session_id` 和 `response` | `--resume <id>` |
-| OpenCode | 从 JSON 事件读取 `sessionID` 和文本片段 | `run --session <id>`，2.x 先用 `session export` 检查原对话仍存在，丢弃导出内容，避免客户端自动新建 |
+| Codex | 从 JSON 事件读取 `thread_id`、末条代理消息和轮次结束时的 `usage` | `exec … resume <id> -` |
+| Claude Code | 读取 `session_id`、`result` 和 `usage`，用 `modelUsage` 补齐缺少的明细 | `--resume <id>` |
+| Gemini CLI | 读取 `session_id` 和 `response`，按 `stats.models` 汇总各模型的 `tokens` | `--resume <id>` |
+| OpenCode | 读取 `sessionID` 和文本片段，累加各个 `step_finish` 的 `part.tokens` | `run --session <id>`，2.x 先用 `session export` 检查原对话仍存在，丢弃导出内容，避免客户端自动新建 |
+
+项目更换目录后，原会话关联仅供查看，即使改回原路径也不能继续。续接时还会检查原工作目录是否仍在当前项目内。
 
 「获取会话代理」输出首轮确定的代理值，可接入「调用 Agent」另开对话。会话历史、上下文保留和压缩均由客户端管理，看板不会回放步骤记录。跨次执行的连线示例见[任务讨论](nodes.md#在同一张任务上继续讨论)，目录要求见[配置说明](../configuration.md#选择代理和模型)。
 
@@ -162,7 +170,7 @@
 
 Codex 新建和续接都使用 [`--output-schema`](https://learn.chatgpt.com/docs/non-interactive-mode) 传入根据业务类型生成的 JSON Schema，`--json` 用于读取事件。协议转接或供应商可能无法保留原生约束，因此所有客户端都使用同一套回复校验。生成问卷等任务可以正常返回问句，校验不根据标点猜测是否需要交互。
 
-遇到非结构化提问、缺失状态、格式错误或业务字段校验失败时，[看板](../../internal/board/external.go)向同一原生会话说明错误，要求沿用现有进度，最多修正两次。三轮共用一个步骤、一次并发名额和一个截止时间。无会话、修正耗尽、明确受阻或失败、程序出错和超时都直接走失败出口。用户停止或服务中断仍遵循[执行状态规则](runtime.md#执行状态与停止)。
+遇到非结构化提问、缺失状态、格式错误或业务字段校验失败时，[看板](../../internal/board/external.go)向同一原生会话说明错误，要求沿用现有进度，最多修正两次。三轮共用一个步骤、一次并发名额和一个截止时间。无会话、修正耗尽、明确受阻或失败、程序出错和超时都直接走失败出口。若自动修正调用报错，失败出口仍可读取上一轮已确认的会话引用。用户停止或服务中断仍遵循[执行状态规则](runtime.md#执行状态与停止)。
 
 例如「后续工作」第二项没有标题时，`error_json` 提供可定位路径，原始回复留在 `outputs_json.raw`。
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -138,7 +139,7 @@ esac
 	for _, session := range []string{"", "native"} {
 		req.SessionID = session
 		out, err := r.Run(t.Context(), req)
-		if err != nil || out != (Result{SessionID: "native"}) {
+		if err != nil || !reflect.DeepEqual(out, Result{SessionID: "native"}) {
 			t.Fatal("应保留空回复和原会话", err, out)
 		}
 	}
@@ -173,7 +174,7 @@ esac
 	for _, client := range []string{"claude", "opencode"} {
 		req := Request{Agent: client, Launch: Launch{Executable: exe}, Dir: dir, SessionID: "missing"}
 		out, err := (Runner{TempDir: dir}).Run(t.Context(), req)
-		if err == nil || !strings.Contains(err.Error(), "会话") || out != (Result{}) {
+		if err == nil || !strings.Contains(err.Error(), "会话") || !reflect.DeepEqual(out, Result{}) {
 			t.Fatal(client, err, out)
 		}
 	}

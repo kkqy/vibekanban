@@ -464,3 +464,38 @@ func TestExtensionEditingHidesStoredValues(t *testing.T) {
 	request[any](c, "DELETE", path, nil, 200)
 	request[any](c, "GET", path, nil, 404)
 }
+
+func TestVerificationBackupAndVersionConflict(t *testing.T) {
+	c := newAPIClient(t)
+	path := c.project("任务服务")
+	request[board.Project](c, "PATCH", path[:len(path)-1], bp.Values{"commands": []board.ProjectCommand{
+		{ID: "check", Name: "检查", Program: "go", Args: []string{"test", "./..."}},
+	}}, 200)
+	h := request[board.Blueprint](c, "POST", path+"verification-blueprint", bp.Values{"name": "开发后验收", "commandId": "check", "repairs": 2}, 201)
+	route := "blueprints/" + h.ID
+	graph := request[board.Revision](c, "GET", route, nil, 200).Graph
+	change := bp.Values{"graph": graph}
+	request[any](c, "POST", route+"/versions", change, 400)
+	change["baseVersion"] = 1
+	request[board.Blueprint](c, "POST", route+"/versions", change, 201)
+	request[any](c, "POST", route+"/versions", change, 409)
+	versions := request[[]board.VersionInfo](c, "GET", route+"/versions", nil, 200)
+	if len(versions) != 2 || versions[0].Version != 2 {
+		t.Fatal(versions)
+	}
+	backup := request[board.ProjectBackup](c, "GET", path+"backup", nil, 200)
+	restored := request[board.Project](c, "POST", "projects/restore", bp.Values{"backup": backup}, 201)
+	graphs := request[[]board.Blueprint](c, "GET", "projects/"+restored.ID+"/blueprints", nil, 200)
+	if len(graphs) != len(backup.Blueprints) || slices.ContainsFunc(graphs, func(h board.Blueprint) bool { return h.Enabled }) {
+		t.Fatal(graphs)
+	}
+	request[any](c, "POST", "storage/cleanup", bp.Values{"days": 0}, 422)
+	stats := request[board.StorageStats](c, "GET", "storage?days=2", nil, 200)
+	if stats.Days != 2 || stats.Records.Versions == 0 || stats.Eligible.Versions != 0 {
+		t.Fatal(stats)
+	}
+	monitor := request[board.Monitor](c, "GET", "monitor?state=running", nil, 200)
+	if monitor.Total != 0 {
+		t.Fatal(monitor)
+	}
+}

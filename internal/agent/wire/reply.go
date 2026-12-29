@@ -53,6 +53,7 @@ func claudeCompletion(data []byte) []byte {
 func (e *Exchange) replyStream(ctx context.Context, dst io.Writer, src io.Reader) error {
 	var state any
 	var ids callIDs
+	var reason string
 	flusher, _ := dst.(http.Flusher)
 	emit := func(data []byte) error {
 		if e.from == gemini || e.to == gemini {
@@ -81,6 +82,9 @@ func (e *Exchange) replyStream(ctx context.Context, dst io.Writer, src io.Reader
 				} else if e.to == claude && gjson.GetBytes(chunk, "candidates.0.content.parts.0.functionCall").Exists() {
 					chunk, _ = sjson.DeleteBytes(chunk, "candidates.0.finishReason")
 				}
+			}
+			chunk = e.restoreFinish(chunk, reason)
+			if e.from == gemini {
 				chunk = append([]byte("data: "), chunk...)
 			}
 			if _, err := dst.Write(append(chunk, '\n', '\n')); err != nil {
@@ -96,6 +100,7 @@ func (e *Exchange) replyStream(ctx context.Context, dst io.Writer, src io.Reader
 	// 按事件组装 data 行。工具参数可能超过 Scanner 的默认行长。
 	reader := bufio.NewReader(src)
 	var data []byte
+	var messageDelta []byte
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -115,8 +120,33 @@ func (e *Exchange) replyStream(ctx context.Context, dst io.Writer, src io.Reader
 			if bytes.Equal(data, []byte("[DONE]")) {
 				break
 			}
-			if !jsontext.Value(data).IsValid() || gjson.GetBytes(data, "error.message").Exists() || gjson.GetBytes(data, "type").String() == "response.failed" {
+			if !jsontext.Value(data).IsValid() {
 				return errResponse
+			}
+			finish, err := e.finishReason(data)
+			if err != nil {
+				return err
+			}
+			if finish != "" {
+				reason = finish
+			}
+			// Claude 的 message_delta 携带结束原因，收到 message_stop 后才能发送给客户端。
+			if e.to == claude && finish != "" {
+				messageDelta, data = data, nil
+				continue
+			}
+			if e.to == claude && gjson.GetBytes(data, "type").Str == "message_stop" {
+				if messageDelta == nil {
+					return errResponse
+				}
+				if err := emit(messageDelta); err != nil {
+					return err
+				}
+				messageDelta = nil
+			}
+			if e.to == codex && e.from == gemini && gjson.GetBytes(data, "type").Str == "response.incomplete" {
+				// Gemini 转换器只处理 completed，输出时再恢复原始结束原因。
+				data, _ = sjson.SetBytes(data, "type", "response.completed")
 			}
 			if e.to == chat && e.from == gemini && gjson.GetBytes(data, "choices.0.finish_reason").Raw == "null" {
 				// Chat 的首块经常只有角色，不能把 null 当作结束原因。
@@ -134,6 +164,9 @@ func (e *Exchange) replyStream(ctx context.Context, dst io.Writer, src io.Reader
 		if err == io.EOF {
 			break
 		}
+	}
+	if reason == "" || messageDelta != nil {
+		return errResponse
 	}
 	// Chat 在 [DONE] 时合并最后的用量，Gemini 以 EOF 结束。只向 SDK 通知一次。
 	if e.to == chat || e.to == gemini {

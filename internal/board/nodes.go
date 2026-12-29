@@ -12,11 +12,33 @@ import (
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
+// 只跟踪代理实际读过的任务。一次调用同时读取变更前后快照时，以更新的版本为准。
+func (w *work) rememberTask(value any) {
+	if list, ok := value.([]any); ok {
+		for _, v := range list {
+			w.rememberTask(v)
+		}
+		return
+	}
+	card, _ := value.(object)
+	if card["projectId"] != w.project.ID {
+		return
+	}
+	id, version := numberID(card["id"]), numberID(card["contentVersion"])
+	if id > 0 && version > w.taskVersions[id] {
+		if w.taskVersions == nil {
+			w.taskVersions = map[int64]int64{}
+		}
+		w.taskVersions[id] = version
+	}
+}
+
 // 取参时按需读取上游输出、项目数据和文件，同一步骤内复用上游结果。
 func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 	p := w.project
 	outputs := map[int64]object{}
-	return w.plan.ResolveInputs(w.node.ID, bp.Reads{
+	agent := w.node.IsAgentCall()
+	inputs, diag := w.plan.ResolveInputs(w.node.ID, bp.Reads{
 		Output: func(node, pin string) (any, error) {
 			ref := w.step.Context.Refs[node]
 			if ref == 0 {
@@ -36,7 +58,12 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 				}
 				outputs[ref] = out
 			}
-			return outputs[ref][pin], nil
+			value := outputs[ref][pin]
+			if agent {
+				// 展开任务的标题等引脚后，代理的最终输入中可能只有文本。
+				w.rememberTask(value)
+			}
+			return value, nil
 		},
 		Default: func(t string, v any) (any, error) { return resolveDefault(b.db, p, t, v) },
 		Read: func(n bp.Node, in object) (any, error) {
@@ -103,6 +130,15 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 			return nil, fmt.Errorf("不支持的读取节点 %s", n.Kind)
 		},
 	})
+	if agent {
+		for _, v := range inputs.Values {
+			w.rememberTask(v)
+		}
+		for _, f := range inputs.Functions {
+			w.rememberTask(f["value"])
+		}
+	}
+	return inputs, diag
 }
 
 // 本地动作与步骤结果、后继调度记录在同一事务中提交或回滚。
@@ -156,6 +192,28 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		}
 		if n.Kind == "task.archive" || n.Kind == "task.restore" {
 			patch["archived"] = n.Kind == "task.archive"
+		}
+		// 按任务快照核对需求，避免把旧成果算到新需求上。状态移动和排序不改变内容版本。
+		if n.Kind == "task.edit" && (patch["status"] == "done" || patch["status"] == "todo") {
+			snapshot := in["task"].(object)
+			current, err := task(tx, id)
+			if err != nil || current.ProjectID != r.ProjectID {
+				return errors.New("未找到项目任务")
+			}
+			version := numberID(snapshot["contentVersion"])
+			stale := version != current.ContentVersion
+			if version == 0 {
+				// 升级前的执行没有内容版本号。
+				stale = snapshot["title"] != current.Title || snapshot["content"] != current.Content
+			}
+			if sent := r.State.TaskVersions[id]; stale || sent != 0 && sent != current.ContentVersion {
+				if current.Status == "doing" {
+					if _, err := b.changeTask(tx, r.ProjectID, id, object{"status": "todo"}, false, origin); err != nil {
+						return err
+					}
+				}
+				return r.advance(tx, p, s, out, "", &bp.Diagnostic{Code: "task_changed", Message: "任务标题或内容已修改，原执行的结果已保留，请按最新需求重新执行"})
+			}
 		}
 		m, err := b.changeTask(tx, r.ProjectID, id, patch, n.Kind == "task.delete", origin)
 		if err != nil {

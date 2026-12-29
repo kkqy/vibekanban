@@ -17,6 +17,7 @@ import {
   statusNames,
   stamp,
   duration,
+  callDuration,
   toast,
   post,
   changed,
@@ -217,7 +218,8 @@ export function inspect(s) {
    .filter((d) => d.nodeId === id)
    .map((d) => errMsg(d, s))
    .join('')}`
-    if (!s.readonly) {
+    if (s.preview) html += ports(s, n) + (n.config ? jsonPanel('配置详情', n.config) : '')
+    else if (!s.readonly) {
       const current = s.steps.filter((st) => (n.members || [id]).includes(st.nodeId))
       html +=
         current
@@ -248,7 +250,10 @@ export function inspect(s) {
         html += `<p class="hint">${['function', 'variable', 'constant'].includes(n.category) ? '在读取它的动作步骤中查看本次取值。' : '本次执行还未到达这里。'}</p>`
       html += `<details class="values"><summary>查看节点配置</summary>${ports(s, n)}${n.config ? jsonPanel('配置详情', n.config) : ''}</details>`
     }
-  } else if (s.readonly) html = overview(s)
+  } else if (s.preview)
+    html = `<h3>版本 v${s.version}</h3><p>${s.g.nodes.length} 个节点 · ${s.g.edges.length} 条连线 · ${s.g.variables.length} 个变量</p>
+    <p class="hint">选择节点查看当时的配置和连线。</p>`
+  else if (s.readonly) html = overview(s)
   else
     html = `<h3>${esc(s.head.name)}</h3><p class="hint">选择节点查看输入和输出，双击节点编辑配置。</p>
     <div class="helper"><p>${s.g.nodes.length} 个节点 · ${s.g.edges.length} 条连线 · ${s.g.variables.length} 个变量</p></div>
@@ -313,6 +318,15 @@ function overview(s) {
  <p class="hint">选择步骤查看输入、输出和日志。点击空白处回到执行概览。</p>`
 }
 
+const tokenLabels = {
+  inputTokens: '输入',
+  outputTokens: '输出',
+  cachedInputTokens: '缓存命中',
+  cacheWriteTokens: '写入缓存',
+  reasoningTokens: '推理',
+  totalTokens: '总计',
+}
+
 function callInfo(call) {
   if (!call) return ''
   const { requested: r, reported } = call
@@ -330,15 +344,14 @@ function callInfo(call) {
  <dt>请求模型</dt><dd>${esc(r.effectiveModel || '代理默认')}</dd>
  ${extra ? `<dt>模型设置</dt><dd>${esc(extra)}</dd>` : ''}
  <dt>报告模型</dt><dd>${esc(reported?.model || '未提供')}</dd>
- <dt>用量</dt><dd>${
-   reported?.usage
-     ? esc(
-         Object.entries(reported.usage)
-           .map(([k, v]) => k + ' ' + v)
-           .join('，')
-       )
-     : '未提供'
- }</dd></dl>${r.prompt ? `<details class="values"><summary>本次提示词</summary><pre class="path">${esc(r.prompt)}</pre></details>` : ''}${providerCapabilities(byID(S.providers, r.agent.provider))}${jsonPanel('调用选项与扩展', call)}`
+ ${reported?.calls != null ? `<dt>实际调用</dt><dd>${reported.calls} 次（含自动修正）</dd>
+ <dt>累计耗时</dt><dd>${callDuration(reported.durationMs)}</dd>
+ <dt>用量上报</dt><dd>${reported.usageCalls || 0} / ${reported.calls} 次调用提供了总词元数</dd>` : ''}
+ <dt>用量（词元）</dt><dd>${esc(
+   Object.entries(reported?.usage || {})
+     .map(([k, v]) => (tokenLabels[k] || k) + ' ' + v.toLocaleString('zh-CN'))
+     .join('，') || '未提供'
+ )}</dd></dl>${r.prompt ? `<details class="values"><summary>本次提示词</summary><pre class="path">${esc(r.prompt)}</pre></details>` : ''}${providerCapabilities(byID(S.providers, r.agent.provider))}${jsonPanel('调用选项与扩展', call)}`
 }
 async function stepDetails(s, holder, offset, open) {
   try {
@@ -432,6 +445,19 @@ export function inspectActions(s) {
         return
       await post('runs/' + s.id + '/stop', {})
       changed(S.project.id)
+    },
+    'stop-chain': async () => {
+      if (
+        !(await confirmAction(
+          '停止整条事件链？',
+          '本次执行、上游和下游事件中的所有未结束执行及并行分支都会停止。已经产生的修改会保留。',
+          '停止整条事件链'
+        ))
+      )
+        return
+      const result = await post('events/' + s.detail.event.id + '/stop', {})
+      changed(s.head.projectId)
+      toast(result.stopped ? '已停止事件链中的 ' + result.stopped + ' 次执行' : '事件链已结束')
     },
     retry: async ({ mode }) => {
       const r = await post('runs/' + s.id + '/retry', { mode })

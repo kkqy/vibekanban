@@ -10,15 +10,21 @@
 | --- | --- | --- |
 | 登录与退出 | `POST /auth/login`、`GET /auth/session`、`POST /auth/logout` | 登录、退出返回 204。浏览器自动发送会话 Cookie。仅远程用户显示退出入口 |
 | 系统设置 | `GET /settings` 和 `PUT /settings` | 独立于项目。完整保存运行设置，后台通知不覆盖未提交的表单 |
+| 存储与清理 | `GET /storage?days=…` → `POST /storage/cleanup` | 传 0 仅统计，省略按系统设置。按正整数天数预览，确认后提交相同的 `days`，展示实际删除量 |
+| 项目备份与恢复 | `GET /projects/{projectId}/backup`、`POST /projects/restore` | 下载 JSON。恢复时先显示文件中的项目和数量，提交 `backup, name, path`，缺失的代理配置由用户选择后通过 `profileBindings` 传入。成功后切换到新项目 |
 | 密钥 | `GET /settings/keys`，`PUT` 或 `DELETE /settings/keys/{name}` | 只显示名称、是否已保存和是否有同名环境变量。值只在写入请求中出现 |
 | 版本管理 | `POST /providers/{providerId}/versions`，`POST /providers/{providerId}/install` 或 `POST /providers/{providerId}/install/cancel` | 启动和取消操作返回 202。安装期间客户端页单独读取 `GET /providers` 更新进度和日志，结束后各页同步客户端状态 |
 | 项目和看板 | `GET /projects` → `GET /projects/{projectId}/board`，按需读 `/catalog` | 按返回顺序分列，标题区显示项目说明或路径及固定操作。卡片上的进度和请求数单独展示 |
 | 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。详情的 `results[]` 包含每条成果的输出和步骤链接，`sessions[]` 列出按名称关联的会话 |
 | 定义 | `GET /projects/{projectId}/catalog`，`POST /projects/{projectId}/types` 或 `/operations`，按定义 ID 更新 | `listenerCount` 统计匹配的生效入口。新增操作后立即刷新节点面板，定义本身不触发 |
 | 触发 | `POST /operations/{operationId}/trigger` → `GET /events/{eventId}` | 每次触发用独立事件页，按入口列出结果，点击进入该次执行 |
-| 编辑 | `GET /nodes`、`GET /types`、项目目录、`GET /blueprints/{blueprintId}`，提交到 `POST /projects/{projectId}/validate` 和 `POST /blueprints/{blueprintId}/versions` | 不传版本取最新保存版。校验返回定位信息，成功保存后读回 `activeVersion, savedVersion, busy, activeRuns` |
+| 编辑 | `GET /nodes`、`GET /types`、项目目录、`GET /blueprints/{blueprintId}`，提交到 `POST /projects/{projectId}/validate` 和 `POST /blueprints/{blueprintId}/versions` | 不传版本取最新保存版。保存时提交 `graph, baseVersion`，成功后读回 `activeVersion, savedVersion, busy, activeRuns` |
+| 版本历史 | `GET /blueprints/{blueprintId}/versions` → `GET /blueprints/{blueprintId}?version=…` | 按版本号倒序，选择查看版本与对比基准。恢复沿用新增版本接口 |
+| 开发验收模板 | `POST /projects/{projectId}/verification-blueprint` | 提交名称、测试命令 ID、可选审查代理配置 ID 和修复次数，进入停用的[验收蓝图](nodes.md#用项目测试和独立审查验收开发结果) |
 | 变量 | `GET /blueprints/{blueprintId}/variables`，按变量 ID `PATCH`，或 `POST …/reset` | 返回改完的完整值。只更新实时面板，保留未保存的图 |
 | 执行 | `GET /runs/{runId}` → `GET /blueprints/{blueprintId}?version=…` → `GET /runs/{runId}/steps/{stepId}` | 第一个响应中的 `version` 决定第二次请求，选具体到达看日志。停止、重试作用于该 `runId` |
+| 停止整条事件链 | `POST /events/{eventId}/stop` | 执行画布确认停止范围后提交，按 `stopped` 提示停止次数。单次停止仍用执行 ID |
+| 运行监控 | `GET /monitor` | 用 `projectId, state, offset` 按项目、状态和位置查询，每页 50 个步骤。省略项目时查看全部项目 |
 | 交互 | `GET /requests?summary=true` → `GET /requests/{requestId}` → `POST /requests/{requestId}/answer` | 页面刷新只取待办摘要。打开回答窗口才按 ID 获取原始候选项、表单、按钮或断点值。关闭抽屉只离开页面，点击取消才发送决定 |
 | 供应商 | `GET / POST /suppliers`、`GET / PUT / DELETE /suppliers/{supplierId}` | 独立维护地址、密钥和协议。可一次录入新密钥，编辑时只显示引用名。保存后读取 `missingKey`、`refreshError` 和可用模型 `catalog` |
 | 模型目录 | `POST /suppliers/{supplierId}/models/refresh`、`PUT /suppliers/{supplierId}/models` | 刷新请求只提交供应商 ID。编辑模型时提交 `defaultModel` 和手工参数 `models`，保留自动目录。按标识或显示名称筛选模型 |
@@ -33,7 +39,11 @@
 
 `POST /projects/{projectId}/ports` 接收 `{"graph":…}`，用编译器生成各节点引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。`unhandledStepIds` 列出仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
 
-`GET /runs` 支持 `projectId, blueprintId, taskId, eventId, status, from, to` 组合查询，时间按创建时间左闭右开。`GET /events` 用于按操作分组。按创建时间和 ID 倒序，`limit` 默认 50，返回的 `nextCursor` 原样传到下一页 `cursor`，省略表示到末尾。一个事件的不同入口及其重试在同一组内显示。通过 `parentRunId, parentStepId, childEventIds` 双向查看蓝图间的触发关系。
+`GET /runs` 支持 `projectId, blueprintId, taskId, eventId, status, from, to` 组合查询，时间按创建时间左闭右开。`GET /events` 用于按操作分组。按创建时间和 ID 倒序，`limit` 默认 50，返回的 `nextCursor` 原样传到下一页 `cursor`，省略表示到末尾。一个事件的不同入口及其重试在同一组内显示。通过 `parentRunId, parentStepId, childEventIds` 双向查看蓝图间的触发关系。`rootId, depth` 表示根事件和当前深度。
+
+「执行记录 → 运行监控」按步骤统计当前执行中、排队、等待，以及最近 24 小时受阻、失败的步骤。等待原会话释放的续接计入排队。已由失败出口处理的错误仍可查，已中断步骤计入失败。列表优先展示未结束步骤，可跳到具体执行位置。
+
+在选定的项目范围内，按客户端汇总最近 24 小时结束且有调用报告的步骤。显示调用次数、累计耗时、已上报的词元总数和覆盖情况。自动修正逐轮计数，例如三轮中两轮有用量，覆盖情况为 2/3。没有上报时显示未提供。切换步骤状态不改变这份统计。
 
 ### 客户端模型设置
 
@@ -60,7 +70,13 @@
 | 打开已有项目 | `{"mode":"existing","path":"team/orders"}` |
 | 克隆 Git 仓库 | `{"mode":"clone","repository":"git@example.com:team/orders.git","branch":"dev"}` |
 
-预览只检查本地记录和文件系统。省略目标路径时，使用 `parent` 或 系统设置中的默认项目目录 作为上级目录。自动编号时 `adjusted` 为真。出现 `conflict` 时保留手填值，用户可接受建议的 `name` 和 `path`，或在有 `existingId` 时直接切换。界面提交预览中确认的名称和路径，若提交时被占用，返回 409 并刷新建议。旧版的 `name, path` 仍登记已有目录，`managed: true` 对应空白项目。成功响应包含项目绝对路径。
+预览只检查本地记录和文件系统。省略目标路径时，使用 `parent` 或系统设置中的默认项目目录作为上级目录。自动编号时 `adjusted` 为真。出现 `conflict` 时保留手填值，用户可接受建议的 `name` 和 `path`，或在有 `existingId` 时直接切换。界面提交预览中确认的名称和路径，若提交时被占用，返回 409 并刷新建议。旧版的 `name, path` 仍登记已有目录，`managed: true` 对应空白项目。成功响应包含项目绝对路径。
+
+项目设置可限制本项目的代理并发，填 0 跟随系统，填 1 逐个执行。已有目录的别名也会匹配已登记的项目。项目有未结束的执行时不能更换目录。更换后，任务详情的旧会话显示「目录已变更，无法续接」。
+
+任务表单固定使用打开时的项目。编辑只提交相对初始表单有变化的字段，未修改则不发送请求，避免保存正文时覆盖已由蓝图更新的状态。
+
+「系统设置 → 项目备份与恢复」可将备份恢复到未关联项目的已有目录。目录留空时创建空目录。恢复后检查项目命令、代理和扩展，再启用蓝图。「存储与清理」的手动清理作用于全部项目，不改变自动清理设置。范围见[项目备份与历史清理](data.md#项目备份与历史清理)。
 
 ### 联调请求
 
@@ -126,7 +142,7 @@
 
 - 整页同步时读取启动信息、项目列表、代理配置、供应商和待处理请求摘要。导航显示全局待处理数。内置类型 `GET /types` 首次加载后复用，供看板操作、回答请求和画布表单使用。
 - 供应商页读取完整列表以支持跨供应商搜索模型。其他页面使用 `GET /suppliers?summary=true`，编辑代理、启动方案或蓝图主模型时按 ID 读取对应供应商的模型参数和候选项。来源尚未确定时仍可手填。
-- 代理中心（含客户端和扩展）、供应商和系统设置保留项目切换入口，跳过项目的类型与操作目录、蓝图列表和含归档任务的看板。系统设置另读运行配置和密钥状态。
+- 代理中心（含客户端和扩展）、供应商和系统设置保留项目切换入口，跳过项目的类型与操作目录、蓝图列表和含归档任务的看板。系统设置另读运行配置、密钥状态和存储统计。
 - 其余页面有当前项目时读取上述三项项目数据。待处理页回答问题时可能需要选择任务。首次打开蓝图编辑画布或执行画布时才请求 `GET /nodes`，之后两种画布共用这份节点库，切换页面也会保留。
 
 | 页面 | 核心动作 | 空态与进行中 |
@@ -134,7 +150,7 @@
 | 项目和看板 | 切换项目、新建、编辑路径与说明、选默认代理。三列拖动、归档筛选、恢复、删除 | 没有项目时引导登记目录。全部蓝图停用时可继续加卡。卡片在标题下各列执行进度、待回答数 |
 | 操作管理 | 选择项目或任务范围，增减参数、改名、复制到项目、固定按钮、恢复内置定义 | 无参数直接触发。有参数先填表。无监听显示「未关联有效蓝图」和「去编辑」，不显示已启动 |
 | 蓝图列表 | 启用、停用、改名、新建、进入编辑或运行 | 每行显示活跃执行数与版本情况。入口引用菜单随当前项目变化 |
-| 编辑画布 | 按需打开节点库、变量与节点属性，桌面端面板可浮动或停靠。可从引脚拖出搜索，拖入变量选择读取、赋值或具体属性 | 无效连线指向具体端点。未保存编辑只在本页，保存后根据返回的指针更新标识 |
+| 编辑画布 | 按需打开节点库、变量与节点属性，桌面端面板可浮动或停靠。可从引脚拖出搜索，拖入变量选择读取、赋值或具体属性 | 无效连线指向具体端点。草稿保留在当前标签页内存中，保存后根据返回的指针更新标识 |
 | 任务详情、待处理 | 说明、关联会话、历史执行、成果、待回答。通过会话短标识对应成果与原对话 | 无关联时隐藏会话列表。单选用单选框，多选显示可选数量与当前数。关闭后待处理数保持不变 |
 | 执行记录和画布 | 按事件分组，项目、任务、蓝图、日期、状态筛选。查看版本、分支、单次到达、输入输出、日志、耗时、上下游及重试链 | 高亮工作和等待位置。多次到达用分支和步骤号切换。等待汇合列出各输入计数，失败可定位到具体属性。代理缺少必要条件时，节点和时间线显示「受阻」。步骤详情展示原因和自动修正次数 |
 | 供应商 | 选择兼容协议、获取模型、调整参数、批量应用 | 展示各客户端的连接方式、转接方向、默认模型、已固定的代理配置及密钥状态。获取失败仍能编辑配置 |
@@ -153,6 +169,14 @@
 4. 运行画布禁用编辑。节点显示正在工作、排队、待回答、待汇合、失败或已中断的文字。折叠组合显示内部活动数量，点击可定位到内部真实节点。
 5. 项目操作表单、请求输入、节点默认值和实时变量使用同一渲染器。文本和数值用输入框，逻辑用开关，枚举用下拉框，代理和任务用选择器，结构体递归，数组可增删并整体提交。可选字段另有「提供此值」，以区分不提供和假、0、空文本、空列表。
 6. 代理引脚用紫色，会话引脚用橙色。「调用 Agent」和「继续会话」在标题下分别说明新建或续接对话。会话输入只能连线，手动触发操作时省略此类参数。会话共享变量可以查看和重置。
+
+### 版本对比与保存冲突
+
+从编辑器打开「版本历史」，在只读画布按保存时的类型和操作定义查看引脚与配置。版本对比按标识匹配节点、变量、分组与组合，按类型和两端引脚匹配连线。「恢复为新版本」用当前项目的类型和操作重新校验旧图，在最新保存版之后追加版本。原有版本和本地草稿保留。
+
+保存缺少有效 `baseVersion` 返回 400。其他窗口已保存新版时，编辑器保留当前草稿并提示「对比新版」。提交过期版本返回 409，也会打开对比。可返回继续编辑、确认丢弃草稿后载入新版，或将整份草稿保存为新版。系统不自动合并两份图。
+
+同一张蓝图同时监听和触发同一操作时，编辑器列出操作名，提示检查结束条件。提示不阻止保存。[事件链上限](runtime.md#事件链与执行上限)由运行时检查。
 
 ### 持续版本标识
 

@@ -90,14 +90,15 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := collect(b.db, `SELECT t.name,s.id,json_extract(s.binding_json,'$.agent.provider'),s.updated_at
+	sessions, err := collect(b.db, `SELECT t.name,s.id,json_extract(s.binding_json,'$.agent.provider'),s.updated_at,coalesce(json_extract(s.binding_json,'$.directoryChanged'),0)
 		FROM task_sessions t JOIN sessions s ON t.session_id=s.id WHERE t.task_id=? ORDER BY t.name`, func(row scanner) (object, error) {
 		var name, ref, provider string
 		var ts int64
-		if err := row.Scan(&name, &ref, &provider, &ts); err != nil {
+		var changed bool
+		if err := row.Scan(&name, &ref, &provider, &ts, &changed); err != nil {
 			return nil, err
 		}
-		return object{"name": name, "id": ref, "provider": provider, "updatedAt": stamp(ts)}, nil
+		return object{"name": name, "id": ref, "provider": provider, "updatedAt": stamp(ts), "directoryChanged": changed}, nil
 	}, id)
 	if err != nil {
 		return nil, err

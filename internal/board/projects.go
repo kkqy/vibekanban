@@ -27,6 +27,7 @@ type Project struct {
 	Name             string           `json:"name"`
 	Path             string           `json:"path"`
 	Description      string           `json:"description"`
+	Concurrency      int              `json:"concurrency"`
 	DefaultProfileID string           `json:"defaultProfileId,omitempty"`
 }
 
@@ -140,12 +141,12 @@ func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 	return p, err
 }
 
-const projectSQL = "SELECT id,name,path,description,coalesce(default_profile_id,''),commands_json FROM projects"
+const projectSQL = "SELECT id,name,path,description,coalesce(default_profile_id,''),commands_json,concurrency FROM projects"
 
 func scanProject(s scanner) (Project, error) {
 	var p Project
 	var commands []byte
-	if err := s.Scan(&p.ID, &p.Name, &p.Path, &p.Description, &p.DefaultProfileID, &commands); err != nil {
+	if err := s.Scan(&p.ID, &p.Name, &p.Path, &p.Description, &p.DefaultProfileID, &commands, &p.Concurrency); err != nil {
 		return p, err
 	}
 	err := json.Unmarshal(commands, &p.Commands)
@@ -201,13 +202,31 @@ func (b *Board) SaveProject(id string, patch object) (Project, error) {
 		if err := applyProjectOptions(tx, &p, patch); err != nil {
 			return err
 		}
-		_, err = tx.Exec("UPDATE projects SET name=?,path=?,description=?,default_profile_id=?,commands_json=?,updated_at=? WHERE id=?", p.Name, p.Path, p.Description, optional(p.DefaultProfileID), encode(p.Commands), now(), id)
+		if current.Path != p.Path {
+			var busy bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM runs r JOIN blueprints b ON b.id=r.blueprint_id WHERE b.project_id=? AND "+liveRuns+")", id).Scan(&busy); err != nil {
+				return err
+			}
+			if busy {
+				return fmt.Errorf("请等项目内的执行全部结束或停止后再更改目录。%w", ErrConflict)
+			}
+			// 保留历史关联和调用记录，旧引用即使在改回原目录后也不能再续接。
+			if _, err := tx.Exec(`UPDATE sessions SET binding_json=json_set(binding_json,'$.directoryChanged',json('true')) WHERE project_id=?`, id); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec("UPDATE projects SET name=?,path=?,description=?,default_profile_id=?,commands_json=?,concurrency=?,updated_at=? WHERE id=?", p.Name, p.Path, p.Description, optional(p.DefaultProfileID), encode(p.Commands), p.Concurrency, now(), id)
 		return err
 	})
 	return p, err
 }
 
 func applyProjectOptions(q queryer, p *Project, patch object) error {
+	if v, ok := patch["concurrency"]; ok {
+		if v == nil || json.Unmarshal([]byte(encode(v)), &p.Concurrency) != nil || p.Concurrency < 0 {
+			return errors.New("项目并发上限应为非负整数，填 0 表示沿用系统设置")
+		}
+	}
 	if v, ok := patch["description"]; ok {
 		p.Description = bp.Text(v)
 	}
@@ -235,6 +254,9 @@ func applyProjectOptions(q queryer, p *Project, patch object) error {
 		next := bp.Text(v)
 		if next != "" && next != p.DefaultProfileID {
 			selected, err := profile(q, next)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("找不到默认代理配置 %s，请先在代理中心检查", next)
+			}
 			if err != nil {
 				return err
 			}
@@ -270,8 +292,14 @@ func (b *Board) insertProject(tx *sql.Tx, p Project) (Project, error) {
 	if p.Commands == nil {
 		p.Commands = []ProjectCommand{}
 	}
-	if _, err := tx.Exec("INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)", p.ID, p.Name, p.Path, p.Description, optional(p.DefaultProfileID), ts, ts, encode(p.Commands)); err != nil {
+	if err := writeProject(tx, p); err != nil {
 		return p, err
 	}
 	return p, b.installTemplates(tx, p.ID)
+}
+
+func writeProject(tx *sql.Tx, p Project) error {
+	ts := now()
+	_, err := tx.Exec("INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?)", p.ID, p.Name, p.Path, p.Description, optional(p.DefaultProfileID), ts, ts, encode(p.Commands), p.Concurrency)
+	return err
 }

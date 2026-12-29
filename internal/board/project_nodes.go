@@ -145,6 +145,20 @@ func workingDir(base, dir string) (string, error) {
 	return filepath.Join(base, dir), nil
 }
 
+// 脚本可以先退出，后台子进程仍占用输出管道。取消要持续到 Wait 读完输出，
+// CommandContext 自带的监听在主进程退出时就会结束。
+func runProjectCommand(ctx context.Context, cmd *exec.Cmd) error {
+	agent.CancelWithChildren(cmd)
+	cancel := cmd.Cancel
+	cmd.Cancel = nil
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = cancel() })
+	defer stop()
+	return cmd.Wait()
+}
+
 func executeCommand(ctx context.Context, dir string, c ProjectCommand) (object, error) {
 	cmd := exec.CommandContext(ctx, c.Program, c.Args...)
 	cmd.Dir = dir
@@ -152,7 +166,7 @@ func executeCommand(ctx context.Context, dir string, c ProjectCommand) (object, 
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err := runProjectCommand(ctx, cmd)
 	result := object{"stdout": out.String(), "stderr": stderr.String(), "code": cmd.ProcessState.ExitCode()}
 	if ctx.Err() != nil {
 		return result, ctx.Err()

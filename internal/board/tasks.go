@@ -9,16 +9,17 @@ import (
 )
 
 type Task struct {
-	ID          int64  `json:"id"`
-	ProjectID   string `json:"projectId"`
-	Title       string `json:"title"`
-	Content     string `json:"content"`
-	Status      string `json:"status"`
-	Position    int    `json:"position"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
-	CompletedAt string `json:"completedAt,omitempty"`
-	ArchivedAt  string `json:"archivedAt,omitempty"`
+	ContentVersion int64  `json:"contentVersion"`
+	ID             int64  `json:"id"`
+	ProjectID      string `json:"projectId"`
+	Title          string `json:"title"`
+	Content        string `json:"content"`
+	Status         string `json:"status"`
+	Position       int    `json:"position"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+	CompletedAt    string `json:"completedAt,omitempty"`
+	ArchivedAt     string `json:"archivedAt,omitempty"`
 }
 
 type Origin struct {
@@ -35,13 +36,13 @@ type Mutation struct {
 	projectID string
 }
 
-const taskSQL = "SELECT id,project_id,title,content,status,position,created_at,updated_at,completed_at,archived_at FROM cards"
+const taskSQL = "SELECT id,project_id,title,content,status,position,created_at,updated_at,completed_at,archived_at,content_version FROM cards"
 
 func scanTask(s scanner) (Task, error) {
 	var t Task
 	var created, updated int64
 	var completed, archived sql.NullInt64
-	if err := s.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Content, &t.Status, &t.Position, &created, &updated, &completed, &archived); err != nil {
+	if err := s.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Content, &t.Status, &t.Position, &created, &updated, &completed, &archived, &t.ContentVersion); err != nil {
 		return t, err
 	}
 	t.CreatedAt, t.UpdatedAt = stamp(created), stamp(updated)
@@ -182,9 +183,9 @@ func (b *Board) changeTask(tx *sql.Tx, pid string, id int64, patch object, remov
 				}
 			}
 			if len(kinds) > 0 {
-				_, err := tx.Exec(`UPDATE cards SET title=?,content=?,status=?,position=?,updated_at=?,
+				_, err := tx.Exec(`UPDATE cards SET content_version=content_version+(title<>? OR content<>?),title=?,content=?,status=?,position=?,updated_at=?,
       completed_at=CASE WHEN ?='done' THEN coalesce(completed_at,?) END,
-      archived_at=CASE WHEN ? THEN coalesce(archived_at,?) END WHERE id=?`, t.Title, t.Content, t.Status, t.Position, ts, t.Status, ts, archived, ts, id)
+      archived_at=CASE WHEN ? THEN coalesce(archived_at,?) END WHERE id=?`, t.Title, t.Content, t.Title, t.Content, t.Status, t.Position, ts, t.Status, ts, archived, ts, id)
 				if err != nil {
 					return out, err
 				}

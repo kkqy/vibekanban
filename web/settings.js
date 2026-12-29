@@ -2,6 +2,7 @@ import {
   $, state as S, esc, button, iconButton, actionLink, input, option, select,
   modalForm, confirmAction, request, changed, toast,
 } from './ui.js'
+import { renderMaintenance } from './maintenance.js'
 
 export function renderSettings(main, settings, keys) {
   if (!$('#runtime-settings')) {
@@ -15,8 +16,11 @@ export function renderSettings(main, settings, keys) {
           <ul id="key-list"></ul>
           <small>密钥单独保存在服务端数据目录，文件未加密。保存后无法查看原值。</small>
         </section>
+        <section class="panel form-body" id="storage" aria-labelledby="storage-title"></section>
+        <section class="panel form-body" id="backup" aria-labelledby="backup-title"></section>
       </div>`
   }
+  renderMaintenance($('#storage'), $('#backup'), settings.retentionDays)
   const list = $('#key-list')
   const references = JSON.stringify(S.suppliers.map((s) => [s.keyEnv, s.name]))
   if (list.dataset.snapshot !== JSON.stringify(keys) || list.dataset.references !== references) {
@@ -48,6 +52,10 @@ export function renderSettings(main, settings, keys) {
       ${input('concurrency', '代理并发上限', settings.concurrency, 'type="number" min="1" step="1" required', '所有项目共用的调用名额')}
       ${input('timeout', '单次调用时限', settings.timeout, 'required spellcheck="false"', '适用于代理和 MCP，例如 30m 或 2h')}
     </div>
+    <div class="two-col">
+      ${input('chainLimit', '每条事件链的执行上限', settings.chainLimit || 100, 'type="number" min="0" step="1" required', '上下游和并行执行共用额度，重试不重复计数。填 0 使用默认值 100。')}
+      ${input('retentionDays', '历史保留天数', settings.retentionDays, 'type="number" min="0" step="1" required', '填 0 关闭自动清理。填正数后，服务启动时及之后每 24 小时清理一次。过期执行产生的任务记录和成果也会删除，任务和会话保留。')}
+    </div>
     ${input('projectsDir', '默认项目目录', settings.projectsDir, 'required spellcheck="false"', '新建和克隆项目的默认位置，已有项目不会移动。')}
     ${input('importDir', '扩展导入目录', settings.importDir, 'required spellcheck="false"', '在服务端此目录下扫描 MCP 和 Skills。使用 Docker 时填写容器内路径。')}
     <div class="form-error" role="alert"></div>
@@ -69,6 +77,8 @@ export function renderSettings(main, settings, keys) {
       const result = await request('settings', 'PUT', {
         ...Object.fromEntries(data),
         concurrency: Number(data.get('concurrency')),
+        chainLimit: Number(data.get('chainLimit')),
+        retentionDays: Number(data.get('retentionDays')),
       })
       delete form.dataset.dirty
       delete form.dataset.snapshot

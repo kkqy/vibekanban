@@ -7,6 +7,7 @@
 !docs/design/assets.go
 !docs/design/schema.sql
 !docs/design/sessions.sql
+!docs/design/automation.sql
 !docs/design/examples/*.json
 !web
 !web/**
