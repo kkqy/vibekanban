@@ -1,4 +1,5 @@
--- VibeKanban 基础结构 v4，v5 在 sessions.sql 增加会话。由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
+-- VibeKanban 基础结构 v4，依次应用 sessions.sql（v5）、automation.sql（v6）和 documents.sql（v7）。
+-- 由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
 -- 连接打开时在事务外启用 foreign_keys 和 WAL。旧 tasks、events 仅供历史读取。
 -- 时间为 UTC 毫秒。表外生成的不透明 ID 使用 TEXT，任务、步骤和日志使用递增整数。
 CREATE TABLE IF NOT EXISTS extensions (
@@ -56,7 +57,7 @@ CREATE TABLE cards (
 );
 CREATE INDEX cards_board ON cards(project_id, status, position, id);
 
--- 定义内的字段、参数和枚举成员有稳定 ID。操作 target 取 project 或 task。
+-- 定义内的字段、参数和枚举成员有稳定 ID。基础结构的操作目标为 project 或 task，v7 重建操作表加入 document。
 CREATE TABLE type_defs (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),

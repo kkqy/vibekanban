@@ -18,6 +18,7 @@ import {
   badge,
   graphName,
   taskEvents,
+  documentEvents,
   statusNames,
 } from './ui.js'
 import { recordQueue, requestButton } from './board.js'
@@ -53,7 +54,7 @@ export function setupAgent(id) {
 }
 
 function taskLinks(ids) {
-  if (!ids.length) return '<small>项目操作</small>'
+  if (!ids.length) return '<small>未关联任务</small>'
   return ids.map((id) => {
     const task = state.cards.find((c) => c.task.id === id)?.task
     return task ? actionLink('task/' + id, '#' + id + ' ' + task.title, 'file', 'text-btn')
@@ -130,11 +131,12 @@ export function historyPage() {
     <div id="history"></div></div>`
 }
 export function eventName(ev) {
-  return ev.operationName || taskEvents[ev.kind] || '触发事件'
+  return ev.operationName || taskEvents[ev.kind] || documentEvents[ev.kind] || '触发事件'
 }
 function group({ event: ev, runs }, single = false) {
   const title = eventName(ev)
-  const task = ev.task || ev.after || ev.before
+  const doc = ev.document || (documentEvents[ev.kind] && (ev.after || ev.before))
+  const task = !doc && (ev.task || ev.after || ev.before)
   const entries = new Map()
   for (const r of runs) {
     if (!entries.has(r.blueprintId)) entries.set(r.blueprintId, new Set())
@@ -147,6 +149,7 @@ function group({ event: ev, runs }, single = false) {
  ${state.style === 'd' ? icon('arrow', 15) : ''}<small>${runs.length} 次执行</small>
  ${ev.parentRunId ? actionLink('run/' + ev.parentRunId + '/' + ev.parentStepId, '上游执行', 'network', 'text-btn') : ''}</div></div>
  ${task ? `<p>${!state.cards.some((c) => c.task.id === task.id) ? esc(task.title) + '（已删除）' : actionLink('task/' + task.id, '#' + task.id + ' ' + task.title, 'file', 'text-btn')}</p>` : ''}
+ ${doc ? actionLink('documents/' + doc.id + '?projectId=' + ev.projectId, doc.title + ' · v' + doc.version, 'file', 'text-btn') : ''}
  ${single ? jsonPanel('事件数据', ev) : ''}</div>
  ${
    runs.length
@@ -168,7 +171,7 @@ function historyQueue(items, events) {
   return recordQueue(items, (r) => r.id,
     (r) => `<span class="row">${badge(r.status)}<time>${date(r.createdAt)}</time></span>
       <b>${esc(graphName(r.blueprintId))} v${r.version}</b>
-      <small>${r.taskIds.length ? '任务 #' + r.taskIds.join('、#') : '项目操作'}</small>`,
+      <small>${r.taskIds.length ? '任务 #' + r.taskIds.join('、#') : '未关联任务'}</small>`,
     (r) => `<div class="stack panel"><div class="row spread"><h2>${esc(graphName(r.blueprintId))} v${r.version}</h2>${badge(r.status)}</div>
       <dl><dt>触发时间</dt><dd>${date(r.createdAt)}</dd>
       ${r.finishedAt ? `<dt>结束时间</dt><dd>${date(r.finishedAt)}</dd>` : ''}
@@ -226,8 +229,8 @@ export function systemInfo(online) {
 }
 
 export function keyboardHelp() {
-  const keys = state.page === 'files' ? [
-    ['保存文件', 'Ctrl / ⌘ + S'],
+  const keys = state.page === 'files' || (state.page === 'documents' && state.id) ? [
+    [state.page === 'documents' ? '保存文档' : '保存文件', 'Ctrl / ⌘ + S'],
     ['格式化文档', 'Shift + Alt / ⌥ + F'],
     ['查找', 'Ctrl / ⌘ + F'],
     ['替换', 'Ctrl + H / ⌥⌘F'],

@@ -56,10 +56,10 @@ func (b *Board) migrate() error {
 	if err := b.writer.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version == 6 {
+	if version == 7 {
 		return nil
 	}
-	if version < 0 || version > 6 {
+	if version < 0 || version > 7 {
 		return fmt.Errorf("不支持数据库版本 %d", version)
 	}
 	return b.update(func(tx *sql.Tx) error {
@@ -97,11 +97,16 @@ func (b *Board) migrate() error {
 					return err
 				}
 			}
-			if _, err := tx.Exec(design.AutomationSchema); err != nil {
+			if version < 6 {
+				if _, err := tx.Exec(design.AutomationSchema); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(design.DocumentSchema); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec("PRAGMA user_version=6")
+		_, err := tx.Exec("PRAGMA user_version=7")
 		return err
 	})
 }

@@ -76,3 +76,45 @@ func TestSessionPinsAreExplicitReferences(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentReferencesExposeOnlyReadOnlyMetadata(t *testing.T) {
+	ref := Values{"id": "d", "projectId": "p", "folderId": "", "title": "说明", "position": float64(0),
+		"version": float64(3), "favorite": false, "createdAt": "起始时间", "updatedAt": "更新时间"}
+	c := Catalog{Types: []TypeDef{{ID: "entry", Name: "条目", Kind: "struct",
+		Fields: []Field{{ID: "doc", Name: "文档", Type: "document"}}}}}
+	g := Graph{Format: 1,
+		Variables: []Variable{{ID: "item", Type: "struct:entry", Name: "资料", Initial: Values{"doc": ref}}},
+		Nodes: []Node{
+			{ID: "docs", Kind: "constant", Config: Values{"type": "document[]", "value": []any{ref}}},
+			{ID: "versions", Kind: "array.project", Config: Values{"itemType": "document", "path": []string{"version"}}},
+			{ID: "log", Kind: "debug.log", Config: Values{"type": "int[]"}},
+		},
+		Edges: []Edge{
+			{"data", Endpoint{"docs", "value"}, Endpoint{"versions", "items"}},
+			{"data", Endpoint{"versions", "value"}, Endpoint{"log", "value"}},
+		},
+	}
+	plan, issues := Compile(g, c)
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	in, issue := plan.ResolveInputs("log", Reads{})
+	if issue != nil || in.Values["value"].([]any)[0] != float64(3) {
+		t.Fatal("数组应能提取文档版本", in, issue)
+	}
+	for _, n := range []Node{
+		{Kind: "variable.set", Config: Values{"variableId": "item", "path": []string{"doc", "title"}}},
+		{Kind: "struct.make", Config: Values{"type": "document"}},
+		{Kind: "field", Config: Values{"of": "document", "path": []string{"content"}}},
+		{Kind: "event.task", Config: Values{"event": "document.created"}},
+		{Kind: "event.document", Config: Values{"event": "document.edited", "source": "unknown"}},
+	} {
+		if _, err := Describe(n, g, c); err == nil {
+			t.Fatal("不应接受此节点配置", n)
+		}
+	}
+	ref["content"] = "正文"
+	if c.Check("document", ref) == nil {
+		t.Fatal("文档引用不能携带正文")
+	}
+}

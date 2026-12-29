@@ -1,4 +1,4 @@
-// 仅对 CI 新启动的临时实例执行，会创建一个项目、一张卡片和一个操作。
+// 仅对 CI 新启动的临时实例执行，会创建项目、卡片、文档和操作。
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 
@@ -17,6 +17,9 @@ async function api(path, data) {
 for (const path of [
   '/blueprint/studio.js',
   '/blueprint/versions.js',
+  '/documents.js',
+  '/documents-editor.js',
+  '/document-options.js',
   '/vendor/graph.js',
   '/vendor/markdown.js',
   '/manage.js',
@@ -50,6 +53,8 @@ assert.deepEqual(templates.map((t) => t.name).sort(), ['默认开发', '项目�
 const change = await api(project + 'tasks', { title: '验证看板', status: 'done' })
 assert.equal(change.events.length, 1)
 assert.equal(change.events[0].runIds.length, 1)
+const doc = await api(project + 'documents', { title: '验收清单', content: '检查项目文档', taskIds: [change.task.id] })
+assert.equal((await api('tasks/' + change.task.id)).documents[0].id, doc.id)
 const op = await api(project + 'operations', {
   name: '报告项目名',
   target: 'project',
@@ -95,6 +100,8 @@ const view = await api(project + 'board')
 assert.equal(view.cards[0].task.status, 'done')
 assert.equal(view.activeAgents, 0)
 assert.equal((await api('monitor?projectId=' + id)).total, 0)
-assert.equal((await api(project + 'backup')).tasks.length, 1)
+const backup = await api(project + 'backup')
+assert.equal(backup.tasks.length, 1)
+assert.equal(backup.documents[0].versions[0].content, doc.content)
 assert.equal((await api('storage?days=1')).eligible.runs, 0)
-console.log('已验证内嵌资源、模板、看板和操作执行')
+console.log('已验证内嵌资源、模板、看板、项目文档和操作执行')

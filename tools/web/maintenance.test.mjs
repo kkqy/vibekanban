@@ -48,6 +48,7 @@ test('备份摘要识别重名项目并区分空列表和不完整备份', () =>
   }
   const label = backupSummary(backup, [{ name: 'review' }, { name: 'Review-2' }])
   assert.match(label, /1 个任务、0 张蓝图.*Review-3/)
+  assert.match(backupSummary({ ...backup, documents: [{ id: 'spec' }] }, []), /1 篇文档/)
   assert.throws(() => backupSummary({ ...backup, types: null }, []), /不完整/)
   assert.throws(() => backupSummary({ ...backup, format: 2 }, []), /不支持/)
 })

@@ -1,4 +1,4 @@
-import { state as S, esc, byID, statusNames } from '../ui.js'
+import { state as S, esc, byID, statusNames, targetNames } from '../ui.js'
 import { icon } from '../icons.js'
 import { mathNames, comparisons } from './options.js'
 import { summary, typeName, hasSession } from '../fields.js'
@@ -9,7 +9,7 @@ export function pinColor(pin) {
   if (pin.kind === 'exec') {
     if (pin.direction === 'out') {
       if (pin.id === 'fail') return 'var(--bp-fail, var(--bp-exec))'
-      if (['cancel', 'no', 'notPassed', 'reject'].includes(pin.id)) return 'var(--bp-cancel, var(--bp-exec))'
+      if (['cancel', 'no', 'notPassed', 'reject', 'conflict'].includes(pin.id)) return 'var(--bp-cancel, var(--bp-exec))'
       if (['成功', '通过', '真', '确认'].includes(pin.name)) return 'var(--bp-pass, var(--bp-exec))'
     }
     return 'var(--bp-exec)'
@@ -17,6 +17,7 @@ export function pinColor(pin) {
   const t = pin.type || ''
   if (t.endsWith('[]')) return 'var(--bp-array, #65baff)'
   if (t === 'task') return 'var(--bp-data)'
+  if (t === 'document') return 'var(--bp-document, #9cd7ff)'
   if (t === 'agent') return 'var(--bp-agent, #c4a3ff)'
   if (t === 'session') return 'var(--bp-session, #ff996f)'
   if (t === 'bool') return 'var(--bp-bool, #ff849e)'
@@ -43,6 +44,18 @@ const controls = [
   'end',
 ]
 const icons = {
+  'event.document': 'bolt',
+  'document.create': 'plus',
+  'document.edit': 'edit',
+  'document.read': 'file',
+  'document.append': 'edit',
+  'document.move': 'folder',
+  'document.delete': 'trash',
+  'document.list': 'list',
+  'document.search': 'search',
+  'task.documents': 'book',
+  'task.document.link': 'plus',
+  'task.document.unlink': 'minus',
   'task.history': 'history',
   'task.results': 'review',
   'task.note': 'edit',
@@ -165,6 +178,8 @@ function nodeState(s, n, singleExit) {
 function caption(s, n) {
   const conf = n.config || {}
   switch (n.kind) {
+    case 'event.document':
+      return conf.source ? summary('enum:source', conf.source, s.catalog) : '文档事件'
     case 'event.task':
       return (
         [
@@ -176,7 +191,7 @@ function caption(s, n) {
           .join(' ') || '任务事件'
       )
     case 'event.operation':
-      return byID(s.catalog.operations, conf.operationId)?.target === 'task' ? '任务操作' : '项目操作'
+      return (targetNames[byID(s.catalog.operations, conf.operationId)?.target] || '') + '操作'
     case 'constant':
       return (n.label ? '常量 ' : '') + summary(conf.type, conf.value, s.catalog)
     case 'project.name':
@@ -296,6 +311,10 @@ function chip(s, n, pin) {
   if (wiredOnly) value = s.readonly ? '未连接' : '连接'
   else if (showPlus) value = s.readonly ? '可选，未设置默认值' : '可选，点击设置默认值'
   else if (pin.rule?.optional && inherit) value = '继承代理'
+  else if (n.kind.startsWith('document.') && pin.id === 'folderId' && pin.rule?.default != null)
+    value = pin.rule.default === '' ? '根目录' : byID(S.documentFolders, pin.rule.default)?.name || '目录已删除'
+  else if (n.kind === 'document.move' && pin.id === 'beforeId' && pin.rule?.default)
+    value = byID(S.documents, pin.rule.default)?.title || '文档不可用'
   else value = summary(pin.type, pin.rule?.default, s.catalog)
   const title = esc(pin.name + ' ' + typeName(pin.type, s.catalog) + '，' + value)
   const action = s.readonly

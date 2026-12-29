@@ -1,6 +1,6 @@
-import { $, state as S, esc, option, projectPath, request, showModal, taskEvents } from './ui.js'
+import { $, state as S, esc, option, projectPath, request, showModal, taskEvents, documentEvents, targetNames } from './ui.js'
 import { icon } from './icons.js'
-import { typeName, summary, hasSession } from './fields.js'
+import { typeName, summary, hasSession, builtinShapes } from './fields.js'
 import { nodeIcon } from './blueprint/cards.js'
 import { properties } from './blueprint/document.js'
 import { comparisons, mathNames } from './blueprint/options.js'
@@ -15,8 +15,9 @@ const compact = text => text.toLowerCase().replace(/\s+/g, '')
 export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes = [], current } = {}) {
   const aliases = {
     'event.task': [...Object.values(taskEvents), ...Object.keys(taskEvents)],
+    'event.document': [...Object.values(documentEvents), ...Object.keys(documentEvents)],
     'event.operation': catalog.operations.map(o => o.name),
-    'operation.emit': catalog.operations.map(o => '触发' + (o.target === 'task' ? '任务' : '项目') + '操作 ' + o.name),
+    'operation.emit': catalog.operations.map(o => '触发' + targetNames[o.target] + '操作 ' + o.name),
     'project.command': (S.project?.commands || []).map(c => c.name),
     'agent.profile': S.profiles.map(p => p.name),
     math: Object.values(mathNames),
@@ -30,10 +31,10 @@ export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes 
   }
   const types = ['text', 'int', 'decimal', 'bool']
   for (const t of [...S.builtins, ...catalog.types]) {
-    const type = ['task', 'agent'].includes(t.id) ? t.id : t.kind + ':' + t.id
+    const type = builtinShapes.includes(t.id) ? t.id : t.kind + ':' + t.id
     types.push(type)
     if (t.kind === 'struct') {
-      if (type !== 'task') aliases['struct.make'].push('构造' + typeName(type, catalog))
+      if (type !== 'task' && type !== 'document') aliases['struct.make'].push('构造' + typeName(type, catalog))
       aliases.field.push(...properties(type, false, catalog).map(f => typeName(type, catalog) + '.' + f.name))
     }
   }

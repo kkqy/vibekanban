@@ -171,6 +171,22 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 				}
 				op = exampleCatalog().Operations[0]
 				op.Pinned = old.Pinned
+				// 恢复操作不会替换已保存的蓝图。只接了文件路径的旧版盘点不能消费新文档参数。
+				var fileOnly bool
+				if err := tx.QueryRow(`SELECT EXISTS (
+					SELECT 1 FROM blueprints b JOIN blueprint_versions v ON v.blueprint_id=b.id AND v.version=b.saved_version,
+						json_each(v.graph_json,'$.nodes') n, json_each(v.graph_json,'$.edges') e
+					WHERE b.project_id=? AND n.value->>'kind'='event.operation' AND n.value->>'$.config.operationId'=?
+						AND e.value->>'$.from[0]'=n.value->>'id'
+					GROUP BY b.id,n.key
+					HAVING max(e.value->>'$.from[1]'='path') AND NOT max(e.value->>'$.from[1]'='requirements')
+				)`, pid, id).Scan(&fileOnly); err != nil {
+					return err
+				}
+				if fileOnly {
+					op.Params = slices.DeleteFunc(op.Params, func(f bp.Field) bool { return f.ID == "requirements" })
+					op.Params[0].Name, op.Params[0].Description = "需求文档路径", "读取项目目录内的文件。"
+				}
 			}
 			if old.Target != op.Target {
 				return errors.New("已有操作不能切换触发对象")
@@ -189,6 +205,15 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 		if err := checkOperation(c, &op); err != nil {
 			return err
 		}
+		for _, f := range op.Params {
+			if v, ok := f.Rule["default"]; ok && c.HasDocument(f.Type) {
+				doc, err := resolveDocumentValue(tx, pid, c, f.Type, v, nil)
+				if err != nil {
+					return fmt.Errorf("%s %w", f.Name, err)
+				}
+				f.Rule["default"] = doc
+			}
+		}
 		return writeOperation(tx, pid, op)
 	})
 	return op, err
@@ -196,8 +221,8 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 
 func checkOperation(c bp.Catalog, op *bp.Operation) error {
 	op.Name = strings.TrimSpace(op.Name)
-	if op.Name == "" || op.Target != "project" && op.Target != "task" {
-		return errors.New("请填写操作名称并选择项目或任务")
+	if op.Name == "" || !slices.Contains([]string{"project", "task", "document"}, op.Target) {
+		return errors.New("请填写操作名称并选择项目、任务或文档")
 	}
 	if op.Params == nil {
 		op.Params = []bp.Field{}
@@ -206,7 +231,7 @@ func checkOperation(c bp.Catalog, op *bp.Operation) error {
 		return err
 	}
 	for _, f := range op.Params {
-		if f.ID == "next" || f.ID == "task" && op.Target == "task" {
+		if f.ID == "next" || op.Target != "project" && f.ID == op.Target {
 			return fmt.Errorf("参数标识 %s 已由事件使用", f.ID)
 		}
 	}
@@ -214,6 +239,10 @@ func checkOperation(c bp.Catalog, op *bp.Operation) error {
 }
 
 func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.Operation, error) {
+	return b.CopyOperationWithDocuments(id, target, defaults, nil)
+}
+
+func (b *Board) CopyOperationWithDocuments(id, target string, defaults map[string]int64, documentDefaults map[string]string) (bp.Operation, error) {
 	b.definitions.Lock()
 	defer b.definitions.Unlock()
 	var result bp.Operation
@@ -228,6 +257,9 @@ func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.
 		}
 		result, _ = c.Operation(id)
 		result.ID, result.BuiltinKey = uid(), ""
+		if source != target && documentDefaults == nil {
+			documentDefaults = map[string]string{}
+		}
 		mapping := map[string]string{}
 		var copyType func(string) (string, error)
 		copyType = func(typ string) (string, error) {
@@ -248,6 +280,7 @@ func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.
 			def.ID = uid()
 			next := def.Kind + ":" + def.ID
 			mapping[typ] = next
+			def.Fields = slices.Clone(def.Fields)
 			for i, f := range def.Fields {
 				mapped, err := copyType(f.Type)
 				if err != nil {
@@ -268,6 +301,13 @@ func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.
 					return fmt.Errorf("请为 %s 选择目标项目的任务", f.Name)
 				}
 				f.Rule["default"] = object{"resolve": "task", "taskId": t.ID}
+			}
+			if v, ok := f.Rule["default"]; ok && c.HasDocument(f.Type) {
+				doc, err := resolveDocumentValue(tx, target, c, f.Type, v, documentDefaults)
+				if err != nil {
+					return fmt.Errorf("请为 %s 选择目标项目的文档", f.Name)
+				}
+				f.Rule["default"] = doc
 			}
 		}
 		return writeOperation(tx, target, result)

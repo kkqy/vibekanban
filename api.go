@@ -42,7 +42,7 @@ func failure(err error) (int, bp.Values) {
 		status, code = 400, "bad_request"
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, board.ErrMissing):
 		status, code, msg = 404, "not_found", board.ErrMissing.Error()
-	case errors.Is(err, board.ErrBlueprintConflict), errors.Is(err, board.ErrConflict), errors.Is(err, board.ErrProjectConflict):
+	case errors.Is(err, board.ErrBlueprintConflict), errors.Is(err, board.ErrConflict), errors.Is(err, board.ErrProjectConflict), errors.Is(err, board.ErrDocumentConflict):
 		status, code = 409, "conflict"
 	case errors.As(err, &issues):
 		code, details = "invalid_graph", issues
@@ -141,6 +141,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	}))
 	route("GET /projects/{projectId}", 200, func(r *http.Request) (any, error) { return b.Project(r.PathValue("projectId")) })
 	route("PATCH /projects/{projectId}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.SaveProject(r.PathValue("projectId"), v) }))
+	registerDocuments(mux, b, route)
 	route("GET /projects/{projectId}/files", 200, func(r *http.Request) (any, error) { return projectDirectory(b, r) })
 	route("GET /projects/{projectId}/file", 200, func(r *http.Request) (any, error) {
 		f, err := openProjectFile(b, r, os.O_RDONLY)
@@ -195,21 +196,23 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		return b.SaveOperation("", r.PathValue("operationId"), o, false)
 	}))
 	type copyParams struct {
-		ProjectID    string
-		TaskDefaults map[string]int64
+		ProjectID        string
+		TaskDefaults     map[string]int64
+		DocumentDefaults map[string]string
 	}
 	route("POST /operations/{operationId}/copy", 201, body(func(r *http.Request, v copyParams) (any, error) {
-		return b.CopyOperation(r.PathValue("operationId"), v.ProjectID, v.TaskDefaults)
+		return b.CopyOperationWithDocuments(r.PathValue("operationId"), v.ProjectID, v.TaskDefaults, v.DocumentDefaults)
 	}))
 	route("POST /operations/{operationId}/reset", 200, func(r *http.Request) (any, error) {
 		return b.SaveOperation("", r.PathValue("operationId"), bp.Operation{}, true)
 	})
 	type trigger struct {
-		TaskID int64
-		Args   bp.Values
+		TaskID     int64
+		DocumentID string
+		Args       bp.Values
 	}
 	route("POST /operations/{operationId}/trigger", 202, body(func(r *http.Request, v trigger) (any, error) {
-		return b.Trigger(r.PathValue("operationId"), v.TaskID, v.Args)
+		return b.TriggerWithDocument(r.PathValue("operationId"), v.TaskID, v.DocumentID, v.Args)
 	}))
 	route("GET /nodes", 200, func(r *http.Request) (any, error) { return bp.Library(), nil })
 	route("GET /nodes/help", 200, func(r *http.Request) (any, error) { return nodeHelp() })

@@ -2,7 +2,7 @@ import { icon } from './icons.js'
 import { $, state as S, pages, esc, iconButton, button, actionLink, showModal } from './ui.js'
 
 const features = [
-  ['board','任务看板','board'], ['files','项目文件','folder'], ['blueprints','蓝图','network'],
+  ['board','任务看板','board'], ['documents','项目文档','file'], ['files','项目文件','folder'], ['blueprints','蓝图','network'],
   ['requests','待处理','inbox'], ['history','执行记录','history'],
 ]
 const system = [['agents', ...pages.agents], ['suppliers', ...pages.suppliers], ['settings','系统设置','settings']]
@@ -44,7 +44,7 @@ export function navigation(online) {
   $('#app-shell').classList.toggle('compact-sidebar', folded)
   const brand = '<a class="brand" href="#board" aria-label="VibeKanban 任务看板"><img src="/logo.svg" alt="" width="29" height="29"><b>VibeKanban</b></a>'
   const link = ([key, name, glyph]) => {
-    const text = style === 'b' ? ({board:'看板', files:'文件',history:'记录',agents:'代理'})[key] || name : name
+    const text = style === 'b' ? ({board:'看板',documents:'文档',files:'文件',history:'记录',agents:'代理'})[key] || name : name
     const count = key === 'requests' && pending ? `<b class="pending-count">${pending}</b>` : ''
     return `<a class="nav-item" href="#${key}" aria-label="${name}" title="${name}" ${key === active ? 'aria-current="page"' : ''}>
       ${icon(glyph)}<span>${text}</span>${count}</a>`
@@ -101,7 +101,7 @@ export function renderProjects(main) {
       </button>
       <code>${esc(project.path)}</code>
       ${project.description ? `<p>${esc(project.description)}</p>` : ''}
-      <div class="actions wrap">${open('board','看板','board')}${open('files','文件','folder')}${open('blueprints','蓝图','network')}
+      <div class="actions wrap">${open('board','看板','board')}${open('documents','文档','file')}${open('files','文件','folder')}${open('blueprints','蓝图','network')}
         ${open('requests','待处理 <span></span>','inbox')}</div>
     </article>`
   }).join('')

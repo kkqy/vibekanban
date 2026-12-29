@@ -55,6 +55,10 @@ func formValues(q queryer, p Project, c bp.Catalog, fields []bp.Field, args obje
 }
 
 func (b *Board) Trigger(opID string, tid int64, args object) (Dispatch, error) {
+	return b.TriggerWithDocument(opID, tid, "", args)
+}
+
+func (b *Board) TriggerWithDocument(opID string, tid int64, documentID string, args object) (Dispatch, error) {
 	var out Dispatch
 	var pid string
 	err := b.updateProject(&pid, func(tx *sql.Tx) error {
@@ -74,23 +78,35 @@ func (b *Board) Trigger(opID string, tid int64, args object) (Dispatch, error) {
 		if err != nil {
 			return err
 		}
-		out, err = b.emit(tx, pid, op, tid, values, Origin{})
+		out, err = b.emit(tx, pid, c, op, tid, documentID, values, Origin{})
 		return err
 	})
 	return out, err
 }
 
-func (b *Board) emit(tx *sql.Tx, pid string, op bp.Operation, tid int64, args object, origin Origin) (Dispatch, error) {
-	payload := object{"operationName": op.Name, "args": args}
+func (b *Board) emit(tx *sql.Tx, pid string, c bp.Catalog, op bp.Operation, tid int64, documentID string, args object, origin Origin) (Dispatch, error) {
+	if tid != 0 && op.Target != "task" || documentID != "" && op.Target != "document" {
+		return Dispatch{}, errors.New("请检查操作的目标对象")
+	}
+	payload := object{"operationName": op.Name}
 	if op.Target == "task" {
 		t, err := task(tx, tid)
 		if err != nil || t.ProjectID != pid {
 			return Dispatch{}, errors.New("请选择当前项目的一张任务")
 		}
 		payload["task"] = t
-	} else if tid != 0 {
-		return Dispatch{}, errors.New("项目操作无需指定任务")
+	} else if op.Target == "document" {
+		doc, err := activeDocumentMeta(tx, pid, documentID)
+		if err != nil {
+			return Dispatch{}, err
+		}
+		payload["document"] = doc
 	}
+	// 在触发时固定文档参数，入口延后执行时仍沿用当时的快照。
+	if err := bindDocumentParams(tx, pid, c, op.Params, args); err != nil {
+		return Dispatch{}, err
+	}
+	payload["args"] = args
 	return b.dispatchEvent(tx, pid, "operation", op.ID, tid, payload, origin)
 }
 
@@ -125,14 +141,16 @@ func (b *Board) dispatchEvent(tx *sql.Tx, pid, kind, opID string, tid int64, pay
 	for _, l := range plans {
 		for _, entry := range l.plan.Entries[key] {
 			n := l.plan.Nodes[entry]
+			if n.Kind == "event.task" || n.Kind == "event.document" {
+				if src := n.Str("source"); src != "" && src != source {
+					continue
+				}
+			}
 			if n.Kind == "event.task" {
 				before, _ := payload["before"].(Task)
 				after, _ := payload["after"].(Task)
 				if kind == "task.deleted" {
 					after = before
-				}
-				if src := n.Str("source"); src != "" && src != source {
-					continue
 				}
 				if state := n.Str("status"); state != "" && state != after.Status {
 					continue
@@ -241,8 +259,8 @@ func eventOutputs(tx *sql.Tx, r Run, plan *bp.Plan) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if op.Target == "task" {
-		out["task"] = e["task"]
+	if op.Target == "task" || op.Target == "document" {
+		out[op.Target] = e[op.Target]
 	}
 	return out, nil
 }

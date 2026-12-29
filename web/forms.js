@@ -25,7 +25,8 @@ import {
   navigateOrRefresh,
   actionLink,
 } from './ui.js'
-import { agentFields, agentSelection, launchOptions, modelSuggestions, profileOptions, parameterForm, summary } from './fields.js'
+import { agentFields, agentSelection, launchOptions, modelSuggestions, profileOptions, parameterForm, summary, includesType } from './fields.js'
+import { documentChoices } from './document-options.js'
 import { modelFields, readModelFields } from './model-options.js'
 
 function commandEditor(host, commands) {
@@ -296,11 +297,12 @@ export function launchEditor(provider) {
   else add()
 }
 
-export async function triggerOperation(op, taskId) {
+export async function triggerOperation(op, taskId, documentId) {
   const run = async (args) => {
     const d = await post('operations/' + op.id + '/trigger', {
       args,
       ...(taskId ? { taskId: Number(taskId) } : {}),
+      ...(documentId ? { documentId } : {}),
     })
     if (!d.runIds.length) {
       changed(state.project.id)
@@ -319,8 +321,9 @@ export async function triggerOperation(op, taskId) {
     return
   }
   if (!op.params.length) return run({})
+  const choices = op.params.some(f => includesType(f.type, 'document')) ? await documentChoices(state.project.id) : null
+  const fields = parameterForm(op.params, { choices })
   const form = modalForm(op.name, '<div class="arguments"></div>', '执行', () => run(fields.read()))
-  const fields = parameterForm(op.params)
   form.querySelector('.arguments').append(fields)
 }
 
@@ -372,7 +375,9 @@ export async function answerRequest(id) {
     isInput && state.project?.id !== q.projectId
       ? (await request('projects/' + q.projectId + '/board?includeArchived=true')).cards.map((c) => c.task)
       : undefined
-  const fields = isInput ? parameterForm(q.fields, { catalog: rev.catalog, tasks }) : null
+  const documents = isInput && q.fields.some(f => includesType(f.type, 'document', rev.catalog))
+    ? await documentChoices(q.projectId) : null
+  const fields = isInput ? parameterForm(q.fields, { catalog: rev.catalog, tasks, choices: documents }) : null
   const choices = isInput
     ? ''
     : `<fieldset class="options"><legend>${q.multiple ? `请选择 ${q.min} 至 ${q.max} 项` : '请选择一项'}</legend>

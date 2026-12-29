@@ -14,13 +14,15 @@ import {
   post,
   patch,
   taskEvents,
+  documentEvents,
+  targetNames,
   toast,
   actionLink,
   changed,
 } from '../ui.js'
 import {
   valueEditor, ruleEditor, fieldsEditor, typeChoices, typeName, extensionChoices, hasSession,
-  summary, agentSelection, modelSuggestions,
+  summary, agentSelection, modelSuggestions, builtinShapes,
 } from '../fields.js'
 import { properties, source, pair, setRule, mergeInputs, realIDs, same, portAt } from './document.js'
 import { jsonPanel } from '../detail.js'
@@ -221,13 +223,19 @@ function nodeConfig(n) {
     el.read = () => Object.fromEntries(fields.map((s) => [s.name, s.value]))
   }
   const shapeTypes = [
-    'task',
-    'agent',
+    ...builtinShapes,
     ...[...S.builtins, ...S.catalog.types]
-      .filter((t) => t.kind === 'struct' && !['agent', 'task'].includes(t.id))
+      .filter((t) => t.kind === 'struct' && !builtinShapes.includes(t.id))
       .map((t) => 'struct:' + t.id),
   ]
   switch (n.kind) {
+    case 'event.document':
+      dynamic(
+        select('event', '事件', options(documentEvents, c.event)) +
+          select('source', '来源', options({ '': '不限', user: '用户操作', blueprint: '蓝图操作' }, c.source)) +
+          '<small>若流程会回写同一文档，可将来源选为用户操作。</small>'
+      )
+      break
     case 'event.task': {
       const status = { '': '不限', todo: '未完成', doing: '进行中', done: '已完成' }
       dynamic(
@@ -268,7 +276,7 @@ function nodeConfig(n) {
           'operationId',
           '操作',
           S.catalog.operations
-            .map((o) => option(o.id, (o.target === 'task' ? '任务 ' : '项目 ') + o.name, c.operationId))
+            .map((o) => option(o.id, targetNames[o.target] + ' ' + o.name, c.operationId))
             .join(''),
           'required'
         )
@@ -407,7 +415,7 @@ function nodeConfig(n) {
           'type',
           '结构体',
           typed(
-            shapeTypes.filter((t) => t !== 'task'),
+            shapeTypes.filter((t) => t !== 'task' && t !== 'document'),
             c.type
           )
         )
@@ -575,6 +583,7 @@ export function ruleForm(s, id, port, mode) {
   // 点击节点上的加号直接填值。从检查面板打开时仍展示原有规则。
   const rule = ruleEditor(port.type, mode === 'default' ? {} : port.rule, '未收到连线值时', {
     extension: ext,
+    reference: node?.kind.startsWith('document.') ? port.id : undefined,
     multiline: port.type === 'text' && !['model', 'name', 'title', 'path'].includes(port.id),
   })
   if (inherit) {
@@ -694,7 +703,8 @@ export function liveForm(s, id) {
         : '') +
       '<div class="slot"></div>' +
       jsonPanel('当前完整值', current.value) +
-      (v.type === 'task' ? actionLink('task/' + current.value.id, '查看看板上的任务', 'file') : ''),
+      (v.type === 'task' ? actionLink('task/' + current.value.id, '查看看板上的任务', 'file') : '') +
+      (v.type === 'document' ? actionLink('documents/' + current.value.id, '打开项目文档', 'file') : ''),
     '立即写入',
     async () => {
       const { path } = props[Number(sel?.value || 0)]

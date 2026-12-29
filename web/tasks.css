@@ -1,4 +1,5 @@
 /* 任务视图 */
+.detail-document .text-btn { min-width:0; white-space:normal; overflow-wrap:anywhere; text-align:left }
 .board-title .actions, .board-title .op-list { gap:12px }
 .board-title .op-list { justify-content:flex-end }
 .work-bar { margin-bottom:16px; gap:16px }

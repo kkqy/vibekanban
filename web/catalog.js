@@ -23,8 +23,10 @@ import {
   toast,
   changed,
   confirmAction,
+  targetNames,
 } from './ui.js'
-import { fieldsEditor, typeName, valueEditor } from './fields.js'
+import { definition, fieldsEditor, typeName, valueEditor } from './fields.js'
+import { documentChoices, documentNames, documentOptions } from './document-options.js'
 
 const tabs = {
   blueprints: ['蓝图', '新建蓝图', 'blueprint-new'],
@@ -49,9 +51,9 @@ export function catalogPage() {
     const info = blue ? versionLabel(t)
       : ops ? t.params.length + ' 个参数，' + (t.listenerCount ? t.listenerCount + ' 个有效入口' : '未关联有效蓝图')
       : values.map(([k, v]) => k + (t.kind === 'enum' ? ' = ' : ' ') + v).join('，')
-    const glyph = blue ? 'network' : ops ? t.target === 'task' ? 'file' : 'folder' : t.kind === 'enum' ? 'list' : 'cube'
+    const glyph = blue ? 'network' : ops ? ({ task: 'board', document: 'file', project: 'folder' })[t.target] : t.kind === 'enum' ? 'list' : 'cube'
     const tag = blue ? t.enabled ? '已启用' : '已停用'
-      : ops ? t.target === 'task' ? '任务' : '项目'
+      : ops ? targetNames[t.target]
       : t.kind === 'enum' ? '枚举' : '结构体'
     const marks = `<span class="badge ${blue && t.enabled ? 'done' : ''}">${tag}</span>
       ${builtin ? '<small>内置只读</small>' : t.builtinKey ? '<small>内置</small>' : ''}${t.pinned ? '<small>已固定</small>' : ''}`
@@ -201,10 +203,10 @@ function operationForm(op) {
       select(
         'target',
         '使用位置',
-        option('project', '项目操作', op?.target) + option('task', '任务操作', op?.target),
+        Object.entries(targetNames).map(([key, name]) => option(key, name + '操作', op?.target)).join(''),
         op ? 'disabled' : ''
       ) +
-      check('pinned', '固定到项目工具栏或任务卡片', op?.pinned)],
+      check('pinned', '固定到对应的工具栏或任务卡片', op?.pinned)],
      ['操作参数', '<div id="params"></div>' +
       '<small>修改参数名称会保留原有连线。变更参数类型后，请在相关蓝图中重新连接并保存。</small>']],
     '保存操作',
@@ -227,6 +229,16 @@ function operationForm(op) {
 
 async function copyOperation(op) {
   const tasks = op.params.filter((p) => p.type === 'task' && p.rule.default != null)
+  const names = documentNames()
+  const documents = new Map()
+  function collect(type, value) {
+    if (value == null) return
+    if (type === 'document') documents.set(value.id, names.get(value.id) || value.title + ' · ' + value.id.slice(0, 6))
+    else if (type.endsWith('[]')) value.forEach(v => collect(type.slice(0, -2), v))
+    else if (type.startsWith('struct:'))
+      for (const f of definition(type).fields) collect(f.type, value[f.id])
+  }
+  for (const param of op.params) collect(param.type, param.rule.default)
   const other = S.projects.find((p) => p.id !== S.project.id) || S.project
   const form = modalForm(
     '复制「' + op.name + '」',
@@ -238,6 +250,7 @@ async function copyOperation(op) {
       await post('operations/' + op.id + '/copy', {
         projectId,
         taskDefaults: Object.fromEntries(tasks.map((p) => [p.id, Number(data.get(p.id))])),
+        documentDefaults: Object.fromEntries([...documents.keys()].map(id => [id, data.get('doc-' + id)])),
       })
       localStorage.setItem('vk-project', projectId)
       changed(projectId === S.project.id ? projectId : undefined)
@@ -245,22 +258,29 @@ async function copyOperation(op) {
     }
   )
   const dest = form.elements.projectId
-  if (!tasks.length) return
+  if (!tasks.length && !documents.size) return
   dest.onchange = async () => {
     try {
       const id = dest.value
-      const { cards } = await request('projects/' + id + '/board')
+      const [board, choices] = await Promise.all([
+        tasks.length ? request('projects/' + id + '/board') : null,
+        documents.size ? documentChoices(id) : null,
+      ])
       if (id === dest.value)
         form.querySelector('.defaults').innerHTML = tasks
           .map((f) =>
             select(
               f.id,
               '重新选择「' + f.name + '」',
-              option('', '请选择') + cards.map((c) => option(c.task.id, c.task.title)).join(''),
+              option('', '请选择') + board.cards.map((c) => option(c.task.id, c.task.title)).join(''),
               'required'
             )
           )
-          .join('')
+          .join('') + [...documents].map(([doc, title]) =>
+            select('doc-' + doc, '替换文档「' + title + '」',
+              option('', '请选择目标文档') + documentOptions(doc, choices), 'required',
+              choices.documents.length ? '' : '请先在目标项目中新建文档。')
+          ).join('')
     } catch (err) {
       toast(err.message, true)
     }

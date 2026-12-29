@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { state } = await import('../../web/ui.js')
 const { palette } = await import('../../web/blueprint/palette.js')
-const { operationChanges, disconnectMissing } = await import('../../web/blueprint/document.js')
+const { operationChanges, disconnectMissing, properties } = await import('../../web/blueprint/document.js')
 const { stepLabel } = await import('../../web/blueprint/cards.js')
 
 function library(...entries) {
@@ -77,6 +77,20 @@ test('目录决定静态菜单顺序和初值，同种节点仍可按事件、�
   assert.deepEqual(items.filter((o) => o.variableId).map((o) => o.name), ['读取甲', '设置甲', '读取乙', '设置乙'])
   assert.equal(items.find((o) => o.kind === 'project.command').config.commandId, 'build')
   assert.equal(items.find((o) => o.kind === 'agent.profile').config.profileId, 'reviewer')
+})
+
+test('文档可用作引用和事件目标，读取属性时不提供构造或逐字段赋值', () => {
+  state.nodes = library(['event.document'], ['event.operation'], ['operation.emit'], ['constant'], ['field'], ['struct.make'])
+  state.builtins = [{ kind: 'struct', id: 'document', fields: [{ id: 'title', type: 'text', name: '标题' }] }]
+  state.catalog = { operations: [{ id: 'edit', name: '修订', target: 'document' }], types: [] }
+  state.documents = [{ id: 'doc', title: '需求' }]
+  const list = palette({ g: { variables: [] } })
+  assert.equal(list.filter(o => o.kind === 'event.document').length, 5)
+  assert.ok(list.some(o => o.kind === 'operation.emit' && o.name === '触发文档操作 修订'))
+  assert.deepEqual(list.find(o => o.kind === 'constant' && o.config.type === 'document').config.value, state.documents[0])
+  assert.ok(list.some(o => o.kind === 'field' && o.config.of === 'document' && o.name === '文档.标题'))
+  assert.ok(!list.some(o => o.config.type === 'struct:document' || o.kind === 'struct.make' && o.config.type === 'document'))
+  assert.deepEqual(properties('document', true), [])
 })
 
 test('删除复合操作参数时一起移除展开引脚、连线和原有默认值', () => {

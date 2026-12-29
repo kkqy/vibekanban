@@ -93,7 +93,7 @@ paths:
     post:
       summary: 按保留天数清理所有项目的历史记录
       operationId: cleanHistory
-      description: 仅清理整条链已结束且期限内无活动的事件和过期蓝图版本。保留生效版、最新保存版、仍被执行引用的版本及全部卡片和会话，不更改自动清理设置。
+      description: 仅清理整条链已结束且期限内无活动的事件和过期蓝图版本。保留生效版、最新保存版、仍被执行引用的蓝图版本及全部卡片、会话和文档版本，不更改自动清理设置。
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CleanupInput"}}}}
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageStats", "required": ["removed"]}}}}
@@ -197,7 +197,7 @@ paths:
     post:
       summary: 将备份恢复为新项目
       operationId: restoreProject
-      description: 重新分配标识并更新引用，不触发任务事件。所有蓝图从版本 1 开始，初始停用。
+      description: 重新分配标识并更新引用，不触发任务和文档事件。保留文档各版内容及来源，清空原运行编号。所有蓝图从版本 1 开始，初始停用。
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RestoreInput"}}}}
       responses:
         "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Project"}}}}
@@ -209,7 +209,7 @@ paths:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}
     get:
-      summary: 导出项目定义及全部卡片
+      summary: 导出项目定义、全部卡片及文档历史
       operationId: exportProject
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectBackup"}}}}
@@ -376,6 +376,148 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/document-folders:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 列出项目的文档目录
+      operationId: listDocumentFolders
+      description: 按父目录、位置和标识排序。根目录不单独返回。
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/DocumentFolder"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 新建文档目录
+      operationId: createDocumentFolder
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentFolderInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentFolder"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/document-folders/{folderId}:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"name": "folderId", "in": "path", "required": true, "schema": {"type": "string"}}
+    patch:
+      summary: 重命名、移动或删除目录
+      operationId: changeDocumentFolder
+      description: 只能删除没有子目录和在用文档的目录。删除时返回原目录，回收站中原属该目录的文档改属根目录。
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentFolderPatch"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentFolder"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/documents:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 查询文档或回收站
+      operationId: listDocuments
+      description: 仅返回元数据。筛选条件同时生效，同级条目按 position、id 排序，回收站优先按删除时间倒序排列。
+      parameters:
+        - {"name": "q", "in": "query", "schema": {"type": "string"}, "description": "在当前标题及正文中查找连续文本，百分号和下划线按原字符匹配。"}
+        - {"name": "folderId", "in": "query", "allowEmptyValue": true, "schema": {"type": "string"}, "description": "省略时查询全部目录。空字符串只查根目录，指定目录只查其直接包含的文档。"}
+        - {"name": "favorite", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "为 true 时只列出已收藏的文档。"}
+        - {"name": "deleted", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "默认仅查在用文档，为 true 时只查回收站。"}
+        - {"name": "taskId", "in": "query", "schema": {"type": "integer", "minimum": 1}, "description": "只查关联此任务的文档。"}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Document"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 创建文档并保存第一版
+      operationId: createDocument
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentInput"}}}}
+      responses:
+        "201": {"description": "已创建", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/documents/export:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 按目录树导出 Markdown 压缩包
+      operationId: exportDocuments
+      description: 包含在用文档的当前正文及目录，保留空目录，遇到重名时自动编号。
+      responses:
+        "200":
+          description: 项目文档 ZIP 包
+          headers: {"Content-Disposition": {"schema": {"type": "string"}, "description": "附件文件名"}}
+          content: {"application/zip": {"schema": {"type": "string", "format": "binary"}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"description": "下载失败", "content": {"text/plain": {"schema": {"type": "string"}}}}
+  /projects/{projectId}/documents/{documentId}:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"$ref": "#/components/parameters/documentId"}
+    get:
+      summary: 读取文档正文和关联任务
+      operationId: getDocument
+      description: 回收站中的文档也可读取。
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    patch:
+      summary: 修改文档或任务关联
+      operationId: changeDocument
+      description: 编辑和恢复历史版本时校验 baseVersion。冲突时保留原数据，重新读取最新版本后再提交。回收站中的文档只允许 restore。
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentPatch"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "409": {"description": "版本冲突或文档状态不允许此操作，错误码为 conflict。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/documents/{documentId}/versions:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"$ref": "#/components/parameters/documentId"}
+    get:
+      summary: 按版本号倒序列出文档历史
+      operationId: listDocumentVersions
+      description: 仅返回版本信息，按需单独读取正文。
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/DocumentVersion"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/documents/{documentId}/versions/{version}:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"$ref": "#/components/parameters/documentId"}
+      - {"name": "version", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}}
+    get:
+      summary: 读取指定版本的标题和正文
+      operationId: getDocumentVersion
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentVersionDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/documents/{documentId}/download:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"$ref": "#/components/parameters/documentId"}
+    get:
+      summary: 下载当前版本的 Markdown 正文
+      operationId: downloadDocument
+      responses:
+        "200":
+          description: Markdown 文件
+          headers: {"Content-Disposition": {"schema": {"type": "string"}, "description": "附件文件名"}}
+          content: {"text/markdown": {"schema": {"type": "string"}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"description": "下载失败", "content": {"text/plain": {"schema": {"type": "string"}}}}
   /projects/{projectId}/tasks:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}
@@ -392,7 +534,7 @@ paths:
     parameters:
       - {"$ref": "#/components/parameters/taskId"}
     get:
-      summary: "读取卡片、关联执行和旧版成果"
+      summary: 读取卡片、关联文档、执行和旧版成果
       operationId: getTask
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDetail"}}}}
@@ -455,7 +597,7 @@ paths:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}
     post:
-      summary: 定义项目或任务操作
+      summary: 定义项目、任务或文档操作
       operationId: createOperation
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationInput"}}}}
       responses:
@@ -1123,6 +1265,7 @@ components:
     Forbidden: {"description": "未配置远程访问凭据或跨站写入受到限制。", "content": {"text/plain": {"schema": {"type": "string"}}}}
   parameters:
     projectId: {"in": "path", "name": "projectId", "required": true, "schema": {"type": "string"}}
+    documentId: {"in": "path", "name": "documentId", "required": true, "schema": {"type": "string"}}
     projectFile: {"in": "query", "name": "path", "required": true, "description": "相对于项目目录的文件路径", "schema": {"type": "string"}}
     taskId: {"in": "path", "name": "taskId", "required": true, "schema": {"type": "integer"}}
     typeId: {"in": "path", "name": "typeId", "required": true, "schema": {"type": "string"}}
@@ -1181,7 +1324,7 @@ components:
       additionalProperties: false
     ProjectBackup:
       type: object
-      description: 导出时清空项目标识、目录和卡片的项目标识。不含目录文件、全局配置、执行历史、会话和变量当前值。
+      description: 导出时清空项目标识、项目路径及卡片和文档的项目标识。无文档和目录时可省略对应数组。项目工作区文件、全局配置、执行历史、会话和变量当前值不随项目导出。
       required: ["format", "project", "types", "operations", "blueprints", "tasks"]
       properties:
         format: {"const": 1}
@@ -1200,6 +1343,8 @@ components:
               graph: {"$ref": "#/components/schemas/Graph"}
             additionalProperties: false
         tasks: {"type": "array", "items": {"$ref": "#/components/schemas/Task"}, "description": "包含归档卡片"}
+        documentFolders: {"type": "array", "items": {"$ref": "#/components/schemas/DocumentFolder"}}
+        documents: {"type": "array", "items": {"$ref": "#/components/schemas/BackupDocument"}, "description": "包含回收站、任务关联和全部版本"}
       additionalProperties: false
     RestoreInput:
       type: object
@@ -1261,6 +1406,142 @@ components:
         defaultProfileId: {"type": ["string", "null"]}
       additionalProperties: false
       minProperties: 1
+    DocumentFolder:
+      type: object
+      required: ["id", "parentId", "name", "position"]
+      properties:
+        id: {"type": "string"}
+        parentId: {"type": "string", "description": "顶层目录的 parentId 为空字符串"}
+        name: {"type": "string"}
+        position: {"type": "integer", "description": "同级目录间的排序值"}
+      additionalProperties: false
+    DocumentFolderInput:
+      type: object
+      required: ["name"]
+      properties:
+        name: {"type": "string", "minLength": 1}
+        parentId: {"type": "string", "default": ""}
+        beforeId: {"type": "string", "description": "放在同级指定目录之前，省略时放在末尾"}
+      additionalProperties: false
+    DocumentFolderPatch:
+      type: object
+      required: ["action"]
+      oneOf:
+        - properties:
+            action: {"const": "rename"}
+            name: {"type": "string", "minLength": 1}
+          required: ["name"]
+        - properties:
+            action: {"const": "move"}
+            parentId: {"type": "string", "default": "", "description": "目标父目录，空字符串表示根目录，不能指向自身或子目录"}
+            beforeId: {"type": "string", "description": "目标父目录下的参照目录，省略时放在末尾"}
+        - properties:
+            action: {"const": "delete"}
+      unevaluatedProperties: false
+    DocumentBase:
+      type: object
+      required: ["id", "projectId", "title", "folderId", "version", "position", "favorite", "createdAt", "updatedAt"]
+      properties:
+        id: {"type": "string"}
+        projectId: {"type": "string"}
+        title: {"type": "string"}
+        folderId: {"type": "string", "description": "空字符串表示根目录"}
+        version: {"type": "integer", "minimum": 1, "description": "当前标题和正文的版本号"}
+        position: {"type": "integer", "description": "同级文档间的排序值"}
+        favorite: {"type": "boolean"}
+        createdAt: {"type": "string", "format": "date-time"}
+        updatedAt: {"type": "string", "format": "date-time"}
+        deletedAt: {"type": "string", "format": "date-time", "description": "仅回收站中的文档有此字段"}
+    Document:
+      description: 列表、事件和蓝图 document 类型共用的文档元数据，正文由详情接口或读取文档节点提供。
+      allOf:
+        - {"$ref": "#/components/schemas/DocumentBase"}
+      unevaluatedProperties: false
+    DocumentDetail:
+      allOf:
+        - {"$ref": "#/components/schemas/DocumentBase"}
+      required: ["content", "taskIds"]
+      properties:
+        content: {"type": "string", "description": "当前版本的 Markdown 原文"}
+        taskIds: {"type": "array", "items": {"type": "integer"}, "uniqueItems": true}
+      unevaluatedProperties: false
+    DocumentVersionBase:
+      type: object
+      required: ["version", "title", "source", "createdAt"]
+      properties:
+        version: {"type": "integer", "minimum": 1}
+        title: {"type": "string"}
+        source: {"type": "string", "enum": ["user", "blueprint"]}
+        runId: {"type": "string", "description": "产生该版本的蓝图执行编号，运行历史清理后仍可保留"}
+        createdAt: {"type": "string", "format": "date-time"}
+    DocumentVersion:
+      allOf:
+        - {"$ref": "#/components/schemas/DocumentVersionBase"}
+      properties:
+        runAvailable: {"type": "boolean", "description": "仅版本列表提供。为真时可跳转到对应执行记录"}
+      unevaluatedProperties: false
+    DocumentVersionDetail:
+      allOf:
+        - {"$ref": "#/components/schemas/DocumentVersionBase"}
+      required: ["content"]
+      properties:
+        content: {"type": "string"}
+      unevaluatedProperties: false
+    BackupDocument:
+      allOf:
+        - {"$ref": "#/components/schemas/DocumentBase"}
+      required: ["taskIds", "versions"]
+      properties:
+        taskIds: {"type": "array", "items": {"type": "integer"}, "uniqueItems": true}
+        versions: {"type": "array", "items": {"$ref": "#/components/schemas/DocumentVersionDetail"}, "minItems": 1, "description": "从第 1 版起按版本号升序排列，最后一版是当前正文"}
+      unevaluatedProperties: false
+    DocumentInput:
+      type: object
+      required: ["title"]
+      properties:
+        title: {"type": "string", "minLength": 1}
+        content: {"type": "string", "default": ""}
+        folderId: {"type": "string", "default": ""}
+        beforeId: {"type": "string", "description": "放在同目录指定文档之前，省略时放在末尾"}
+        favorite: {"type": "boolean", "default": false}
+        taskIds: {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "创建时关联同项目任务"}
+      additionalProperties: false
+    DocumentPatch:
+      type: object
+      description: 每次只执行一种操作。编辑和恢复历史版本需要提交读取时的版本号。恢复历史版本会新增一版，恢复回收站文档保留原版本号。
+      required: ["action"]
+      oneOf:
+        - properties:
+            action: {"const": "edit"}
+            baseVersion: {"type": "integer", "minimum": 1}
+            title: {"type": "string", "minLength": 1}
+            content: {"type": "string", "description": "省略时保留原文，空字符串表示清空正文"}
+          required: ["baseVersion"]
+          anyOf: [{"required": ["title"]}, {"required": ["content"]}]
+        - properties:
+            action: {"const": "append"}
+            content: {"type": "string", "description": "在最新正文末尾原样追加，换行由调用方提供"}
+          required: ["content"]
+        - properties:
+            action: {"const": "restoreVersion"}
+            baseVersion: {"type": "integer", "minimum": 1}
+            version: {"type": "integer", "minimum": 1, "description": "要恢复的历史版本号"}
+          required: ["baseVersion", "version"]
+        - properties:
+            action: {"const": "move"}
+            folderId: {"type": "string", "default": "", "description": "目标目录，空字符串表示根目录"}
+            beforeId: {"type": "string", "description": "目标目录下的参照文档，省略时放在末尾"}
+        - properties:
+            action: {"const": "favorite"}
+            favorite: {"type": "boolean"}
+          required: ["favorite"]
+        - properties:
+            action: {"enum": ["link", "unlink"]}
+            taskId: {"type": "integer", "minimum": 1}
+          required: ["taskId"]
+        - properties:
+            action: {"enum": ["delete", "restore"], "description": "移入回收站或恢复到原目录末尾。原目录已删除时恢复到根目录。"}
+      unevaluatedProperties: false
     Task:
       $ref: "#/components/schemas/TaskSnapshot"
       required: ["contentVersion"]
@@ -1359,13 +1640,14 @@ components:
       additionalProperties: false
     TaskDetail:
       type: object
-      required: ["card", "runs", "results", "sessions"]
+      required: ["card", "runs", "results", "sessions", "documents"]
       properties:
         card: {"$ref": "#/components/schemas/Card"}
         runs: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
         legacy: {"$ref": "#/components/schemas/LegacyTask"}
         results: {"type": "array", "items": {"$ref": "#/components/schemas/TaskResult"}}
         sessions: {"type": "array", "items": {"$ref": "#/components/schemas/TaskSession"}}
+        documents: {"type": "array", "items": {"$ref": "#/components/schemas/Document"}, "description": "当前任务关联的在用文档"}
       additionalProperties: false
     Dispatch:
       type: object
@@ -1890,7 +2172,7 @@ components:
       required: ["name", "target", "pinned", "params"]
       properties:
         name: {"type": "string"}
-        target: {"type": "string", "enum": ["project", "task"]}
+        target: {"type": "string", "enum": ["project", "task", "document"]}
         pinned: {"type": "boolean"}
         params: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
       additionalProperties: false
@@ -1900,7 +2182,7 @@ components:
       properties:
         id: {"type": "string"}
         name: {"type": "string"}
-        target: {"type": "string", "enum": ["project", "task"]}
+        target: {"type": "string", "enum": ["project", "task", "document"]}
         pinned: {"type": "boolean"}
         params: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
         builtinKey: {"type": "string"}
@@ -1911,14 +2193,18 @@ components:
       required: ["projectId"]
       properties:
         projectId: {"type": "string"}
-        taskDefaults: {"type": "object", "additionalProperties": {"type": "integer"}}
+        taskDefaults: {"type": "object", "additionalProperties": {"type": "integer"}, "description": "带默认任务的参数 ID 到目标项目任务编号的映射"}
+        documentDefaults: {"type": "object", "additionalProperties": {"type": "string"}, "description": "源文档 ID 到目标项目在用文档 ID 的映射。跨项目复制时需覆盖默认值中出现的全部文档，包括结构体和数组中的引用。"}
       additionalProperties: false
     Trigger:
       type: object
+      description: 项目操作省略两个目标标识。任务操作只传 taskId，文档操作只传 documentId。目标及参数中的文档在触发时按当前项目重新读取元数据。
       required: ["args"]
       properties:
         taskId: {"type": "integer"}
-        args: {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "object", "array"]}}
+        documentId: {"type": "string"}
+        args: {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "object", "array"]}, "description": "按参数 ID 提交。document 类型传入文档列表中的完整元数据对象。"}
+      not: {"required": ["taskId", "documentId"]}
       additionalProperties: false
     Catalog:
       type: object
@@ -2035,6 +2321,18 @@ components:
                   status: {"type": "string", "enum": ["", "todo", "doing", "done"]}
                   beforeStatus: {"type": "string", "enum": ["", "todo", "doing", "done"]}
                   event: {"type": "string", "enum": ["task.added", "task.edited", "task.status", "task.archived", "task.restored", "task.deleted"]}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"const": "event.document"}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["event"]
+                properties:
+                  source: {"type": "string", "enum": ["", "user", "blueprint"]}
+                  event: {"type": "string", "enum": ["document.created", "document.edited", "document.moved", "document.deleted", "document.restored"]}
                 additionalProperties: false
         -
           if: {"properties": {"kind": {"type": "string", "enum": ["event.operation", "operation.emit"]}}}
@@ -2317,14 +2615,15 @@ components:
         projectId: {"type": "string"}
         kind:
           type: string
-          enum: ["operation", "task.added", "task.edited", "task.status", "task.archived", "task.restored", "task.deleted"]
+          enum: ["operation", "task.added", "task.edited", "task.status", "task.archived", "task.restored", "task.deleted", "document.created", "document.edited", "document.moved", "document.deleted", "document.restored"]
         source: {"type": "string", "enum": ["user", "blueprint"]}
         operationId: {"type": "string"}
         operationName: {"type": "string"}
         taskId: {"type": "integer"}
         task: {"$ref": "#/components/schemas/TaskSnapshot"}
-        before: {"$ref": "#/components/schemas/TaskSnapshot"}
-        after: {"$ref": "#/components/schemas/TaskSnapshot"}
+        document: {"$ref": "#/components/schemas/Document", "description": "触发文档操作时的目标快照"}
+        before: {"oneOf": [{"$ref": "#/components/schemas/TaskSnapshot"}, {"$ref": "#/components/schemas/Document"}], "description": "任务或文档的变更前快照，新建时省略"}
+        after: {"oneOf": [{"$ref": "#/components/schemas/TaskSnapshot"}, {"$ref": "#/components/schemas/Document"}], "description": "任务或文档的变更后快照，删除任务时省略，删除文档时含 deletedAt"}
         args: {"type": "object", "additionalProperties": {}}
         parentRunId: {"type": "string"}
         parentStepId: {"type": "integer"}

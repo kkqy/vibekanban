@@ -17,7 +17,15 @@ import {
   providerName,
   actionLink,
   jsonText,
+  changed,
+  modalForm,
+  patch,
+  projectPath,
+  option,
+  select,
+  toast,
 } from './ui.js'
+import { documentChoices, documentOptions } from './document-options.js'
 import { requestButton, operationButtons, taskStatus } from './board.js'
 import MarkdownIt from './vendor/markdown.js'
 
@@ -116,7 +124,32 @@ function sessionsList(sessions) {
   ).join('')}</div>`
 }
 
-function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = [] }) {
+export const taskDocumentActions = {
+  'link-document': async ({ id }) => {
+    const pid = S.project.id
+    const [choices, linked] = await Promise.all([documentChoices(pid), request(projectPath('documents?taskId=' + id))])
+    const used = new Set(linked.map(d => d.id))
+    choices.documents = choices.documents.filter(d => !used.has(d.id))
+    if (!choices.documents.length) {
+      toast(used.size ? '已关联全部文档' : '请先在项目文档中新建文档')
+      return
+    }
+    const selected = choices.documents.length === 1 ? choices.documents[0].id : null
+    modalForm('关联文档',
+      select('documentId', '项目文档', option('', '请选择文档') + documentOptions(selected, choices), 'required'),
+      '关联', async data => {
+        await patch('projects/' + pid + '/documents/' + data.get('documentId'), { action: 'link', taskId: Number(id) })
+        changed(pid)
+      })
+  },
+  'unlink-document': async ({ id, documentId }) => {
+    await patch(projectPath('documents/' + documentId), { action: 'unlink', taskId: Number(id) })
+    changed(S.project.id)
+    toast('已解除文档关联')
+  },
+}
+
+function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = [], documents = [] }) {
   const meta = `<dl class="detail-meta"><dt>当前项目</dt><dd>${esc(S.project.name)}</dd>
  <dt>创建时间</dt><dd>${date(t.createdAt)}</dd>
  <dt>最近更新</dt><dd>${date(t.updatedAt)}</dd>
@@ -124,7 +157,14 @@ function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = 
  ${t.archivedAt ? `<dt>归档时间</dt><dd>${date(t.archivedAt)}</dd>` : ''}</dl>`
   const requests = requestIds.map((id) => requestButton(id, byID(S.requests, id)?.prompt || '待回答')).join('')
   const body = `<div><h3>任务内容</h3>${t.content ? markdown(t.content) : '<p class="hint">还没有补充说明</p>'}</div>
-    ${operationButtons(t.id)}`
+    ${operationButtons(t.id)}
+    <section class="stack"><div class="row spread"><h3>关联文档</h3>
+      ${button('link-document', '添加关联', 'plus', 'text-btn', `data-id="${t.id}"`)}</div>
+      ${documents.map(d => `<div class="row detail-document">
+        ${actionLink('documents/' + d.id + '?projectId=' + t.projectId, d.title, 'file', 'text-btn')}
+        <small>v${d.version}</small><span class="space"></span>
+        ${iconButton('unlink-document', '解除与「' + d.title + '」的关联', 'close', `data-id="${t.id}" data-document-id="${esc(d.id)}"`)}
+      </div>`).join('') || '<small>还没有关联文档</small>'}</section>`
   const latest = runs.length ? `<div><div class="row spread"><h3>${activeRuns.length ? '正在处理' : '最近一次执行'}</h3>
     ${actionLink('task/' + t.id + '/runs', '全部执行', 'right', 'text-btn')}</div>
     <div class="history-list">${(activeRuns.length ? activeRuns : runs.slice(0, 1)).map(runRow).join('')}</div></div>` : ''

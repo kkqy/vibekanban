@@ -103,7 +103,11 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := object{"card": card, "runs": runs, "results": results, "sessions": sessions}
+	related, err := documents(b.db, task.ProjectID, DocumentFilter{TaskID: id})
+	if err != nil {
+		return nil, err
+	}
+	out := object{"card": card, "runs": runs, "results": results, "sessions": sessions, "documents": related}
 	legacy, err := b.legacyDetail(id)
 	if err != nil {
 		return nil, err

@@ -64,7 +64,7 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			continue
 		}
 		switch n.Kind {
-		case "event.task", "event.operation":
+		case "event.task", "event.document", "event.operation":
 			key := n.Str("event")
 			if n.Kind == "event.operation" {
 				key = "operation:" + n.Str("operationId")

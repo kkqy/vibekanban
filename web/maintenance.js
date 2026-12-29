@@ -7,7 +7,7 @@ import { profileOptions } from './fields.js'
 const records = {
   events: '事件', runs: '执行', steps: '步骤', logs: '日志', interactions: '交互记录', versions: '蓝图版本',
 }
-const retained = '过期执行产生的任务记录和成果也会清理，任务和会话保留。未结束或近期有活动的事件链会完整保留。当前生效、最新保存和仍被保留的执行引用的蓝图版本也会保留。'
+const retained = '过期执行产生的任务记录和成果也会清理，任务、会话、文档版本和回收站保留。未结束或近期有活动的事件链会完整保留。当前生效、最新保存和仍被保留的执行引用的蓝图版本也会保留。'
 
 function historySummary(counts) {
   return Object.entries(records).filter(([key]) => counts[key] > 0)
@@ -89,7 +89,8 @@ export function backupSummary(backup, projects) {
   const names = new Set(projects.map((p) => p.name.toLowerCase()))
   let suggestion = name
   for (let n = 2; names.has(suggestion.toLowerCase()); n++) suggestion = name + '-' + n
-  return `「${name}」含 ${backup.tasks.length} 个任务、${backup.blueprints.length} 张蓝图、${backup.operations.length} 个操作、${backup.types.length} 个类型和 ${backup.project.commands.length} 条项目命令。` +
+  const docs = backup.documents?.length ? backup.documents.length + ' 篇文档、' : ''
+  return `「${name}」含 ${backup.tasks.length} 个任务、${docs}${backup.blueprints.length} 张蓝图、${backup.operations.length} 个操作、${backup.types.length} 个类型和 ${backup.project.commands.length} 条项目命令。` +
     (suggestion === name ? '' : `名称已占用，建议使用「${suggestion}」。`)
 }
 
@@ -167,7 +168,7 @@ export function renderMaintenance(storage, backup, retentionDays) {
   backup.dataset.snapshot = snapshot
   const projectId = backup.querySelector('select')?.value || S.project?.id
   backup.innerHTML = `<h2 id="backup-title">项目备份与恢复</h2>
-    <p class="hint">备份包含项目设置、命令、任务（含归档）、操作、类型和每张蓝图的最新保存版。</p>
+    <p class="hint">备份包含项目设置、命令、任务（含归档）、文档（含历史版本、回收站及任务关联）、操作、类型和每张蓝图的最新保存版。</p>
     ${S.projects.length ? `<div class="maintenance-line">
       ${select('backupProject', '备份项目', S.projects.map((p) => option(p.id, p.name, projectId)).join(''))}
       ${button('backup-download', '下载备份', 'download')}</div>` : ''}

@@ -8,6 +8,7 @@
 !docs/design/schema.sql
 !docs/design/sessions.sql
 !docs/design/automation.sql
+!docs/design/documents.sql
 !docs/design/examples/*.json
 !docs/design/node-help/*.json
 !web

@@ -38,7 +38,8 @@
       "pinned": false,
       "builtinKey": "inventory",
       "params": [
-        {"id":"path","name":"需求文档","type":"text","rule":{"default":"docs/prd.md"}},
+        {"id":"requirements","name":"需求文档","type":"document","rule":{"optional":true},"description":"选取项目文档后，盘点生成的任务会自动关联它。"},
+        {"id":"path","name":"备用文件路径","type":"text","rule":{"default":"docs/prd.md"},"description":"仅在未选择需求文档时读取项目中的这个文件。"},
         {"id":"agent","name":"盘点代理","type":"agent","rule":{"default":{"resolve":"projectAgent"}}}
       ]
     },

@@ -28,6 +28,8 @@ export const state = {
   suppliers: [],
   requests: [],
   cards: [],
+  documents: [],
+  documentFolders: [],
   recentRuns: [],
   project: null,
   blueprints: [],
@@ -37,6 +39,7 @@ export const state = {
 }
 export const pages = {
   board: ['看板', 'board'],
+  documents: ['文档', 'file'],
   files: ['文件', 'folder'],
   blueprints: ['蓝图', 'network'],
   requests: ['待处理', 'inbox'],
@@ -73,6 +76,14 @@ export const taskEvents = {
   'task.restored': '任务恢复',
   'task.deleted': '任务删除',
 }
+export const documentEvents = {
+  'document.created': '文档创建',
+  'document.edited': '文档编辑',
+  'document.moved': '文档移动',
+  'document.deleted': '文档删除',
+  'document.restored': '文档恢复',
+}
+export const targetNames = { project: '项目', task: '任务', document: '文档' }
 export const byID = (items, id) => items?.find((t) => t.id === id)
 export const providerName = (id) =>
   byID(state.providers, id)?.name || (id === 'api' ? '旧版 API 代理（已停用）' : id || '未配置')
@@ -253,7 +264,7 @@ export function actionLink(url, label, glyph = '', style = 'btn') {
 export function runRow(r) {
   return `<a class="history-row" href="#run/${r.id}"><span class="event-icon ${r.status}">${icon(r.status === 'failed' ? 'error' : r.status === 'waiting' ? 'pause' : 'network')}</span>
  <span><b>${esc(graphName(r.blueprintId))} <small>v${r.version}</small>${r.entryNumber ? ` <small>入口 ${r.entryNumber}</small>` : ''}</b>
- <span class="summary run-context"><time>${date(r.createdAt)}</time><span>${r.taskIds?.length ? '任务 #' + r.taskIds.join('、#') : '项目操作'}</span>${r.retryOf ? '<span>重试</span>' : ''}</span></span>${badge(r.status)}</a>`
+ <span class="summary run-context"><time>${date(r.createdAt)}</time><span>${r.taskIds?.length ? '任务 #' + r.taskIds.join('、#') : '未关联任务'}</span>${r.retryOf ? '<span>重试</span>' : ''}</span></span>${badge(r.status)}</a>`
 }
 export const blankGraph = () => ({
   format: 1,

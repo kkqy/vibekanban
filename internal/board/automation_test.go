@@ -1,10 +1,8 @@
 package board
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -173,17 +171,10 @@ func TestUpgradeKeepsActiveEventChainTogether(t *testing.T) {
 	childID := must(b.RunDetail(root.RunIDs[0]))["childEventIds"].([]string)[0]
 	runID := must(b.Event(childID))["runs"].([]Run)[0].ID
 	waitRun(t, b, runID, "waiting")
-	if err := b.Close(); err != nil {
-		t.Fatal(err)
-	}
-	old := must(sql.Open("sqlite", filepath.Join(b.dataDir, "board.db")))
-	must(old.Exec(downgradeV5 + `UPDATE trigger_events SET created_at=1;
+	downgradeTestBoard(t, b, `UPDATE trigger_events SET created_at=1;
 	UPDATE steps SET finished_at=1 WHERE finished_at IS NOT NULL;
 	UPDATE runs SET finished_at=1 WHERE finished_at IS NOT NULL;
-	PRAGMA user_version=5;`))
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
+	PRAGMA user_version=5;`)
 	up := must(Open(t.Context(), b.dataDir, runner))
 	defer up.Close()
 	event := must(up.Event(childID))["event"].(object)

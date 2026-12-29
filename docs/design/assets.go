@@ -12,7 +12,10 @@ var SessionSchema string
 //go:embed automation.sql
 var AutomationSchema string
 
-var Schema = baseSchema + "\n" + SessionSchema + "\n" + AutomationSchema
+//go:embed documents.sql
+var DocumentSchema string
+
+var Schema = baseSchema + "\n" + SessionSchema + "\n" + AutomationSchema + "\n" + DocumentSchema
 
 //go:embed examples/*.json
 var Examples embed.FS

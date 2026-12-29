@@ -6,6 +6,8 @@ import {
   projectPath,
   post,
   taskEvents,
+  documentEvents,
+  targetNames,
   byID,
   toast,
   button,
@@ -13,7 +15,7 @@ import {
   blankGraph,
 } from '../ui.js'
 import { icon } from '../icons.js'
-import { typeName, summary, definition, hasSession } from '../fields.js'
+import { typeName, summary, definition, hasSession, builtinShapes } from '../fields.js'
 import { properties, compatible, connect } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
 import { sortable } from './options.js'
@@ -23,6 +25,7 @@ function defaultValue(type) {
   if (type === 'text') return ''
   if (type === 'bool') return false
   if (type === 'task') return S.cards[0]?.task
+  if (type === 'document') return S.documents[0]
   if (type === 'agent')
     return (
       byID(S.profiles, S.project.defaultProfileId)?.value ||
@@ -42,10 +45,9 @@ export function palette(s, bound) {
   const itemType = type.endsWith('[]') ? type.slice(0, -2) : pin?.type || 'task'
   const definitions = [...S.builtins, ...S.catalog.types]
   const shapes = [
-    'task',
-    'agent',
+    ...builtinShapes,
     ...definitions
-      .filter((t) => t.kind === 'struct' && !['task', 'agent'].includes(t.id))
+      .filter((t) => t.kind === 'struct' && !builtinShapes.includes(t.id))
       .map((t) => 'struct:' + t.id),
   ]
   for (const { kind, name, menu } of [...S.nodes].sort((a, b) => a.menu.order - b.menu.order)) {
@@ -71,11 +73,12 @@ export function palette(s, bound) {
         for (const o of S.catalog.operations)
           add(
             { operationId: o.id },
-            kind === 'event.operation' ? o.name : '触发' + (o.target === 'task' ? '任务' : '项目') + '操作 ' + o.name
+            kind === 'event.operation' ? o.name : '触发' + targetNames[o.target] + '操作 ' + o.name
           )
         continue
       case 'event.task':
-        for (const [event, label] of Object.entries(taskEvents)) add({ event }, label)
+      case 'event.document':
+        for (const [event, label] of Object.entries(kind === 'event.document' ? documentEvents : taskEvents)) add({ event }, label)
         continue
       case 'ui.input':
         if (hasSession(type)) continue
@@ -174,7 +177,7 @@ export function palette(s, bound) {
         continue
       case 'struct.make':
         for (const t of shapes)
-          if (t !== 'task') add({ type: t }, '构造' + typeName(t))
+          if (t !== 'task' && t !== 'document') add({ type: t }, '构造' + typeName(t))
         continue
     }
     add(config)

@@ -20,6 +20,8 @@ type ProjectBackup struct {
 	bp.Catalog
 	Blueprints      []BackupBlueprint `json:"blueprints"`
 	Tasks           []Task            `json:"tasks"`
+	DocumentFolders []DocumentFolder  `json:"documentFolders,omitempty"`
+	Documents       []BackupDocument  `json:"documents,omitempty"`
 	ProfileNames    map[string]string `json:"profileNames,omitempty"`
 	profileBindings map[string]string
 }
@@ -36,7 +38,7 @@ type RestoreInput struct {
 	ProfileBindings map[string]string `json:"profileBindings,omitempty"`
 }
 
-// 在同一读快照中导出已保存的定义和任务，不复制工作目录、运行记录和会话。
+// 在同一读快照中导出定义、任务和文档，不复制工作目录、运行记录和会话。
 func (b *Board) ExportProject(id string) (ProjectBackup, error) {
 	out := ProjectBackup{Format: 1}
 	tx, err := b.db.Begin()
@@ -59,6 +61,9 @@ func (b *Board) ExportProject(id string) (ProjectBackup, error) {
 	}
 	for i := range out.Tasks {
 		out.Tasks[i].ProjectID = ""
+	}
+	if err := out.exportDocuments(tx, id); err != nil {
+		return out, err
 	}
 	out.Blueprints, err = collect(tx, `SELECT b.name,v.graph_json FROM blueprints b
 		JOIN blueprint_versions v ON v.blueprint_id=b.id AND v.version=b.saved_version
@@ -122,6 +127,7 @@ type backupRefs struct {
 	catalog               bp.Catalog
 	types, operations     map[string]string
 	tasks                 map[int64]int64
+	documents, folders    map[string]string
 	exportNames, bindings map[string]string
 }
 
@@ -181,6 +187,9 @@ func (backup ProjectBackup) restore(tx *sql.Tx, p Project) error {
 			return err
 		}
 		r.tasks[task.ID] = id
+	}
+	if err := r.restoreDocuments(backup); err != nil {
+		return err
 	}
 	// 类型按定义顺序导出，每项仅可引用内置类型和先前已经通过校验的类型。
 	for _, d := range backup.Types {
@@ -258,6 +267,13 @@ func (r backupRefs) mapTaskID(ref object, key string) error {
 	return nil
 }
 
+// 已删除的目录可能仍出现在蓝图或文档快照里。保留原标识，空文本会改指根目录。
+func (r backupRefs) mapFolderID(ref object, key string) {
+	if id, found := r.folders[bp.Text(ref[key])]; found {
+		ref[key] = id
+	}
+}
+
 func (r backupRefs) value(typ string, v any) error {
 	if element, ok := strings.CutSuffix(typ, "[]"); ok {
 		items, _ := v.([]any)
@@ -273,6 +289,16 @@ func (r backupRefs) value(typ string, v any) error {
 		return nil
 	}
 	switch typ {
+	case "document":
+		if r.exportNames != nil {
+			return nil
+		}
+		id := r.documents[bp.Text(obj["id"])]
+		if id == "" {
+			return fmt.Errorf("备份中找不到文档 %s", bp.Text(obj["title"]))
+		}
+		obj["id"], obj["projectId"] = id, r.project.ID
+		r.mapFolderID(obj, "folderId")
 	case "task", "struct:task":
 		if r.exportNames != nil {
 			return nil
@@ -298,24 +324,47 @@ func (r backupRefs) value(typ string, v any) error {
 }
 
 func (r backupRefs) graph(g bp.Graph) error {
-	// 读取任务的编号引脚是普通整数。组合输入或常量仅在专供这些引脚时才改写。
-	taskIDs := map[bp.Endpoint]bool{}
+	// 编号引脚是普通整数或文本。组合输入或常量仅在专供同类编号时才改写。
+	refs := map[bp.Endpoint]string{}
 	for _, n := range g.Nodes {
-		if r.exportNames == nil && n.Kind == "task.get" {
-			taskIDs[bp.Endpoint{n.ID, "id"}] = true
-			if rule := n.Inputs["id"]; rule["default"] != nil {
-				if err := r.mapTaskID(rule, "default"); err != nil {
-					return err
-				}
-			}
+		if r.exportNames != nil {
+			break
+		}
+		switch n.Kind {
+		case "task.get":
+			refs[bp.Endpoint{n.ID, "id"}] = "task"
+		case "document.move":
+			refs[bp.Endpoint{n.ID, "beforeId"}] = "document"
+			fallthrough
+		case "document.create", "document.list":
+			refs[bp.Endpoint{n.ID, "folderId"}] = "folder"
 		}
 	}
 	targets := map[bp.Endpoint][]bp.Endpoint{}
 	for _, edge := range g.Edges {
 		targets[edge.From] = append(targets[edge.From], edge.To)
 	}
-	onlyTaskIDs := func(pins []bp.Endpoint) bool {
-		return len(pins) > 0 && !slices.ContainsFunc(pins, func(pin bp.Endpoint) bool { return !taskIDs[pin] })
+	remapID := func(pins []bp.Endpoint, ref object, key string) error {
+		if len(pins) == 0 || ref[key] == nil || ref[key] == "" {
+			return nil
+		}
+		kind := refs[pins[0]]
+		if kind == "" || slices.ContainsFunc(pins, func(pin bp.Endpoint) bool { return refs[pin] != kind }) {
+			return nil
+		}
+		if kind == "task" {
+			return r.mapTaskID(ref, key)
+		}
+		if kind == "folder" {
+			r.mapFolderID(ref, key)
+			return nil
+		}
+		id := r.documents[bp.Text(ref[key])]
+		if id == "" {
+			return fmt.Errorf("备份中找不到文档 %s", bp.Text(ref[key]))
+		}
+		ref[key] = id
+		return nil
 	}
 	for i, v := range g.Variables {
 		g.Variables[i].Type = r.mapType(v.Type)
@@ -326,10 +375,8 @@ func (r backupRefs) graph(g bp.Graph) error {
 	for _, group := range g.Composites {
 		for i, port := range group.Ports {
 			group.Ports[i].Type = r.mapType(port.Type)
-			if port.Type == "int" && port.Rule["default"] != nil && onlyTaskIDs(port.Targets) {
-				if err := r.mapTaskID(port.Rule, "default"); err != nil {
-					return err
-				}
+			if err := remapID(port.Targets, port.Rule, "default"); err != nil {
+				return err
 			}
 			if err := r.value(group.Ports[i].Type, port.Rule["default"]); err != nil {
 				return err
@@ -380,10 +427,8 @@ func (r backupRefs) graph(g bp.Graph) error {
 			}
 		}
 		if n.Kind == "constant" {
-			if n.Str("type") == "int" && onlyTaskIDs(targets[bp.Endpoint{n.ID, "value"}]) {
-				if err := r.mapTaskID(n.Config, "value"); err != nil {
-					return err
-				}
+			if err := remapID(targets[bp.Endpoint{n.ID, "value"}], n.Config, "value"); err != nil {
+				return err
 			}
 			if err := r.value(n.Str("type"), n.Config["value"]); err != nil {
 				return err
@@ -396,6 +441,9 @@ func (r backupRefs) graph(g bp.Graph) error {
 			}
 			for _, pin := range desc.Ports {
 				if pin.Direction == "in" {
+					if err := remapID([]bp.Endpoint{{n.ID, pin.ID}}, n.Inputs[pin.ID], "default"); err != nil {
+						return err
+					}
 					if err := r.value(pin.Type, n.Inputs[pin.ID]["default"]); err != nil {
 						return err
 					}

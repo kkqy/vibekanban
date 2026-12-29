@@ -202,10 +202,7 @@ func TestUpgradeV4KeepsLegacyTextPinsInactive(t *testing.T) {
 	 {"kind":"exec","from":["a","next"],"to":["b","in"]},
 	 {"kind":"exec","from":["b","next"],"to":["c","in"]},
 	 {"kind":"data","from":["a","sessionId"],"to":["b","sessionId"]}]}`)
-	must(b.writer.Exec(downgradeV5 + "DROP TABLE task_sessions; DROP TABLE sessions; PRAGMA user_version=4;"))
-	if err := b.Close(); err != nil {
-		t.Fatal(err)
-	}
+	downgradeTestBoard(t, b, "DROP TABLE task_sessions; DROP TABLE sessions; PRAGMA user_version=4;")
 	current := must(Open(t.Context(), b.dataDir, runner))
 	defer current.Close()
 	id := must(current.Trigger(op.ID, 0, nil)).RunIDs[0]

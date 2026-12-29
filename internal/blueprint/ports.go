@@ -35,6 +35,8 @@ func (d Descriptor) ValueType() string {
 var Events = map[string]string{
 	"task.added": "任务添加", "task.edited": "任务编辑", "task.status": "任务状态变化",
 	"task.archived": "任务归档", "task.restored": "任务恢复", "task.deleted": "任务删除",
+	"document.created": "文档创建", "document.edited": "文档编辑", "document.moved": "文档移动",
+	"document.deleted": "文档删除", "document.restored": "文档恢复",
 }
 
 func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
@@ -89,25 +91,28 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		return nil
 	}
 	switch n.Kind {
-	case "event.task":
+	case "event.task", "event.document":
 		d.Category = "event"
 		exec("out", "next", "继续")
-		if Events[n.Str("event")] == "" {
-			return d, fmt.Errorf("请选择任务事件")
+		target := strings.TrimPrefix(n.Kind, "event.")
+		event := n.Str("event")
+		if Events[event] == "" || !strings.HasPrefix(event, target+".") {
+			return d, fmt.Errorf("请选择%s", d.Name)
 		}
-		d.Name = Events[n.Str("event")]
-		for _, field := range []string{"source", "status", "beforeStatus"} {
-			t := "enum:status"
-			if field == "source" {
-				t = "enum:source"
-			}
-			if filter := n.Str(field); filter != "" && c.Check(t, filter) != nil {
-				return d, fmt.Errorf("请检查任务事件过滤条件")
+		d.Name = Events[event]
+		if src := n.Str("source"); src != "" && c.Check("enum:source", src) != nil {
+			return d, fmt.Errorf("请检查事件来源")
+		}
+		if target == "task" {
+			for _, field := range []string{"status", "beforeStatus"} {
+				if filter := n.Str(field); filter != "" && c.Check("enum:status", filter) != nil {
+					return d, fmt.Errorf("请检查任务事件过滤条件")
+				}
 			}
 		}
 		output("source", "来源", "enum:source")
-		output("before", "变更前", "task")
-		output("after", "变更后", "task")
+		output("before", "变更前", target)
+		output("after", "变更后", target)
 	case "event.operation", "operation.emit":
 		emit := n.Kind == "operation.emit"
 		if emit {
@@ -126,11 +131,12 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			d.Name = "触发「" + op.Name + "」"
 			output("eventId", "事件标识", "text")
 		}
-		if op.Target == "task" {
+		if op.Target == "task" || op.Target == "document" {
+			target, _ := c.Type(op.Target)
 			if emit {
-				input("task", "目标任务", "task")
+				input(op.Target, "目标"+target.Name, op.Target)
 			} else {
-				output("task", "目标任务", "task")
+				output(op.Target, "目标"+target.Name, op.Target)
 			}
 		}
 		for _, f := range op.Params {
@@ -273,6 +279,44 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 	case "board.list":
 		input("includeArchived", "包含归档", "bool", false)
 		value("task[]")
+	case "document.list", "document.search", "task.documents":
+		switch n.Kind {
+		case "document.list":
+			input("folderId", "目录标识", "text")
+		case "document.search":
+			input("query", "搜索文本", "text")
+		case "task.documents":
+			input("task", "目标任务", "task")
+		}
+		value("document[]")
+	case "document.read", "document.create", "document.edit", "document.append", "document.move", "document.delete", "task.document.link", "task.document.unlink":
+		action()
+		success()
+		if n.Kind != "document.create" {
+			input("document", "目标文档", "document")
+		}
+		output("document", "文档", "document")
+		switch n.Kind {
+		case "document.read":
+			output("content", "正文", "text")
+			output("version", "版本", "int")
+		case "document.create":
+			input("title", "标题", "text")
+			input("content", "正文", "text", "")
+			input("folderId", "目录标识", "text", "")
+		case "document.edit":
+			input("baseVersion", "原版本", "int")
+			input("title", "新标题", "text")
+			input("content", "新正文", "text")
+			exec("out", "conflict", "版本冲突")
+		case "document.append":
+			input("content", "追加内容", "text")
+		case "document.move":
+			input("folderId", "目标目录标识", "text")
+			input("beforeId", "排在此文档之前", "text")
+		case "task.document.link", "task.document.unlink":
+			input("task", "目标任务", "task")
+		}
 	case "task.get":
 		input("id", "任务编号", "int")
 		value("task")
@@ -286,7 +330,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		value(t)
 	case "struct.make":
 		def, ok := c.Type(typ)
-		if !ok || def.Kind != "struct" {
+		if !ok || def.Kind != "struct" || typ == "document" {
 			return d, fmt.Errorf("请选择结构体")
 		}
 		for _, f := range def.Fields {

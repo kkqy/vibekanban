@@ -124,6 +124,8 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 			case "board.list":
 				list, err := cards(b.db, p.ID, in["includeArchived"] == true)
 				return bp.Decode[[]any](list), err
+			case "document.list", "document.search", "task.documents":
+				return documentList(b.db, p.ID, n.Kind, in)
 			case "file.read", "file.exists", "file.list", "file.search":
 				return readFiles(w.ctx, p.Path, n, in)
 			}
@@ -151,12 +153,20 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if err := changeTaskSession(tx, r, n.Kind, in, out); err != nil {
 			return err
 		}
-	case "event.task", "event.operation":
+	case "event.task", "event.document", "event.operation":
 		result, err := eventOutputs(tx, *r, p)
 		if err != nil {
 			return err
 		}
 		out = result
+	case "document.read", "document.create", "document.edit", "document.append", "document.move", "document.delete", "task.document.link", "task.document.unlink":
+		err := b.documentAction(tx, r.ProjectID, n.Kind, in, out, origin)
+		if errors.Is(err, ErrDocumentConflict) {
+			return r.advance(tx, p, s, out, "conflict", &bp.Diagnostic{Code: "document_conflict", Message: err.Error()})
+		}
+		if err != nil {
+			return err
+		}
 	case "task.note":
 		t, _ := in["task"].(object)
 		id := numberID(t["id"])
@@ -249,13 +259,18 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 			return errors.New("没有可触发的操作")
 		}
 		var tid int64
-		if op.Target == "task" {
-			t, _ := in["task"].(object)
-			tid = numberID(t["id"])
+		var documentID string
+		if op.Target == "task" || op.Target == "document" {
+			target, _ := in[op.Target].(object)
+			if op.Target == "task" {
+				tid = numberID(target["id"])
+			} else {
+				documentID = bp.Text(target["id"])
+			}
 			in = maps.Clone(in)
-			delete(in, "task")
+			delete(in, op.Target)
 		}
-		d, err := b.emit(tx, r.ProjectID, op, tid, in, origin)
+		d, err := b.emit(tx, r.ProjectID, p.Catalog, op, tid, documentID, in, origin)
 		if err != nil {
 			return err
 		}

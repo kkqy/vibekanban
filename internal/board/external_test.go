@@ -289,14 +289,11 @@ func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"汇报进度"}}}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
 	// 还原旧版本的配置和项目引用，升级时不能为用户擅自改选客户端。
-	must(b.writer.Exec(downgradeV5 + `UPDATE agent_profiles SET value_json=json_set(value_json,'$.provider','api','$.instructions','简明扼要');
+	downgradeTestBoard(t, b, `UPDATE agent_profiles SET value_json=json_set(value_json,'$.provider','api','$.instructions','简明扼要');
 	DROP TABLE agent_defaults;
 	DROP TABLE suppliers;
 	DROP TABLE agent_launches;
-	PRAGMA user_version=2;`))
-	if err := b.Close(); err != nil {
-		t.Fatal(err)
-	}
+	PRAGMA user_version=2;`)
 	upgraded := must(Open(t.Context(), b.dataDir, runner))
 	defer upgraded.Close()
 	id := must(upgraded.Trigger(op.ID, 0, nil)).RunIDs[0]
@@ -526,14 +523,11 @@ func TestUpgradeLaunchesAndLegacyExtensionJSON(t *testing.T) {
 	launch := agent.Launch{ID: "old", Name: "旧环境", Model: "legacy-model"}
 	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: launch.ID, Items: []agent.Launch{launch}}))
 	// 版本 3 的 Server、Headers、Content 等字段使用 Go 字段名。
-	must(b.writer.Exec(downgradeV5 + `DROP TABLE agent_defaults;
+	downgradeTestBoard(t, b, `DROP TABLE agent_defaults;
 		DROP TABLE suppliers;
 		INSERT INTO extensions VALUES('mcp:old','{"id":"mcp:old","kind":"mcp","name":"old","source":"old.json","Server":{"Name":"old","Transport":"http","URL":"https://example.test","Headers":{"Key":"old-value"}}}');
 		INSERT INTO extensions VALUES('skill:old','{"id":"skill:old","kind":"skill","name":"old","source":"SKILL.md","Content":"旧版技能","Dir":"原资源目录"}');
-		PRAGMA user_version=3;`))
-	if err := b.Close(); err != nil {
-		t.Fatal(err)
-	}
+		PRAGMA user_version=3;`)
 	upgraded := must(Open(t.Context(), b.dataDir, runner))
 	defer upgraded.Close()
 	p := must(upgraded.Project(project.ID))

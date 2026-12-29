@@ -29,12 +29,12 @@ function openReplace(view) {
   return true
 }
 
-function editorExtensions(doc, name, language, wrap) {
+function editorExtensions(doc, name, language, wrap, prose) {
   const firstIndent = doc.sliceString(0, Math.min(doc.length, 4096)).match(/^(\t| {2,})\S/m)?.[1]
   const unit = ['Go', 'Makefile'].includes(name) ? '\t' : firstIndent || (name === 'Python' ? '    ' : '  ')
   return [
     EditorState.phrases.of(phrases), EditorState.allowMultipleSelections.of(true),
-    EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false', autocapitalize: 'off' }),
+    EditorView.contentAttributes.of({ 'aria-label': prose ? '文档正文' : '文件内容', spellcheck: 'false', autocapitalize: 'off' }),
     lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), foldGutter(),
     drawSelection(), dropCursor(), rectangularSelection(), history(), highlightSelectionMatches(),
     indentUnit.of(unit), EditorState.tabSize.of(4), indentOnInput(),
@@ -53,19 +53,20 @@ function editorExtensions(doc, name, language, wrap) {
 }
 
 // 文件切换时只保留文档状态和滚动位置。事件和 DOM 绑定在当前视图上。
-export async function openEditor(host, { file, text, lineEnd, session, draft, changed, save }) {
+export async function openEditor(host, { file, text, lineEnd, session, draft, changed, save, prose = false }) {
   const descriptor = languageFor(file)
   const name = descriptor?.name ?? '纯文本'
   const parser = fileFormatter(file, name)
   const language = await descriptor?.load()
   if (!host.isConnected) return
-  const wrap = localStorage.getItem('vk-editor-wrap') === 'true'
+  const wrapKey = prose ? 'vk-document-wrap' : 'vk-editor-wrap'
+  const wrap = (localStorage.getItem(wrapKey) ?? String(prose)) === 'true'
   const disk = Text.of(text.split(/\r\n?|\n/))
   session.saved = disk
   let state = session.state
   if (!state || !state.doc.eq(draft ?? disk)) {
     const doc = draft ?? disk
-    session.extensions = editorExtensions(doc, name, language, wrap)
+    session.extensions = editorExtensions(doc, name, language, wrap, prose)
     state = EditorState.create({ doc, extensions: session.extensions })
     session.scroll = undefined
   } else {
@@ -125,7 +126,9 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
       toast((selected ? '请选中完整的代码片段。' : '格式化失败。') + err.message, true)
     } finally {
       lock(false)
-      save.disabled = view.state.doc.eq(session.saved)
+      // 项目文档还需检查标题变化和新版本提示。
+      if (prose && host.isConnected) changed(view.state.doc)
+      else save.disabled = view.state.doc.eq(session.saved)
     }
   }
   if (formatButton) formatButton.onclick = () => {
@@ -138,7 +141,7 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
   wrapButton.onclick = () => {
     const next = wrapButton.getAttribute('aria-pressed') !== 'true'
     wrapButton.setAttribute('aria-pressed', String(next))
-    localStorage.setItem('vk-editor-wrap', String(next))
+    localStorage.setItem(wrapKey, String(next))
     view.dispatch({ effects: wrapping.reconfigure(next ? EditorView.lineWrapping : []) })
     view.focus()
   }

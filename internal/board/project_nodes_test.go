@@ -1,7 +1,6 @@
 package board
 
 import (
-	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -183,21 +182,14 @@ func TestUpgradeFromVersionOneKeepsSavedGraphsAndCards(t *testing.T) {
 	task := must(b.ChangeTask(pr.ID, 0, object{"title": "旧卡片", "status": "done"}, false))
 	waitRun(t, b, task.Events[0].RunIDs[0], "completed")
 	graphs := must(b.Blueprints(pr.ID))
-	if err := b.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// 只在本测试的临时库还原 v1 结构，保留真实任务、图和已完成的执行。
-	db := must(sql.Open("sqlite", filepath.Join(b.dataDir, "board.db")))
-	must(db.Exec(downgradeV5 + `DROP TABLE agent_defaults;
+	// 还原 v1 结构，保留真实任务、图和已完成的执行。
+	downgradeTestBoard(t, b, `DROP TABLE agent_defaults;
 	DROP TABLE suppliers;
 	DROP TABLE agent_launches;
 	DROP INDEX steps_wake;
 	ALTER TABLE steps DROP COLUMN wake_at;
 	ALTER TABLE projects DROP COLUMN commands_json;
-	PRAGMA user_version=1;`))
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	PRAGMA user_version=1;`)
 	for range 2 {
 		upgraded := must(Open(t.Context(), b.dataDir, runner))
 		actual := must(upgraded.Project(pr.ID))

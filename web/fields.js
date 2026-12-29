@@ -16,11 +16,13 @@ import {
 } from './ui.js'
 import { effortLabel, modelFields, modelOptions, readModelFields } from './model-options.js'
 import { routeLabel } from './supplier-forms.js'
+import { documentOptions, folderOptions } from './document-options.js'
 
-const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', agent: '代理', session: '会话' }
+const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', document: '文档', agent: '代理', session: '会话' }
+export const builtinShapes = ['task', 'document', 'agent']
 export function definition(type, catalog = S.catalog) {
   return [...S.builtins, ...catalog.types].find(
-    (d) => d.kind + ':' + d.id === type || (['task', 'agent'].includes(type) && d.id === type)
+    (d) => d.kind + ':' + d.id === type || (builtinShapes.includes(type) && d.id === type)
   )
 }
 export function typeName(t, catalog = S.catalog) {
@@ -28,15 +30,16 @@ export function typeName(t, catalog = S.catalog) {
   if (t.endsWith('[]')) return typeName(t.slice(0, -2), catalog) + '数组'
   return baseTypes[t] || definition(t, catalog)?.name || t
 }
-export function hasSession(type, catalog = S.catalog) {
+export function includesType(type, target, catalog = S.catalog) {
   const base = type?.replace(/(\[\])+$/, '')
-  return base === 'session' || (base?.startsWith('struct:') &&
-    definition(base, catalog)?.fields.some((f) => hasSession(f.type, catalog)))
+  return base === target || (base?.startsWith('struct:') &&
+    definition(base, catalog)?.fields.some((f) => includesType(f.type, target, catalog)))
 }
+export const hasSession = (type, catalog) => includesType(type, 'session', catalog)
 export function typeChoices(current, list = true, allowSession = true) {
   const names = { ...baseTypes }
   for (const item of [...S.builtins, ...S.catalog.types]) {
-    if (item.id === 'task' || item.id === 'agent') continue
+    if (builtinShapes.includes(item.id)) continue
     names[item.kind + ':' + item.id] = item.name
   }
   const types = Object.entries(names).filter(([v]) => allowSession || !hasSession(v))
@@ -58,6 +61,7 @@ export function summary(type, value, catalog = S.catalog) {
   if (Array.isArray(value)) return value.length + ' 项'
   if (type === 'bool') return value ? '真' : '假'
   if (type === 'task') return value.title || '任务 #' + value.taskId
+  if (type === 'document') return value.title + ' · v' + value.version
   if (type === 'agent') return [providerName(value.provider), value.model].filter(Boolean).join(' ')
   if (type === 'session') return '会话 ' + value.id.slice(0, 8)
   if (type?.startsWith('enum:'))
@@ -389,6 +393,25 @@ export function valueEditor(type, initial, label, opts = {}) {
           : opts.dynamic
             ? { resolve: 'profile', profileId: sel.value }
             : structuredClone(byID(S.profiles, sel.value).value)
+  } else if (type === 'document' || opts.reference === 'beforeId') {
+    const choices = opts.choices || S
+    const id = type === 'document' ? initial?.id : initial
+    const missing = id && !byID(choices.documents, id)
+    el.innerHTML = select(name, label,
+      option('', choices.documents.length ? '请选择文档' : '暂无文档，请先在项目文档中新建', id) + documentOptions(id, choices),
+      'required', missing ? '原文档不可用，请重新选择。' : '')
+    el.read = () => {
+      const doc = byID(choices.documents, selector().value)
+      if (!doc) throw new Error('请选择目标文档')
+      return type === 'document' ? doc : doc.id
+    }
+  } else if (opts.reference === 'folderId') {
+    el.innerHTML = select(name, label, folderOptions(initial))
+    el.read = () => {
+      const id = selector().value
+      if (id && !byID(S.documentFolders, id)) throw new Error('请选择目标目录')
+      return id
+    }
   } else if (type === 'task') {
     const tasks = (opts.tasks || S.cards.map((c) => c.task)).slice()
     if (initial?.id && !byID(tasks, initial.id)) tasks.push(initial)
@@ -475,7 +498,7 @@ export function ruleEditor(type, rule = { optional: true }, label = '输入规�
   const sel = el.querySelector('select')
   const editor = opts.extension
     ? extensionChoices(opts.extension, rule.default)
-    : valueEditor(type, rule.default, '默认值', { dynamic: true, multiline: opts.multiline })
+    : valueEditor(type, rule.default, '默认值', { ...opts, dynamic: true })
   el.append(editor)
   const update = () => {
     editor.hidden = sel.value === 'optional'

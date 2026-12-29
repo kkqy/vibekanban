@@ -216,7 +216,10 @@ func (r *Run) advance(tx *sql.Tx, p *bp.Plan, s Step, out object, exit string, d
 	}
 	phase := "succeeded"
 	if d != nil {
-		phase, exit = "failed", "fail"
+		phase = "failed"
+		if exit != "conflict" {
+			exit = "fail"
+		}
 		out["error"] = d.Message
 		if d.NodeID == "" {
 			d.NodeID = s.NodeID

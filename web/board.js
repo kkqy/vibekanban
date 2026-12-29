@@ -14,6 +14,7 @@ import {
   empty,
   graphName,
   statusNames,
+  targetNames,
   byID,
   badge,
   patch,
@@ -30,13 +31,13 @@ export function onboarding() {
  <img src="/welcome.svg" width="590" height="212" alt=""></section>
  <div class="work-lanes intro">${stages.map((s, i) => lane(s, [], ['添加需求，或从项目盘点导入', '跟踪进度，回答代理的问题', '检查成果，归档已完成的任务'][i])).join('')}</div>`
 }
-function trigger(op, taskId, short = false) {
+function trigger(op, taskId, short = false, documentId = '') {
   return button(
     'trigger',
     esc(op.name) + (op.listenerCount ? '' : short ? '（未关联）' : '<small>未关联有效蓝图</small>'),
     'bolt',
     short ? 'btn compact' : 'operation-link',
-    `data-op="${esc(op.id)}" data-task="${taskId || ''}"`
+    `data-op="${esc(op.id)}" data-task="${taskId || ''}" data-document-id="${esc(documentId)}"`
   )
 }
 export function operationButtons(taskId) {
@@ -50,11 +51,17 @@ export function operationButtons(taskId) {
     : ''
   return `<div class="actions op-list">${pinned}${more}${actionLink('operations', '管理操作', 'settings', 'text-btn')}</div>`
 }
-export function operationMenu(taskId) {
-  const list = S.catalog.operations.filter((o) => o.target === (taskId ? 'task' : 'project'))
+export function documentOperationMenu(doc) {
+  const pinned = S.catalog.operations.filter((o) => o.target === 'document' && o.pinned)
+  return pinned.map((op) => trigger(op, null, true, doc.id)).join('') +
+    button('op-list', '文档操作', 'bolt', 'btn compact', `data-document-id="${esc(doc.id)}"`)
+}
+export function operationMenu(taskId, documentId) {
+  const target = documentId ? 'document' : taskId ? 'task' : 'project'
+  const list = S.catalog.operations.filter((o) => o.target === target)
   showModal(
-    taskId ? '任务操作' : '项目操作',
-    `<div class="modal-body stack">${list.map((op) => trigger(op, taskId)).join('') || '<p class="hint">还没有操作。新建后可在蓝图中添加同名事件。</p>'}</div>
+    targetNames[target] + '操作',
+    `<div class="modal-body stack">${list.map((op) => trigger(op, taskId, false, documentId)).join('') || '<p class="hint">还没有操作。新建后可在蓝图中添加同名事件。</p>'}</div>
  <footer>${actionLink('operations', '管理操作', 'settings')}${actionLink('blueprints', '编辑蓝图', 'network')}</footer>`
   )
 }
@@ -191,7 +198,7 @@ function recentRuns() {
   const rows = S.recentRuns.map((r) => `<a class="work-log" href="#run/${r.id}">
     <time>${date(r.createdAt)}</time>${badge(r.status)}
     <b>${esc(graphName(r.blueprintId))} <small>v${r.version}</small></b>
-    <span>${r.taskIds.length ? '任务 #' + r.taskIds.join('、#') : '项目操作'}</span>${icon('right', 14)}</a>`).join('')
+    <span>${r.taskIds.length ? '任务 #' + r.taskIds.join('、#') : '未关联任务'}</span>${icon('right', 14)}</a>`).join('')
   return `<section class="work-output"><div class="row spread"><h2 class="row">${icon('terminal', 17)}最近执行</h2>
     ${actionLink('history', '查看全部', 'right', 'text-btn')}</div>${rows || '<p class="hint">暂无执行记录</p>'}</section>`
 }

@@ -29,6 +29,7 @@ var nodeGroups = []struct {
 	{"事件入口", "event", true, []nodeEntry{
 		{"event.operation", "操作事件", nil},
 		{"event.task", "任务事件", nil},
+		{"event.document", "文档事件", nil},
 	}},
 	{"任务管理", "action", true, []nodeEntry{
 		{"task.create", "创建任务", nil},
@@ -40,6 +41,19 @@ var nodeGroups = []struct {
 		{"task.session.get", "获取任务会话", nil},
 		{"task.session.set", "设置任务会话", nil},
 		{"task.session.remove", "移除任务会话", nil},
+	}},
+	{"文档管理", "action", false, []nodeEntry{
+		{"document.list", "获取文档列表", nil},
+		{"document.search", "搜索文档", nil},
+		{"task.documents", "获取任务关联文档", nil},
+		{"document.read", "读取文档", nil},
+		{"document.create", "创建文档", nil},
+		{"document.edit", "编辑文档", nil},
+		{"document.append", "追加文档", nil},
+		{"document.move", "移动文档", nil},
+		{"document.delete", "删除文档", nil},
+		{"task.document.link", "关联任务文档", nil},
+		{"task.document.unlink", "解除任务文档关联", nil},
 	}},
 	{"交互和调试", "action", false, []nodeEntry{
 		{"ui.show", "展示信息", nil},
@@ -196,6 +210,8 @@ func Library() []Descriptor {
 			switch node.kind {
 			case "event.task":
 				config["event"] = "task.edited"
+			case "event.document":
+				config["event"] = "document.edited"
 			case "event.operation", "operation.emit":
 				config["operationId"] = "discuss"
 			case "variable.get", "variable.set":

@@ -9,6 +9,7 @@ export const pair = (id, p) => p.targets || [[id, p.id]]
 export const source = (g, target) => g.edges.find((e) => e.kind === 'data' && same(target, e.to))?.from
 
 export function properties(type, write = false, catalog) {
+  if (write && type === 'document') return []
   const items = []
   for (const f of definition(type, catalog)?.fields || []) {
     if (type === 'task' && write && !['title', 'content', 'status'].includes(f.id)) continue

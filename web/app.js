@@ -1,4 +1,6 @@
 import { renderFiles, closeFileEditor } from './files.js'
+import { renderDocuments, closeDocumentEditor } from './documents.js'
+import { documentChoices } from './document-options.js'
 import { selectAppearance, themeFor, themeKey, viewKey } from './appearance.js'
 import { navigation, renderProjects, updateProjectRequests, findFeature } from './navigation.js'
 import { bindChoices } from './choices.js'
@@ -48,7 +50,7 @@ import { renderSuppliers, supplierActions } from './suppliers.js'
 import { renderSettings, settingsActions } from './settings.js'
 import { monitorContent, monitorRoute } from './monitor.js'
 import { catalogPage, catalogActions, bindCatalog } from './catalog.js'
-import { renderDetail } from './detail.js'
+import { renderDetail, taskDocumentActions } from './detail.js'
 
 const main = $('#main'),
   drawer = $('#task')
@@ -163,18 +165,19 @@ async function load(changes) {
     extra?.event?.projectId ||
     extra?.blueprint?.projectId ||
     extra?.card?.task.projectId ||
-    (page === 'requests' && query.get('projectId')) ||
+    (['requests', 'documents'].includes(page) && query.get('projectId')) ||
     (!first && (graph || page === 'task') ? S.project?.id : null)
   const project = full ? byID(projects, linked || localStorage.getItem('vk-project')) || projects[0] : S.project
   // 管理页仍可选择项目和默认代理，无需读取项目内的蓝图、操作和任务。
   const base = project && !management && page !== 'files' ? 'projects/' + project.id + '/' : ''
-  const [catalog, blueprints, board, recent] = base
+  const [catalog, blueprints, board, recent, choices] = base
     ? await Promise.all([
         request(base + 'catalog'),
         request(base + 'blueprints'),
         request(base + 'board?includeArchived=true'),
         S.style === 'b' && ['board','task'].includes(page)
           ? request('runs?projectId=' + project.id + '&limit=3') : null,
+        graph || page === 'documents' || page === 'operations' ? documentChoices(project.id) : null,
       ])
     : [{ types: [], operations: [] }, [], { cards: [] }]
   if (hash !== location.hash) return
@@ -195,6 +198,8 @@ async function load(changes) {
     catalog,
     catalogLoaded: !!base,
     cards: board.cards,
+    documents: choices?.documents || [],
+    documentFolders: choices?.documentFolders || [],
     recentRuns: recent?.items || [],
     nodes,
     builtins,
@@ -202,6 +207,7 @@ async function load(changes) {
   })
   navigation(online)
   if (page !== 'files' || !project) closeFileEditor()
+  if (page !== 'documents' || !project) closeDocumentEditor()
   if (editor && !editor.matches(page, id, tab)) {
     editor.destroy()
     editor = null
@@ -224,6 +230,9 @@ async function load(changes) {
         break
       case 'files':
         renderFiles(main)
+        break
+      case 'documents':
+        await renderDocuments(main)
         break
       case 'board':
       case 'task': {
@@ -344,6 +353,7 @@ function closeTask() {
 const actions = {
   ...catalogActions,
   ...workActions,
+  ...taskDocumentActions,
   ...settingsActions,
   ...supplierActions,
   theme: () => {
@@ -430,8 +440,8 @@ const actions = {
     S.search = $('#search').value = ''
     renderTasks()
   },
-  'op-list': ({ task }) => operationMenu(task),
-  trigger: ({ op, task }) => triggerOperation(byID(S.catalog.operations, op), task),
+  'op-list': ({ task, documentId }) => operationMenu(task, documentId),
+  trigger: ({ op, task, documentId }) => triggerOperation(byID(S.catalog.operations, op), task, documentId),
   answer: ({ id }) => answerRequest(id),
   'profile-new': () => profileEditor(),
   'profile-edit': ({ id }) => profileEditor(byID(S.profiles, id)),

@@ -176,8 +176,12 @@ func (b *Board) Answer(id string, answer Answer) (object, error) {
 				if err != nil {
 					return err
 				}
-				output, err = formValues(tx, pr, p.Catalog, bp.Decode[[]bp.Field](q["fields"]), answer.Values)
+				fields := bp.Decode[[]bp.Field](q["fields"])
+				output, err = formValues(tx, pr, p.Catalog, fields, answer.Values)
 				if err != nil {
+					return err
+				}
+				if err := bindDocumentParams(tx, pr.ID, p.Catalog, fields, output); err != nil {
 					return err
 				}
 				decision["values"] = output

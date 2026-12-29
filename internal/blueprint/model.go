@@ -209,6 +209,13 @@ var builtins = []TypeDef{
 		{ID: "provider", Name: "代理类型", Type: "enum:provider"}, {ID: "model", Name: "模型", Type: "text"},
 		{ID: "instructions", Name: "常用指令", Type: "text"}, {ID: "mcpIds", Name: "MCP 服务", Type: "text[]"}, {ID: "skillIds", Name: "技能", Type: "text[]"},
 	}},
+	{ID: "document", Name: "文档", Kind: "struct", Fields: []Field{
+		{ID: "id", Name: "文档标识", Type: "text"}, {ID: "projectId", Name: "项目标识", Type: "text"},
+		{ID: "title", Name: "标题", Type: "text"}, {ID: "folderId", Name: "目录标识", Type: "text"},
+		{ID: "version", Name: "版本", Type: "int"}, {ID: "position", Name: "位置", Type: "int"},
+		{ID: "favorite", Name: "已收藏", Type: "bool"}, {ID: "createdAt", Name: "创建时间", Type: "text"},
+		{ID: "updatedAt", Name: "更新时间", Type: "text"}, {ID: "deletedAt", Name: "删除时间", Type: "text"},
+	}},
 	{ID: "task", Name: "任务", Kind: "struct", Fields: []Field{
 		{ID: "id", Name: "编号", Type: "int"}, {ID: "projectId", Name: "项目编号", Type: "text"},
 		{ID: "title", Name: "标题", Type: "text"}, {ID: "content", Name: "内容", Type: "text"}, {ID: "status", Name: "状态", Type: "enum:status"},
@@ -222,7 +229,10 @@ func Builtins() []TypeDef { return builtins }
 func (c Catalog) Type(typ string) (TypeDef, bool) {
 	for _, defs := range [][]TypeDef{builtins, c.Types} {
 		for _, d := range defs {
-			if d.Kind+":"+d.ID == typ || (typ == "task" || typ == "agent") && d.ID == typ {
+			if d.ID == "document" && typ != "document" {
+				continue
+			}
+			if d.Kind+":"+d.ID == typ || (typ == "task" || typ == "agent" || typ == "document") && d.ID == typ {
 				return d, true
 			}
 		}
@@ -244,23 +254,34 @@ func (c Catalog) Known(typ string) bool {
 
 // 会话是外部调用产生的运行时引用。数组和自定义结构体可以传递它，无法用字面量创建它。
 func (c Catalog) HasSession(typ string) bool {
+	return c.contains(typ, "session")
+}
+
+func (c Catalog) HasDocument(typ string) bool {
+	return c.contains(typ, "document")
+}
+
+func (c Catalog) contains(typ, target string) bool {
 	for strings.HasSuffix(typ, "[]") {
 		typ = strings.TrimSuffix(typ, "[]")
 	}
-	if typ == "session" {
+	if typ == target {
 		return true
 	}
 	if !strings.HasPrefix(typ, "struct:") {
 		return false
 	}
 	def, _ := c.Type(typ)
-	return slices.ContainsFunc(def.Fields, func(f Field) bool { return c.HasSession(f.Type) })
+	return slices.ContainsFunc(def.Fields, func(f Field) bool { return c.contains(f.Type, target) })
 }
 
 func (c Catalog) FieldType(typ string, path []string, write bool) (string, error) {
 	for _, key := range path {
 		if typ == "session" {
 			return "", fmt.Errorf("会话引用没有可编辑字段，请使用「获取会话代理」读取代理")
+		}
+		if write && typ == "document" {
+			return "", fmt.Errorf("文档属性只读，请使用文档节点修改")
 		}
 		if write && typ == "task" && !slices.Contains([]string{"title", "content", "status"}, key) {
 			return "", fmt.Errorf("任务字段 %s 只读", key)
@@ -306,10 +327,19 @@ func (c Catalog) Check(typ string, v any, path ...any) *Diagnostic {
 			} else {
 				var obj Values
 				obj, ok = v.(Values)
+				if ok && typ == "document" {
+					// 引用只携带元数据，正文由「读取文档」单独输出。
+					_, deleted := obj["deletedAt"]
+					size := len(d.Fields)
+					if !deleted {
+						size--
+					}
+					ok = len(obj) == size && Text(obj["id"]) != "" && Text(obj["projectId"]) != ""
+				}
 				if ok {
 					for _, f := range d.Fields {
 						value, present := obj[f.ID]
-						if !present && typ == "task" && (f.ID == "completedAt" || f.ID == "archivedAt") {
+						if !present && (typ == "task" && (f.ID == "completedAt" || f.ID == "archivedAt") || typ == "document" && f.ID == "deletedAt") {
 							continue
 						}
 						if err := c.Check(f.Type, value, append(path, f.ID)...); err != nil {
