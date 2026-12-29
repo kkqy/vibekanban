@@ -1,4 +1,4 @@
-import { renderFiles } from './files.js'
+import { renderFiles, closeFileEditor } from './files.js'
 import { selectAppearance, themeFor, themeKey, viewKey } from './appearance.js'
 import { navigation, renderProjects, updateProjectRequests, findFeature } from './navigation.js'
 import { bindChoices } from './choices.js'
@@ -200,6 +200,7 @@ async function load(changes) {
     loaded: true,
   })
   navigation(online)
+  if (page !== 'files' || !project) closeFileEditor()
   if (editor && !editor.matches(page, id, tab)) {
     editor.destroy()
     editor = null

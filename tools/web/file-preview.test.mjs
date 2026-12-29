@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Text } from '../../web/vendor/editor/index.js'
 
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { websiteRoot, websitePage, websiteDrafts, websitePath } = await import('../../web/file-preview.js')
@@ -32,14 +33,14 @@ test('将已经打开的子目录设为单独站点后，两个站点都能找�
 
 test('站点草稿以根目录为基准，保留清空的内容并排除同名前缀的其他目录', () => {
   const drafts = new Map([
-    ['docs/demo/index.htm', '未保存'],
-    ['docs/demo/js/entry.mjs', ''],
+    ['docs/demo/index.htm', Text.of(['未保存', '第二行'])],
+    ['docs/demo/js/entry.mjs', Text.empty],
     ['docs/demo/css/theme.css', 'body{}'],
     ['docs/demo-old/config.json', '[]'],
     ['docs/notes.txt', '其他内容'],
   ])
   assert.deepEqual(websiteDrafts(drafts, 'docs/demo'), {
-    'index.htm': '未保存',
+    'index.htm': '未保存\n第二行',
     'js/entry.mjs': '',
     'css/theme.css': 'body{}',
   })

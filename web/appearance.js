@@ -11,6 +11,14 @@ export const blueprints = {
   original: '原版',
   ...Object.fromEntries(Object.entries(styles).map(([key, [name]]) => [key, name])),
 }
+export const editorThemes = {
+  follow: '跟随界面',
+  'github-light': 'GitHub Light',
+  'github-dark': 'GitHub Dark',
+  'one-dark': 'One Dark',
+  dracula: 'Dracula',
+  solarized: 'Solarized',
+}
 
 export const viewKey = style => style === 'a' ? 'vk-view' : 'vk-view-' + style
 const viewFor = style => localStorage.getItem(viewKey(style)) || 'board'
@@ -19,10 +27,12 @@ export function readAppearance() {
   const layout = localStorage.getItem('vk-style')
   const style = Object.hasOwn(styles,layout) ? layout : 'a'
   const blueprintStyle = localStorage.getItem('vk-blueprint-style')
+  const editorTheme = localStorage.getItem('vk-editor-theme')
   return {
     style,
     view: viewFor(style),
     blueprintStyle: Object.hasOwn(blueprints, blueprintStyle) ? blueprintStyle : 'original',
+    editorTheme: Object.hasOwn(editorThemes, editorTheme) ? editorTheme : 'follow',
   }
 }
 
@@ -32,6 +42,9 @@ export function selectAppearance(state, kind, value) {
     state.style = value
     state.view = viewFor(value)
     state.archived = false
+  } else if (kind === 'editor') {
+    localStorage.setItem('vk-editor-theme', value)
+    state.editorTheme = value
   } else {
     localStorage.setItem('vk-blueprint-style', value)
     state.blueprintStyle = value
@@ -102,13 +115,22 @@ function blueprintPreview(key) {
   </span>`
 }
 
+function editorPreview(key) {
+  return `<span class="editor-preview" data-editor-theme="${key}" aria-hidden="true">
+    <span><span class="tok-keyword">const</span> <span class="tok-definition">n</span> = <span class="tok-number">3</span></span>
+    <span><span class="tok-keyword">if</span> (n &gt; <span class="tok-number">0</span>) {</span>
+    <span>  <span class="tok-propertyName">log</span>(<span class="tok-string">"OK"</span>)</span>
+    <span>}</span>
+  </span>`
+}
+
 export function appearancePanel(state) {
   const choices = (kind, current, items) => Object.entries(items).map(([key, value]) => {
     const layout = kind === 'style'
     const name = layout ? value[0] : value
     return `<button type="button" class="appearance-option" data-do="appearance" data-kind="${kind}" data-value="${key}"
       aria-pressed="${key === current}" aria-label="${name}">
-      ${layout ? layoutPreview(key) : blueprintPreview(key)}
+      ${layout ? layoutPreview(key) : kind === 'editor' ? editorPreview(key) : blueprintPreview(key)}
       <span class="appearance-name"><strong>${name}</strong>${icon('check',16)}</span>
       ${layout ? `<small>${value[1]}</small>` : ''}
     </button>`
@@ -118,5 +140,7 @@ export function appearancePanel(state) {
     <div class="layout-options" role="group" aria-labelledby="layout-title">${choices('style',state.style,styles)}</div>
     <div class="appearance-title"><h2 id="blueprint-title">蓝图风格</h2><small>独立应用于蓝图编辑和执行回放。</small></div>
     <div class="blueprint-options" role="group" aria-labelledby="blueprint-title">${choices('blueprint',state.blueprintStyle,blueprints)}</div>
+    <div class="appearance-title"><h2 id="editor-title">编辑器配色</h2><small>用于项目文件的源码和分栏编辑。</small></div>
+    <div class="editor-options" role="group" aria-labelledby="editor-title">${choices('editor',state.editorTheme,editorThemes)}</div>
   </section>`
 }

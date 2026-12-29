@@ -226,7 +226,18 @@ export function systemInfo(online) {
 }
 
 export function keyboardHelp() {
-  const keys = [
+  const keys = state.page === 'files' ? [
+    ['保存文件', 'Ctrl / ⌘ + S'],
+    ['查找', 'Ctrl / ⌘ + F'],
+    ['替换', 'Ctrl + H / ⌥⌘F'],
+    ['跳转到行', 'Ctrl + G'],
+    ['切换自动换行', 'Alt / ⌥ + Z'],
+    ['补全建议', 'Ctrl + Space'],
+    ['切换行注释', 'Ctrl / ⌘ + /'],
+    ['增加与减少缩进', 'Tab / Shift + Tab'],
+    ['撤销与重做', 'Ctrl / ⌘ + Z / Shift + Z'],
+    ['关闭窗口', 'Esc'],
+  ] : [
     ['新建任务', 'C'],
     ['搜索任务', '/'],
     ['提交任务', 'Ctrl / ⌘ + Enter'],

@@ -1,0 +1,165 @@
+/* 设置页样例和编辑器共用语法颜色，明暗切换不重建文档。 */
+[data-editor-theme] {
+  --code-bg:var(--paper); --code-text:var(--ink); --code-muted:var(--muted);
+  --code-accent:var(--primary); --code-keyword:#8a36ac; --code-name:#165ab0;
+  --code-string:#127346; --code-number:#a44016; --code-type:#0a6b82; --code-prop:#84491c;
+  --code-line:color-mix(in srgb,var(--code-accent) 7%,transparent);
+  --code-edge:color-mix(in srgb,var(--code-text) 13%,var(--code-bg));
+  --code-surface:color-mix(in srgb,var(--code-text) 3%,var(--code-bg));
+  --code-selection:color-mix(in srgb,var(--code-accent) 24%,transparent);
+  --code-guide:color-mix(in srgb,var(--code-text) 14%,transparent);
+  --code-guide-active:color-mix(in srgb,var(--code-accent) 48%,transparent);
+  color-scheme:light;
+}
+[data-theme=dark] [data-editor-theme=follow] {
+  color-scheme:dark;
+  --code-keyword:#dcafff; --code-name:#8bc6ff; --code-string:#94dfb5;
+  --code-number:#ffb082; --code-type:#6ddddb; --code-prop:#f5cd82;
+}
+[data-editor-theme=github-light] {
+  --code-bg:#fff; --code-text:#24292f; --code-muted:#656d76;
+  --code-accent:#0969da; --code-keyword:#cf222e; --code-name:#8250df;
+  --code-string:#0a3069; --code-number:#0550ae; --code-type:#116329; --code-prop:#953800;
+}
+[data-editor-theme=github-dark] {
+  color-scheme:dark; --code-bg:#0d1117; --code-text:#e6edf3; --code-muted:#9198a1;
+  --code-accent:#58a6ff; --code-keyword:#ff7b72; --code-name:#d2a8ff;
+  --code-string:#a5d6ff; --code-number:#79c0ff; --code-type:#7ee787; --code-prop:#ffa657;
+}
+[data-editor-theme=one-dark] {
+  color-scheme:dark; --code-bg:#282c34; --code-text:#abb2bf; --code-muted:#929bab;
+  --code-accent:#61afef; --code-keyword:#c678dd; --code-name:#61afef;
+  --code-string:#98c379; --code-number:#e5ac79; --code-type:#e5c07b; --code-prop:#e98992;
+}
+[data-editor-theme=dracula] {
+  color-scheme:dark; --code-bg:#282a36; --code-text:#f8f8f2; --code-muted:#98a6d0;
+  --code-accent:#bd93f9; --code-keyword:#ff79c6; --code-name:#50fa7b;
+  --code-string:#f1fa8c; --code-number:#bd93f9; --code-type:#8be9fd; --code-prop:#ffb86c;
+}
+[data-editor-theme=solarized] {
+  --code-bg:#fdf6e3; --code-text:#475d62; --code-muted:#5e7177;
+  --code-accent:#176ca6; --code-keyword:#667800; --code-name:#176ca6;
+  --code-string:#09766e; --code-number:#b33c12; --code-type:#6554ad; --code-prop:#8c6200;
+}
+[data-editor-theme] :is(.tok-keyword,.tok-macroName,.tok-meta,.tok-deleted) {color:var(--code-keyword)}
+[data-editor-theme] :is(.tok-string,.tok-inserted,.tok-url) {color:var(--code-string)}
+[data-editor-theme] :is(.tok-number,.tok-bool,.tok-atom,.tok-literal,.tok-string2) {color:var(--code-number)}
+[data-editor-theme] :is(.tok-className,.tok-typeName,.tok-namespace,.tok-labelName) {color:var(--code-type)}
+[data-editor-theme] :is(.tok-variableName2,.tok-propertyName) {color:var(--code-prop)}
+[data-editor-theme] :is(.tok-definition,.tok-heading,.tok-link) {color:var(--code-name)}
+[data-editor-theme] :is(.tok-strong,.tok-heading) {font-weight:700}
+[data-editor-theme] .tok-emphasis {font-style:italic}
+[data-editor-theme] .tok-link {text-decoration:underline}
+[data-editor-theme] .tok-comment {color:var(--code-muted);font-style:italic}
+[data-editor-theme] .tok-invalid {text-decoration:wavy underline #da5252}
+
+/* 编辑区整体滚动交给 CodeMirror，分栏和侧边栏改变宽度时由容器决定可见控件。 */
+.file-editor {
+  display:flex;flex-direction:column;container-type:inline-size;
+  width:100%;height:100%;min-width:0;min-height:0;
+  background:var(--code-bg);color:var(--code-text);
+}
+.file-editor>.muted {margin:auto;color:var(--code-muted)}
+.code-surface {min-height:0;flex:1}
+.file-editor .cm-editor {height:100%;font-size:14px;color:var(--code-text)}
+.file-editor .cm-editor.cm-focused {outline:none}
+.file-editor .cm-editor .cm-scroller {
+  overflow:auto;font:14px/1.72 var(--mono);scrollbar-width:thin;
+  scrollbar-color:var(--code-guide-active) transparent;
+}
+.file-editor .cm-editor .cm-content {padding:13px 0;caret-color:var(--code-text)}
+.file-editor .cm-editor .cm-line {padding-inline:12px}
+.file-editor .cm-editor .cm-indent-markers::before {left:12px}
+.file-editor .cm-editor .cm-gutters {
+  color:var(--code-muted);background:var(--code-surface);
+  border-right:1px solid var(--code-edge);font-size:12px
+}
+.file-editor .cm-lineNumbers .cm-gutterElement {min-width:35px;padding-inline:10px 5px;font-variant-numeric:tabular-nums}
+.file-editor .cm-foldGutter .cm-gutterElement {width:19px;text-align:center}
+.file-editor .cm-foldGutter span {color:var(--code-muted)}
+.file-editor .cm-foldGutter span:hover {color:var(--code-accent)}
+.file-editor .cm-editor .cm-activeLineGutter {background:var(--code-line);color:var(--code-accent);font-weight:700}
+.file-editor .cm-editor .cm-activeLine {background:var(--code-line)}
+.file-editor .cm-editor :is(.cm-cursor,.cm-dropCursor) {border-left:2px solid var(--code-accent)}
+.file-editor .cm-editor .cm-selectionBackground,
+.file-editor .cm-editor.cm-focused>.cm-scroller>.cm-selectionLayer .cm-selectionBackground {background:var(--code-selection)}
+.file-editor .cm-editor .cm-selectionMatch {background:var(--code-line);outline:1px solid var(--code-selection)}
+.file-editor .cm-editor .cm-matchingBracket {color:var(--code-accent);background:var(--code-selection);outline:1px solid var(--code-guide-active)}
+.file-editor .cm-editor .cm-nonmatchingBracket {background:#f4606038}
+.file-editor .cm-editor .cm-foldPlaceholder {background:var(--code-line);color:var(--code-accent);border-color:var(--code-edge);padding:0 6px}
+.file-editor .cm-editor .cm-searchMatch {background:#fcbd354d;border-radius:2px}
+.file-editor .cm-editor .cm-searchMatch-selected {background:#f8981d80;outline:1px solid #d5841c}
+.file-editor .cm-editor .cm-tooltip {background:var(--code-bg);color:var(--code-text);border:1px solid var(--code-edge);box-shadow:var(--shadow);font-size:13px}
+.file-editor .cm-editor .cm-tooltip-autocomplete ul li[aria-selected] {background:var(--code-selection);color:var(--code-text)}
+.file-editor .cm-editor .cm-panels,.code-status {background:var(--code-surface);color:var(--code-text);border-color:var(--code-edge)}
+.file-editor .cm-editor .cm-panels {flex:none;max-height:46%;overflow:auto}
+.file-editor .cm-editor .cm-panel {font:12px/1.5 var(--sans);padding:7px 36px 7px 10px}
+.file-editor .cm-editor .cm-panel :is(label,.cm-button,.cm-textfield) {font:inherit}
+.file-editor .cm-editor .cm-panel label {display:inline-flex;flex-direction:row;align-items:center;gap:4px;color:inherit;vertical-align:middle}
+.file-editor .cm-editor .cm-panel.cm-search :is(input,button,label) {margin:2px 5px 2px 0}
+.file-editor .cm-editor .cm-panel.cm-search label {margin-inline:3px 8px;cursor:pointer}
+.file-editor .cm-editor .cm-panel.cm-search input[type=checkbox] {width:14px;height:14px;margin:0;accent-color:var(--code-accent)}
+.file-editor .cm-editor .cm-panel :is(.cm-button,.cm-textfield) {
+  color:inherit;background:var(--code-bg);border:1px solid var(--code-edge);
+  padding:3px 7px;border-radius:5px;min-height:26px;vertical-align:middle;box-shadow:none;
+}
+.file-editor .cm-panel input.cm-textfield {width:clamp(98px,100% - 165px,205px);min-width:0}
+.file-editor .cm-panel input.cm-textfield::placeholder {color:var(--code-muted)}
+.file-editor .cm-goto-line form {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.file-editor .cm-goto-line label {white-space:nowrap}
+.file-editor .cm-goto-line input.cm-textfield {width:90px}
+.file-editor .cm-panel :is(input,button):focus-visible,.code-status button:focus-visible {
+  outline:2px solid var(--code-accent);outline-offset:0;
+}
+.file-editor .cm-editor .cm-panel :is(.cm-dialog-close,[name=close]) {
+  top:8px;right:6px;border-radius:4px;width:24px;height:24px;
+  margin:0;font:18px/1 var(--sans);
+}
+.file-editor .cm-editor .cm-panel button:hover,.code-status button:is(:hover,[aria-pressed=true]) {background:var(--code-line);color:var(--code-accent)}
+.code-status {
+  display:flex;align-items:center;gap:9px;border-top:1px solid var(--code-edge);flex:none;min-height:33px;
+  padding:3px 12px;white-space:nowrap;font:12px/1.4 var(--sans);
+  font-variant-numeric:tabular-nums;color:var(--code-muted)
+}
+.code-status :is(.code-language,button) {display:flex;align-items:center;gap:5px}
+.code-language {color:var(--code-text);font-weight:550}
+.code-language svg {color:var(--code-accent)}
+.code-status button {height:25px;padding-inline:5px;border-radius:4px}
+.code-status [data-position] {margin-left:auto}
+.code-status [data-wrap][aria-pressed=true] {background:var(--code-selection)}
+.code-menu {
+  position:fixed;inset:auto;margin:0;padding:5px;width:208px;max-height:calc(100vh - 12px);
+  overflow:auto;box-shadow:0 8px 24px #10182629;border:1px solid var(--code-edge);
+  border-radius:9px;color:var(--code-text);background:var(--code-bg)
+}
+.code-menu button {display:flex;width:100%;min-height:28px;align-items:center;justify-content:space-between;border-radius:5px;padding:2px 10px;font-size:13px}
+.code-menu button:disabled {opacity:.4;cursor:default}
+.code-menu button:enabled:is(:hover,:focus-visible) {color:var(--code-accent);background:var(--code-line);outline:0}
+.code-menu button span {font:11px/1.4 var(--mono);color:var(--code-muted)}
+.code-menu hr {border:none;border-top:1px solid var(--code-edge);margin:4px 5px}
+@container (max-width:490px) {
+  .code-status {gap:5px;padding-inline:7px}
+  .code-status [data-wrap] span {display:none}
+  .file-editor .cm-editor .cm-line {padding-inline:7px}
+  .file-editor .cm-editor .cm-indent-markers::before {left:7px}
+  .file-editor .cm-lineNumbers .cm-gutterElement {min-width:26px;padding-inline:5px 3px}
+  .file-editor .cm-foldGutter .cm-gutterElement {width:16px}
+}
+@container (max-width:390px) {
+  .code-status .code-encoding,.code-status .code-ending {display:none}
+  .code-status {gap:3px;font-size:11px}
+}
+@container (max-width:301px) {
+  .file-editor .cm-search input.cm-textfield {width:100%}
+  .code-status .code-language svg {display:none}
+  .code-status .code-language {display:block;overflow:hidden;text-overflow:ellipsis}
+  .code-status button {flex:none}
+}
+@container (max-width:210px) {
+  .code-status .code-language {display:none}
+  .code-status {padding-inline:3px;gap:0}
+  .code-status button {padding-inline:3px}
+}
+@container (max-width:155px) {
+  .code-status [data-position] {display:none}
+}

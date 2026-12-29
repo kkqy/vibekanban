@@ -4,13 +4,21 @@ import { state, request, esc, empty, toast, actionLink } from './ui.js'
 import { setupWebsite, setupDivider } from './file-preview.js'
 
 const workspaces = new Map()
+let activeEditor
+
+export function closeFileEditor() {
+  activeEditor?.destroy()
+  activeEditor = null
+}
 
 export function renderFiles(main) {
   const base = 'projects/' + state.project.id + '/'
   const existing = main.querySelector('.project-files')
   if (existing?.dataset.base === base) return
+  closeFileEditor()
   if (!workspaces.has(base)) workspaces.set(base, {
     expanded: new Set(), recent: [], drafts: new Map(), pages: [], sites: new Map(), views: new Map(),
+    documents: new Map(),
   })
   const files = workspaces.get(base)
   const { drafts } = files
@@ -100,6 +108,7 @@ export function renderFiles(main) {
   }
 
   async function openFile(file) {
+    closeFileEditor()
     files.selected = file
     const url = fileUrl(file)
     tree.querySelector('[aria-current]')?.removeAttribute('aria-current')
@@ -130,22 +139,67 @@ export function renderFiles(main) {
     body.dataset.kind = ''
     documentView.hidden = webView.hidden = true
     try {
-      const { kind, text = '' } = await request(url)
-      if (files.selected !== file) return
+      let { kind, text = '' } = await request(url)
+      if (files.selected !== file || !panel.isConnected) return
       const page = kind === 'text' && website.pageFor(file)
       if (!page) website.hide()
       if (kind === 'text') {
         bar.insertAdjacentHTML('beforeend', `<small></small><button class="btn primary compact" title="保存 (Ctrl / ⌘ + S)">${icon('save', 15)}保存</button>`)
         const isDocument = /\.(md|markdown)$/i.test(file)
-        source.innerHTML = `<div class="file-editor">${consoleView ? '<pre class="line-numbers" aria-hidden="true"></pre>' : ''}
-          <textarea aria-label="文件内容" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>`
-        const editor = source.querySelector('textarea')
-        const lines = source.querySelector('.line-numbers')
+        const host = document.createElement('div')
+        host.className = 'file-editor'
+        host.dataset.editorTheme = state.editorTheme
+        source.replaceChildren(host)
         const save = bar.querySelector('button')
         const status = bar.querySelector('small')
-        let saved = text.replace(/\r\n?/g, '\n')
-        editor.value = drafts.get(file) ?? saved
-        if (lines) editor.onscroll = () => { lines.scrollTop = editor.scrollTop }
+        const lineEnd = text.match(/\r\n?|\n/)?.[0] || '\n'
+        const session = files.documents.get(file) || {}
+        let editor, loading, markdownTimer
+
+        function renderMarkdown() {
+          if (host.isConnected && !documentView.hidden)
+            documentView.innerHTML = markdown((drafts.get(file) ?? text).toString())
+        }
+
+        function updateStatus() {
+          const dirty = drafts.has(file)
+          tree.querySelector(`[data-url="${CSS.escape(url)}"]`)?.classList.toggle('dirty', dirty)
+          if (files.selected === file) tabs.querySelector('[aria-current]')?.classList.toggle('dirty', dirty)
+          status.textContent = dirty ? '未保存' : '已保存'
+          status.classList.toggle('unsaved', dirty)
+          save.disabled = !dirty
+        }
+
+        // 草稿保留编辑器的文本结构，保存和实际预览时才需要整份字符串。
+        function changed(doc) {
+          if (doc.eq(session.saved)) drafts.delete(file)
+          else drafts.set(file, doc)
+          updateStatus()
+          if (page) website.change(file)
+          if (isDocument && !documentView.hidden) {
+            clearTimeout(markdownTimer)
+            markdownTimer = setTimeout(renderMarkdown, 100)
+          }
+        }
+
+        async function showEditor() {
+          if (editor || loading) return
+          loading = true
+          host.innerHTML = '<span class="muted">正在打开编辑器…</span>'
+          try {
+            const { openEditor } = await import('./file-editor.js')
+            if (!host.isConnected) return
+            files.documents.set(file, session)
+            editor = await openEditor(host, { file, text, lineEnd, session, draft: drafts.get(file), changed, save })
+            if (editor) activeEditor = editor
+          } catch (err) {
+            host.textContent = '编辑器加载失败，' + err.message
+          } finally {
+            loading = false
+          }
+        }
+
+        updateStatus()
         if (isDocument || page) {
           const modes = document.createElement('div')
           modes.className = 'file-modes'
@@ -159,6 +213,7 @@ export function renderFiles(main) {
             button.textContent = name
             button.dataset.mode = mode
             button.onclick = () => {
+              if (mode === 'read') editor?.rememberScroll()
               body.dataset.mode = mode
               for (const b of modes.children) b.setAttribute('aria-pressed', String(b === button))
               files.views.set(file, mode)
@@ -166,44 +221,25 @@ export function renderFiles(main) {
               documentView.hidden = !isDocument || mode === 'edit'
               if (!webView.hidden) website.show(page)
               else if (page) website.hide()
-              if (!documentView.hidden) documentView.innerHTML = markdown(editor.value)
+              if (!documentView.hidden) renderMarkdown()
+              if (mode !== 'read') showEditor()
             }
             modes.append(button)
           }
           const initial = page ? (page === file ? 'read' : 'split') : (['c','e'].includes(state.style) ? 'split' : 'edit')
           const start = files.views.get(file) || initial
           modes.querySelector('[data-mode=' + start + ']').click()
-        }
-        function updateStatus() {
-          const dirty = editor.value !== saved
-          if (dirty) drafts.set(file, editor.value)
-          else drafts.delete(file)
-          tree.querySelector(`[data-url="${CSS.escape(url)}"]`)?.classList.toggle('dirty', dirty)
-          if (files.selected === file) tabs.querySelector('[aria-current]')?.classList.toggle('dirty', dirty)
-          status.textContent = dirty ? '未保存' : '已保存'
-          status.classList.toggle('unsaved',dirty)
-          save.disabled = !dirty
-          if (lines) {
-            const count = editor.value.split('\n').length
-            if (Number(lines.dataset.count) !== count) {
-              lines.dataset.count = count
-              lines.textContent = Array.from({length:count}, (_,i)=>i+1).join('\n')
-            }
-          }
-        }
-        updateStatus()
-        editor.oninput = () => {
-          updateStatus()
-          if (page) website.change(file)
-          if (isDocument && body.dataset.mode === 'split') documentView.innerHTML = markdown(editor.value)
-        }
+        } else showEditor()
         save.onclick = async () => {
-          const value = editor.value
+          const doc = drafts.get(file)
           save.disabled = true
-          editor.readOnly = true
+          editor?.lock(true)
           try {
-            await request(url, 'PUT', { text: text.includes('\r\n') ? value.replaceAll('\n', '\r\n') : value })
-            saved = value
+            const value = doc.sliceString(0, doc.length, lineEnd)
+            await request(url, 'PUT', { text: value })
+            text = value
+            session.saved = doc
+            drafts.delete(file)
             updateStatus()
             if (page) website.change(file, true)
             toast('已保存 ' + file)
@@ -211,13 +247,7 @@ export function renderFiles(main) {
             save.disabled = false
             toast(err.message, true)
           } finally {
-            editor.readOnly = false
-          }
-        }
-        editor.onkeydown = (e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-            e.preventDefault()
-            save.click()
+            editor?.lock(false)
           }
         }
       } else if (kind === 'binary') {

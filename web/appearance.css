@@ -20,9 +20,9 @@
 .appearance-title {display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
 .appearance-title:not(:first-child) {padding-top:20px;border-top:1px solid var(--line);margin-top:6px}
 .appearance-title small {font-size:13px}
-.layout-options,.blueprint-options {display:grid;gap:clamp(8px,1vw,20px)}
+.layout-options,.blueprint-options,.editor-options {display:grid;gap:clamp(8px,1vw,20px)}
 .layout-options {grid-template-columns:repeat(5,minmax(0,1fr))}
-.blueprint-options {grid-template-columns:repeat(6,minmax(0,1fr))}
+.blueprint-options,.editor-options {grid-template-columns:repeat(6,minmax(0,1fr))}
 .appearance-option {
   display:flex;
   flex-direction:column;
@@ -48,7 +48,7 @@
 .appearance-name svg {color:var(--primary);stroke-width:2.8}
 .appearance-option[aria-pressed=false] .appearance-name svg {visibility:hidden}
 .appearance-option[aria-pressed=true] .appearance-name strong {color:var(--primary)}
-.layout-preview,.blueprint-preview {
+.layout-preview,.blueprint-preview,.editor-preview {
   width:100%;
   border-radius:calc(var(--radius) * .55);
   border:1px solid #8090ad26;
@@ -68,6 +68,20 @@
 .thumb-e {--thumb-bg:#f2f0fa;--thumb-muted:#9d92b6;--thumb-line:#eae3fa;--thumb-accent:#6941c6}
 .blueprint-preview {background:var(--bp-bg) radial-gradient(var(--bp-grid) .85px,transparent 1px) 0 0/10px 10px}
 .blueprint-preview svg {width:100%;display:block;max-height:130px}
+.editor-preview {
+  background:var(--code-bg);color:var(--code-text);font:12px/1.6 var(--mono);
+  text-align:left;padding:10px 0;counter-reset:sample-line
+}
+.editor-preview>span {display:block;white-space:pre;padding-inline:9px}
+.editor-preview>span::before {counter-increment:sample-line;content:counter(sample-line);display:inline-block;width:2em;color:var(--code-muted);user-select:none}
+.editor-preview>span:nth-child(3) {background:var(--code-line)}
+.editor-options .appearance-option {container-type:inline-size}
+@container (max-width:155px) {
+  .editor-preview {font-size:11px}
+  .editor-preview>span {padding-inline:6px}
+  .editor-preview>span::before {width:1.5em}
+  .editor-options .appearance-name {font-size:12px;padding-inline:2px}
+}
 #settings-runtime .subtitle {margin:0 0 16px}
 [data-style=b] .settings-tabs {gap:0}
 [data-style=b] .settings-tabs button {padding:8px 15px;border:1px solid var(--line);border-inline-end:0}
@@ -81,7 +95,10 @@
   .appearance-name {font-size:13px;padding-inline:2px}
   .appearance-option small {padding-inline:2px}
   .appearance-panel.panel {padding:15px}
-  .blueprint-options .appearance-option {padding:5px 5px 8px}
+  .blueprint-options .appearance-option,.editor-options .appearance-option {padding:5px 5px 8px}
+}
+@media (max-width:1120px) {
+  .editor-options {grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media (max-width:1010px) {
   .blueprint-options {grid-template-columns:repeat(3,minmax(0,1fr))}

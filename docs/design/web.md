@@ -140,7 +140,9 @@
 
 沿用 [web/](../../web) 的原生模块和 hash 路由。`board.js` 和 `detail.js` 管卡片及成果，`forms.js` 复用类型控件。`blueprint` 目录放画布适配器、节点菜单和属性面板，执行页共用只读画布。
 
-[`navigation.js`](../../web/navigation.js) 将项目功能与全局管理分开。`#projects` 可按项目名和目录搜索。`#settings` 中的外观由 [`appearance.js`](../../web/appearance.js) 管理，五套界面和六套蓝图分别读取 `vk-style` 与 `vk-blueprint-style`，切换不发起设置写入。每套界面独立保存明暗偏好和任务视图，侧栏工作台沿用原有偏好。
+[`navigation.js`](../../web/navigation.js) 将项目功能与全局管理分开。`#projects` 可按项目名和目录搜索。`#settings` 中的外观由 [`appearance.js`](../../web/appearance.js) 管理，五套界面、六套蓝图和六种编辑器配色分别读取 `vk-style`、`vk-blueprint-style` 和 `vk-editor-theme`，切换不发起设置写入。每套界面独立保存明暗偏好和任务视图，侧栏工作台沿用原有偏好。
+
+[`files.js`](../../web/files.js) 只在显示文本编辑区时加载 [`file-editor.js`](../../web/file-editor.js)。CodeMirror 6 和按需加载的语言模块由 [`tools/web/codemirror.mjs`](../../tools/web/codemirror.mjs) 打包到 `web/vendor/editor`，随 Go 程序发布。每个项目按路径保留文档状态和滚动位置，切换时销毁当前视图。草稿沿用编辑器的文本结构，预览时转换为字符串，保存时按文件原有的换行格式写回。自动换行使用当前浏览器的 `vk-editor-wrap` 偏好。
 
 [`app.js`](../../web/app.js) 按当前路由取数。
 

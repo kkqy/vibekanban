@@ -21,7 +21,7 @@ export function websiteDrafts(drafts, root) {
   const prefix = root ? root + '/' : ''
   return Object.fromEntries([...drafts]
     .filter(([file]) => file.startsWith(prefix) && /\.(?:html?|css|m?js|json|svg|txt|xml|csv|tsv|webmanifest)$/i.test(file))
-    .map(([file, text]) => [file.slice(prefix.length), text]))
+    .map(([file, text]) => [file.slice(prefix.length), text.toString()]))
 }
 
 export function websitePath(file, root) {
