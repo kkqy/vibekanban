@@ -1,16 +1,19 @@
 import { icon } from './icons.js'
 import { markdown } from './detail.js'
 import { state, request, esc, empty, toast, actionLink } from './ui.js'
+import { setupWebsite, setupDivider } from './file-preview.js'
 
-const drafts = new Map()
 const workspaces = new Map()
 
 export function renderFiles(main) {
   const base = 'projects/' + state.project.id + '/'
   const existing = main.querySelector('.project-files')
   if (existing?.dataset.base === base) return
-  if (!workspaces.has(base)) workspaces.set(base, { expanded: new Set(), recent: [] })
+  if (!workspaces.has(base)) workspaces.set(base, {
+    expanded: new Set(), recent: [], drafts: new Map(), pages: [], sites: new Map(), views: new Map(),
+  })
   const files = workspaces.get(base)
+  const { drafts } = files
   const consoleView = state.style === 'b'
   main.innerHTML = `<div class="page-title wrap"><h1>项目文件</h1>
       <button class="btn compact" data-tree-toggle aria-expanded="true">${icon('dock',16)}<span>收起目录</span></button></div>
@@ -20,7 +23,16 @@ export function renderFiles(main) {
       </div><div class="file-tree"></div></aside>
       <section class="file-view">
         <div class="file-tabs" aria-label="最近打开的文件" hidden></div>
-        <div class="file-content">${empty('file', '选择文件', '从目录中打开文件，编辑文本或预览媒体。')}</div>
+        <div class="file-content">
+          <div class="file-bar" hidden></div>
+          <div class="file-body">
+            <div class="file-source">${empty('file', '选择文件', '从目录中打开网页、编辑文本或预览媒体。')}</div>
+            <div class="file-divider" role="separator" aria-label="调整分栏宽度" aria-orientation="vertical"
+              aria-valuemin="20" aria-valuemax="80" tabindex="0"></div>
+            <article class="file-markdown" aria-label="文档预览" hidden></article>
+            <section class="website" aria-label="网站预览" hidden></section>
+          </div>
+        </div>
       </section>
       ${state.style === 'd' ? `<div class="file-inspector"><h3>所在位置</h3><strong>${esc(state.project.name)}</strong>
         <code></code>${actionLink('board','查看任务','board','btn compact')}${actionLink('blueprints','查看蓝图','network','btn compact')}</div>` : ''}
@@ -28,7 +40,13 @@ export function renderFiles(main) {
   const panel = main.querySelector('.project-files')
   panel.dataset.base = base
   const tree = panel.querySelector('.file-tree')
-  const view = panel.querySelector('.file-content')
+  const bar = panel.querySelector('.file-content .file-bar')
+  const body = panel.querySelector('.file-body')
+  const source = body.querySelector('.file-source')
+  const documentView = body.querySelector('.file-markdown')
+  const webView = body.querySelector('.website')
+  const website = setupWebsite(panel, base, files, openFile)
+  setupDivider(body, files)
   const tabs = panel.querySelector('.file-tabs')
   const toggle = main.querySelector('[data-tree-toggle]')
   toggle.onclick = () => {
@@ -50,11 +68,14 @@ export function renderFiles(main) {
         row.title = file
         const url = fileUrl(file)
         row.innerHTML = `${directory ? icon('right', 13) : ''}${icon(directory ? 'folder' : 'file', 16)}<span>${esc(name)}</span>`
-        container.append(row)
         if (directory) {
+          const header = document.createElement('div')
+          header.className = 'file-folder'
+          header.append(row, website.folderButton(file))
           const children = document.createElement('div')
+          children.className = 'tree-children'
           children.hidden = !files.expanded.has(file)
-          container.append(children)
+          container.append(header, children)
           row.setAttribute('aria-expanded', String(!children.hidden))
           if (!children.hidden) list(children, file)
           row.onclick = () => {
@@ -65,9 +86,10 @@ export function renderFiles(main) {
             if (!children.hidden && !children.hasChildNodes()) list(children, file)
           }
         } else {
+          container.append(row)
           row.className = 'file-leaf'
           row.dataset.url = url
-          row.classList.toggle('dirty', drafts.has(url))
+          row.classList.toggle('dirty', drafts.has(file))
           if (files.selected === file) row.setAttribute('aria-current', 'true')
           row.onclick = () => openFile(file)
         }
@@ -90,7 +112,7 @@ export function renderFiles(main) {
         const tab = document.createElement('button')
         tab.title = path
         tab.innerHTML = icon('file',14) + esc(path.split('/').at(-1))
-        tab.classList.toggle('dirty',drafts.has(fileUrl(path)))
+        tab.classList.toggle('dirty',drafts.has(path))
         if (path === file) tab.setAttribute('aria-current','true')
         tab.onclick = () => openFile(path)
         tabs.append(tab)
@@ -99,34 +121,39 @@ export function renderFiles(main) {
     const location = panel.querySelector('.file-inspector code')
     if (location) location.textContent = file
     const src = '/api/v1/' + base + 'media?path=' + encodeURIComponent(file)
-    view.innerHTML = `<div class="file-bar"><strong title="${esc(file)}">${esc(file)}</strong>
-      <a class="icon-btn" href="${esc(src)}&amp;download" download title="下载文件" aria-label="下载文件">${icon('download')}</a></div>
-      <div class="file-body"><span class="muted">正在打开…</span></div>`
-    const body = view.querySelector('.file-body')
-    const bar = view.querySelector('.file-bar')
+    bar.hidden = false
+    bar.innerHTML = `<strong title="${esc(file)}">${esc(file)}</strong>
+      <a class="icon-btn" href="${esc(src)}&amp;download" download title="下载文件" aria-label="下载文件">${icon('download')}</a>`
+    source.innerHTML = '<span class="muted">正在打开…</span>'
+    source.classList.remove('full-image')
+    body.dataset.mode = 'edit'
+    body.dataset.kind = ''
+    documentView.hidden = webView.hidden = true
     try {
       const { kind, text = '' } = await request(url)
+      if (files.selected !== file) return
+      const page = kind === 'text' && website.pageFor(file)
+      if (!page) website.hide()
       if (kind === 'text') {
         bar.insertAdjacentHTML('beforeend', `<small></small><button class="btn primary compact" title="保存 (Ctrl / ⌘ + S)">${icon('save', 15)}保存</button>`)
         const isDocument = /\.(md|markdown)$/i.test(file)
-        body.innerHTML = `<div class="file-editor">${consoleView ? '<pre class="line-numbers" aria-hidden="true"></pre>' : ''}
-          <textarea aria-label="文件内容" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>
-          ${isDocument ? '<article class="file-markdown" aria-label="文档预览"></article>' : ''}`
-        const editor = body.querySelector('textarea')
-        const lines = body.querySelector('.line-numbers')
-        const preview = body.querySelector('article')
+        source.innerHTML = `<div class="file-editor">${consoleView ? '<pre class="line-numbers" aria-hidden="true"></pre>' : ''}
+          <textarea aria-label="文件内容" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>`
+        const editor = source.querySelector('textarea')
+        const lines = source.querySelector('.line-numbers')
         const save = bar.querySelector('button')
         const status = bar.querySelector('small')
         let saved = text.replace(/\r\n?/g, '\n')
-        editor.value = drafts.get(url) ?? saved
+        editor.value = drafts.get(file) ?? saved
         if (lines) editor.onscroll = () => { lines.scrollTop = editor.scrollTop }
-        if (preview) {
+        if (isDocument || page) {
           const modes = document.createElement('div')
           modes.className = 'file-modes'
           modes.setAttribute('role', 'group')
-          modes.setAttribute('aria-label','文档视图')
+          modes.setAttribute('aria-label',page ? '网页视图' : '文档视图')
           bar.querySelector('a').before(modes)
-          for (const [mode, name] of [['edit','编辑'],['split','分栏'],['read','预览']]) {
+          const views = page ? [['read','预览'],['split','分栏'],['edit','源码']] : [['edit','编辑'],['split','分栏'],['read','预览']]
+          for (const [mode, name] of views) {
             const button = document.createElement('button')
             button.type = 'button'
             button.textContent = name
@@ -134,19 +161,25 @@ export function renderFiles(main) {
             button.onclick = () => {
               body.dataset.mode = mode
               for (const b of modes.children) b.setAttribute('aria-pressed', String(b === button))
-              if (mode !== 'edit') preview.innerHTML = markdown(editor.value)
+              files.views.set(file, mode)
+              webView.hidden = !page || mode === 'edit'
+              documentView.hidden = !isDocument || mode === 'edit'
+              if (!webView.hidden) website.show(page)
+              else if (page) website.hide()
+              if (!documentView.hidden) documentView.innerHTML = markdown(editor.value)
             }
             modes.append(button)
           }
-          const start = ['c','e'].includes(state.style) ? 'split' : 'edit'
+          const initial = page ? (page === file ? 'read' : 'split') : (['c','e'].includes(state.style) ? 'split' : 'edit')
+          const start = files.views.get(file) || initial
           modes.querySelector('[data-mode=' + start + ']').click()
         }
-        editor.oninput = () => {
+        function updateStatus() {
           const dirty = editor.value !== saved
-          if (dirty) drafts.set(url, editor.value)
-          else drafts.delete(url)
+          if (dirty) drafts.set(file, editor.value)
+          else drafts.delete(file)
           tree.querySelector(`[data-url="${CSS.escape(url)}"]`)?.classList.toggle('dirty', dirty)
-          tabs.querySelector('[aria-current]')?.classList.toggle('dirty', dirty)
+          if (files.selected === file) tabs.querySelector('[aria-current]')?.classList.toggle('dirty', dirty)
           status.textContent = dirty ? '未保存' : '已保存'
           status.classList.toggle('unsaved',dirty)
           save.disabled = !dirty
@@ -157,9 +190,13 @@ export function renderFiles(main) {
               lines.textContent = Array.from({length:count}, (_,i)=>i+1).join('\n')
             }
           }
-          if (preview && body.dataset.mode === 'split') preview.innerHTML = markdown(editor.value)
         }
-        editor.oninput()
+        updateStatus()
+        editor.oninput = () => {
+          updateStatus()
+          if (page) website.change(file)
+          if (isDocument && body.dataset.mode === 'split') documentView.innerHTML = markdown(editor.value)
+        }
         save.onclick = async () => {
           const value = editor.value
           save.disabled = true
@@ -167,12 +204,14 @@ export function renderFiles(main) {
           try {
             await request(url, 'PUT', { text: text.includes('\r\n') ? value.replaceAll('\n', '\r\n') : value })
             saved = value
+            updateStatus()
+            if (page) website.change(file, true)
             toast('已保存 ' + file)
           } catch (err) {
+            save.disabled = false
             toast(err.message, true)
           } finally {
             editor.readOnly = false
-            editor.oninput()
           }
         }
         editor.onkeydown = (e) => {
@@ -182,7 +221,7 @@ export function renderFiles(main) {
           }
         }
       } else if (kind === 'binary') {
-        body.innerHTML = empty('file', '无法预览此文件', '请下载后使用本地应用打开。')
+        source.innerHTML = empty('file', '无法预览此文件', '请下载后使用本地应用打开。')
       } else {
         const media = document.createElement(kind === 'image' ? 'img' : kind)
         body.dataset.kind = kind
@@ -191,18 +230,18 @@ export function renderFiles(main) {
           zoom.className = 'btn compact'
           zoom.textContent = '实际大小'
           zoom.onclick = () => {
-            zoom.textContent = body.classList.toggle('full-image') ? '适应窗口' : '实际大小'
+            zoom.textContent = source.classList.toggle('full-image') ? '适应窗口' : '实际大小'
           }
           bar.querySelector('a').before(zoom)
         }
         media.controls = true
         media.alt = file
-        media.onerror = () => { body.innerHTML = empty('file', '媒体加载失败', '请下载后使用本地应用打开。') }
+        media.onerror = () => { if (files.selected === file) source.innerHTML = empty('file', '媒体加载失败', '请下载后使用本地应用打开。') }
         media.src = src
-        body.replaceChildren(media)
+        source.replaceChildren(media)
       }
     } catch (err) {
-      body.textContent = err.message
+      if (files.selected === file) source.textContent = err.message
     }
   }
 

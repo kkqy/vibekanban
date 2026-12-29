@@ -18,16 +18,18 @@ import (
 var version = "dev"
 
 type config struct {
-	DataDir  string
-	Addr     string
-	User     string
-	Password string
+	DataDir       string
+	Addr          string
+	User          string
+	Password      string
+	PreviewDomain string
 }
 
 func readConfig() (config, error) {
 	var cfg config
 	cfg.Addr = cmp.Or(os.Getenv("VK_ADDR"), "127.0.0.1:8080")
 	cfg.User, cfg.Password = os.Getenv("VK_USERNAME"), os.Getenv("VK_PASSWORD")
+	cfg.PreviewDomain = os.Getenv("VK_PREVIEW_DOMAIN")
 	var err error
 	cfg.DataDir, err = filepath.Abs(cmp.Or(os.Getenv("VK_DATA_DIR"), "data"))
 	return cfg, err

@@ -79,7 +79,7 @@ func providerViews(b *board.Board) ([]bp.Values, error) {
 	return items, nil
 }
 
-func registerAPI(mux *http.ServeMux, b *board.Board) {
+func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	route := func(pattern string, status int, fn endpoint) {
 		method, path, _ := strings.Cut(pattern, " ")
 		mux.HandleFunc(method+" /api/v1"+path, func(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +151,9 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	})
 	route("PUT /projects/{projectId}/file", 200, body(func(r *http.Request, input struct{ Text *string }) (any, error) { return saveProjectText(b, r, input) }))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/media", func(w http.ResponseWriter, r *http.Request) { serveProjectMedia(b, w, r) })
+	route("POST /projects/{projectId}/web-preview", 200, body(func(r *http.Request, input webPreviewInput) (any, error) {
+		return previews.publish(b, r, input)
+	}))
 	route("GET /projects/{projectId}/board", 200, func(r *http.Request) (any, error) {
 		return b.Board(r.PathValue("projectId"), r.URL.Query().Get("includeArchived") == "true")
 	})

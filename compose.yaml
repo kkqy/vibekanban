@@ -20,5 +20,7 @@ services:
       # VK_USERNAME: "${VK_USERNAME}"
       # 远程访问密码。任一凭据为空时拒绝远程请求。
       # VK_PASSWORD: "${VK_PASSWORD}"
+      # 可选的远程网页预览域名，例如 preview.example.com。需将其泛子域名转发至本服务。
+      # VK_PREVIEW_DOMAIN: "${VK_PREVIEW_DOMAIN}"
       # 数据目录。如修改，需要调整上面的绑定挂载。
       # VK_DATA_DIR: "${VK_DATA_DIR:-/app/data}"

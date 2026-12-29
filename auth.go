@@ -11,8 +11,8 @@ import (
 	"sync"
 )
 
-// 只有直接访问本机回环地址才能免登录。代理转发的请求走远程鉴权，不信任客户端声明的地址。
-func isLocal(r *http.Request) bool {
+// 看板和本机的网页预览都必须是回环直连。代理转发的请求走远程鉴权。
+func directLoopback(r *http.Request) bool {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil || !peer.Addr().IsLoopback() {
 		return false
@@ -21,6 +21,13 @@ func isLocal(r *http.Request) bool {
 		if r.Header.Get(h) != "" {
 			return false
 		}
+	}
+	return true
+}
+
+func isLocal(r *http.Request) bool {
+	if !directLoopback(r) {
+		return false
 	}
 	host, _, err := net.SplitHostPort(r.Host)
 	if err != nil {

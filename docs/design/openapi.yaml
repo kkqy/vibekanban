@@ -237,6 +237,113 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/files:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 列出项目中的一级目录和文件
+      operationId: listProjectFiles
+      parameters:
+        - {"name": "path", "in": "query", "description": "相对于项目的目录，留空时列出项目根目录", "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: 目录在前，同类按名称排序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [name, directory]
+                  properties:
+                    name: {"type": "string"}
+                    directory: {"type": "boolean"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/file:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"$ref": "#/components/parameters/projectFile"}
+    get:
+      summary: 获取文件类型和可编辑文本
+      operationId: readProjectFile
+      responses:
+        "200":
+          description: 多媒体内容另由 media 接口提供
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind]
+                properties:
+                  kind: {"type": "string", "enum": ["text", "image", "audio", "video", "binary"]}
+                  text: {"type": "string", "description": "仅文本文件提供，空文件可省略"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    put:
+      summary: 保存项目中已有的文本文件
+      operationId: saveProjectFile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+      responses:
+        "200": {"description": "已写入文件", "content": {"application/json": {"schema": {"type": "object"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/media:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"$ref": "#/components/parameters/projectFile"}
+    get:
+      summary: 读取媒体或下载原文件
+      operationId: getProjectMedia
+      parameters:
+        - {"name": "download", "in": "query", "allowEmptyValue": true, "description": "出现此参数时作为附件下载", "schema": {"type": "string"}}
+      responses:
+        "200": {"description": "媒体或附件", "content": {"*/*": {}}}
+        "206": {"description": "按 Range 返回部分内容", "content": {"*/*": {}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "404": {"description": "无法读取文件"}
+  /projects/{projectId}/web-preview:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    post:
+      summary: 打开静态网站或更新内存中的预览草稿
+      operationId: previewProjectWebsite
+      description: 以独立的主机名提供静态文件。地址在连续 30 分钟未使用、对应会话退出或服务重启后失效。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                root: {"type": "string", "description": "相对于项目的站点目录，默认为项目根目录"}
+                host: {"type": "string", "description": "更新时传上一次返回的主机名，首次打开时省略"}
+                drafts:
+                  type: object
+                  description: 键是相对于站点根目录的文件路径，值是未保存的文本。每次整体替换，省略即清空。
+                  additionalProperties: {"type": "string"}
+      responses:
+        "200":
+          description: 使用与看板相同的协议和返回的主机名访问静态网站。远程预览地址包含临时读取权限，请勿分享。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [host]
+                properties:
+                  host: {"type": "string", "description": "预览专用主机名，可能包含端口"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "422": {"$ref": "#/components/responses/Error"}
+        default: {"$ref": "#/components/responses/Error"}
   /projects/{projectId}/board:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}
@@ -985,6 +1092,7 @@ components:
     Forbidden: {"description": "未配置远程访问凭据或跨站写入受到限制。", "content": {"text/plain": {"schema": {"type": "string"}}}}
   parameters:
     projectId: {"in": "path", "name": "projectId", "required": true, "schema": {"type": "string"}}
+    projectFile: {"in": "query", "name": "path", "required": true, "description": "相对于项目目录的文件路径", "schema": {"type": "string"}}
     taskId: {"in": "path", "name": "taskId", "required": true, "schema": {"type": "integer"}}
     typeId: {"in": "path", "name": "typeId", "required": true, "schema": {"type": "string"}}
     operationId: {"in": "path", "name": "operationId", "required": true, "schema": {"type": "string"}}

@@ -15,6 +15,8 @@
 | 密钥 | `GET /settings/keys`，`PUT` 或 `DELETE /settings/keys/{name}` | 只显示名称、是否已保存和是否有同名环境变量。值只在写入请求中出现 |
 | 版本管理 | `POST /providers/{providerId}/versions`，`POST /providers/{providerId}/install` 或 `POST /providers/{providerId}/install/cancel` | 启动和取消操作返回 202。安装期间客户端页单独读取 `GET /providers` 更新进度和日志，结束后各页同步客户端状态 |
 | 项目和看板 | `GET /projects` → `GET /projects/{projectId}/board`，按需读 `/catalog` | 按返回顺序分列，标题区显示项目说明或路径及固定操作。卡片上的进度和请求数单独展示 |
+| 项目文件 | `GET /projects/{projectId}/files`、`GET / PUT /projects/{projectId}/file`、`GET /projects/{projectId}/media` | `path` 相对于项目目录。按需展开文件树，文本用 `text` 保存，媒体通过独立资源地址加载 |
+| 网页预览 | `POST /projects/{projectId}/web-preview` | 提交根目录、已有主机名和完整草稿，使用返回的 `host` 打开网站。预览不写入项目文件 |
 | 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。详情的 `results[]` 包含每条成果的输出和步骤链接，`sessions[]` 列出按名称关联的会话 |
 | 定义 | `GET /projects/{projectId}/catalog`，`POST /projects/{projectId}/types` 或 `/operations`，按定义 ID 更新 | `listenerCount` 统计匹配的生效入口。新增操作后立即刷新节点面板，定义本身不触发 |
 | 触发 | `POST /operations/{operationId}/trigger` → `GET /events/{eventId}` | 每次触发用独立事件页，按入口列出结果，点击进入该次执行 |
@@ -150,6 +152,7 @@
 | 页面 | 核心动作 | 空态与进行中 |
 | --- | --- | --- |
 | 项目和看板 | 切换项目、新建、编辑路径与说明、选默认代理。分列、清单或双栏浏览，拖动排序、归档筛选、恢复、删除 | 没有项目时引导登记目录。全部蓝图停用时可继续加卡。卡片在标题下各列执行进度、待回答数 |
+| 项目文件 | 左侧目录树，右侧编辑文本、查看媒体或预览网页。HTML 支持预览、分栏、源码。根目录按项目保存在当前浏览器 | 目录行和文件页签标记未保存的内容。远程预览未配置时保留源码编辑入口 |
 | 操作管理 | 选择项目或任务范围，增减参数、改名、复制到项目、固定按钮、恢复内置定义 | 无参数直接触发。有参数先填表。无监听显示「未关联有效蓝图」和「去编辑」，不显示已启动 |
 | 蓝图列表 | 启用、停用、改名、新建、进入编辑或运行 | 每行显示活跃执行数与版本情况。入口引用菜单随当前项目变化 |
 | 编辑画布 | 按需打开节点库、变量与节点属性，桌面端面板可浮动或停靠。可从引脚拖出搜索，拖入变量选择读取、赋值或具体属性 | 无效连线指向具体端点。草稿保留在当前标签页内存中，保存后根据返回的指针更新标识 |

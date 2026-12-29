@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>网页预览</title>
+<style>
+  html, body, iframe {display:block;margin:0;border:0;width:100%;height:100%}
+</style>
+<iframe title="预览页面"></iframe>
+<script>
+  // 这个页面与被预览的网站同源，能够更新样式表，项目文件和页面响应都保持原样。
+  const frame = document.querySelector('iframe')
+  const entry = new URL(location.hash.slice(1), location.origin)
+  if (entry.origin === location.origin) frame.src = entry
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data !== 'connect' || !event.ports.length) return
+    const channel = event.ports[0]
+    frame.onload = () => {
+      const doc = frame.contentDocument
+      if (!doc) return
+      const update = () => channel.postMessage(doc.location.href)
+      update()
+      doc.defaultView.addEventListener('hashchange', update)
+      doc.addEventListener('keydown', e => {
+        if (!e.defaultPrevented && e.key === 'Escape') channel.postMessage('escape')
+      })
+    }
+    frame.onload()
+    channel.onmessage = ({ data }) => {
+      const doc = frame.contentDocument
+      if (!doc) {
+        frame.src = entry
+        return
+      }
+      const sheets = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')]
+        .filter(link => new URL(link.href).origin === location.origin)
+      if (data !== 'css' || !sheets.length) {
+        doc.location.reload()
+        return
+      }
+      // 先载入新样式再移除旧样式，保留表单内容、交互和滚动位置。
+      for (const sheet of sheets) {
+        const next = sheet.cloneNode(true)
+        const url = new URL(sheet.href)
+        url.searchParams.set('_vk', Date.now())
+        next.href = url.href
+        next.onload = () => sheet.remove()
+        next.onerror = () => next.remove()
+        sheet.after(next)
+      }
+    }
+  })
+</script>
+</html>

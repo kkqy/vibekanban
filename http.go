@@ -81,7 +81,8 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		})
 	}
 
-	registerAPI(mux, b)
+	previews := newWebPreviews(cfg.PreviewDomain)
+	registerAPI(mux, b, previews)
 	api("GET /api/board", func(r *http.Request) (any, error) {
 		extensions, err := b.Extensions()
 		if err != nil {
@@ -191,7 +192,7 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 	origin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请在看板页面内提交操作，不允许跨站写入。", http.StatusForbidden)
 	}))
-	return origin.Handler(authenticate(cfg, mux))
+	return previews.handler(origin.Handler(authenticate(cfg, mux)))
 }
 
 func taskID(r *http.Request) int64 {
