@@ -51,7 +51,8 @@ export function navigation(online) {
   }
   const edit = `<button class="nav-item" data-do="project-edit" aria-label="项目设置" title="项目设置">${icon('settings')}<span>项目设置</span></button>`
   const functions = S.project ? `<nav class="project-links" aria-label="${esc(S.project.name)}的功能">${features.map(link).join('')}${edit}</nav>` : ''
-  const global = `<nav class="system-links" aria-label="全局管理">${system.map(link).join('')}</nav>`
+  const help = button('node-help','<span>帮助</span>','book','nav-item','aria-label="帮助" title="帮助 · 节点手册" aria-haspopup="dialog"')
+  const global = `<nav class="system-links" aria-label="全局管理">${system.map(link).join('')}${help}</nav>`
   const statusControl = `<button class="nav-capacity" id="connection" data-do="system" title="${status}，查看运行状态" aria-label="${status}，查看运行状态">
     <span class="status-dot${online ? ' online' : ''}"></span>${icon('activity',16)}
     <span>代理</span><b>${S.data.activeAgents ?? 0} / ${S.data.concurrency ?? 0}</b></button>`
@@ -122,17 +123,18 @@ export function findFeature() {
   const items = [...(S.project ? features : []), ['projects','全部项目','grid'], ...system, ['monitor','运行监控','activity']]
   showModal('查找功能', `<div class="modal-body feature-finder">
     <input type="search" placeholder="输入功能名称" aria-label="查找功能" autofocus>
-    <div>${items.map(([key,name,glyph])=> actionLink(key,name,glyph,'feature-link')).join('')}</div>
+    <div>${items.map(([key,name,glyph])=> actionLink(key,name,glyph,'feature-link')).join('')}
+      ${button('node-help','帮助 · 节点手册','book','feature-link')}</div>
     <p hidden>没有匹配的功能</p>
   </div>`)
   const box = $('.feature-finder')
   const search = box.querySelector('input')
   search.oninput = () => {
-    for (const link of box.querySelectorAll('a')) link.hidden = !link.textContent.includes(search.value.trim())
-    box.querySelector('p').hidden = !!box.querySelector('a:not([hidden])')
+    for (const link of box.querySelectorAll('.feature-link')) link.hidden = !link.textContent.includes(search.value.trim())
+    box.querySelector('p').hidden = !!box.querySelector('.feature-link:not([hidden])')
   }
   search.onkeydown = e => {
-    if (e.key === 'Enter' && !e.isComposing) box.querySelector('a:not([hidden])')?.click()
+    if (e.key === 'Enter' && !e.isComposing) box.querySelector('.feature-link:not([hidden])')?.click()
   }
   box.onclick = e => { if (e.target.closest('a')) $('#modal').close() }
 }

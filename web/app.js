@@ -193,6 +193,7 @@ async function load(changes) {
     requests,
     blueprints,
     catalog,
+    catalogLoaded: !!base,
     cards: board.cards,
     recentRuns: recent?.items || [],
     nodes,
@@ -372,6 +373,10 @@ const actions = {
     navigateOrRefresh(page)
   },
   keys: keyboardHelp,
+  'node-help': async ({ id }) => {
+    const { showNodeHelp } = await import('./node-help.js')
+    await showNodeHelp(editor, id)
+  },
   system: () => systemInfo(online),
   logout: async () => {
     await request('auth/logout', 'POST')

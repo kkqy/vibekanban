@@ -113,6 +113,7 @@ function structure(s) {
         ${s.readonly ? '' : '<p>双击空白处添加节点，双击节点编辑配置。拖出引脚可连接或添加匹配的节点。</p><p>按住 Shift 拖动框选，按 Delete 删除所选内容。</p>'}
         <div><i class="pin exec"></i> 箭头决定执行顺序</div>
         <div><i class="pin"></i> 彩色引脚传递数据，方形表示数组</div>
+        ${button('node-help', '查看节点手册', 'book', 'text-btn', 'aria-haspopup="dialog"')}
       </div>
       <div id="blank-graph" hidden>${icon('workflow', 38)}<h2>${s.readonly ? '没有可显示的节点' : '从一个事件开始'}</h2>
        ${s.readonly ? '' : '<p>打开节点库，或双击空白处添加节点。</p>' + button('add', '添加节点', 'plus', 'btn primary')}</div>

@@ -1,4 +1,4 @@
-// Package design 提供程序与联调测试共用的数据库结构和蓝图模板。
+// Package design 提供程序与联调测试共用的数据库结构、蓝图模板和节点手册。
 package design
 
 import "embed"
@@ -16,3 +16,6 @@ var Schema = baseSchema + "\n" + SessionSchema + "\n" + AutomationSchema
 
 //go:embed examples/*.json
 var Examples embed.FS
+
+//go:embed node-help/*.json
+var NodeHelp embed.FS

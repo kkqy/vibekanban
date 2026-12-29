@@ -179,22 +179,44 @@ var nodeNames = func() map[string]string {
 }()
 
 func Library() []Descriptor {
+	// 为依赖蓝图或项目的节点提供完整的示例引脚。示例不会写入菜单预设。
+	graph := Graph{Variables: []Variable{{ID: "result", Name: "结果", Type: "text"}}}
+	catalog := Catalog{Operations: []Operation{{
+		ID: "discuss", Name: "讨论需求", Target: "task",
+		Params: []Field{{ID: "question", Name: "问题", Type: "text", Rule: Values{"default": ""}}},
+	}}}
 	list := make([]Descriptor, 0, len(nodeNames))
 	for _, group := range nodeGroups {
 		for _, node := range group.entries {
-			// 通用引脚示例不依赖当前蓝图，实际引脚由项目的类型、操作和变量决定。
 			config := Values{
-				"type": "text", "of": "task", "path": []string{"title"}, "itemType": "task",
+				"type": "text", "itemType": "task",
 				"count": 2, "keyType": "enum:status",
 			}
 			maps.Copy(config, node.preset)
 			switch node.kind {
-			case "math", "between", "random":
+			case "event.task":
+				config["event"] = "task.edited"
+			case "event.operation", "operation.emit":
+				config["operationId"] = "discuss"
+			case "variable.get", "variable.set":
+				config["variableId"] = "result"
+			case "ui.input":
+				config["fields"] = []Field{{ID: "reply", Name: "回答", Type: "text"}}
+			case "field", "array.sort", "array.project":
+				config["of"], config["path"] = "task", []string{"title"}
+			case "array.find", "array.filter":
+				config["path"] = []string{"status"}
+			case "convert":
+				config["of"] = "int"
+			case "math", "between":
 				config["type"] = "decimal"
+			case "random":
+				config["type"] = "int"
 			case "struct.make":
 				config["type"] = "agent"
 			}
-			d, _ := Describe(Node{Kind: node.kind, Config: config}, Graph{}, Catalog{})
+			d, _ := Describe(Node{Kind: node.kind, Config: config}, graph, catalog)
+			d.Name = node.name
 			d.Menu = &Menu{Group: group.name, Style: group.style, Order: len(list), Open: group.open, Preset: node.preset}
 			list = append(list, d)
 		}

@@ -200,6 +200,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		return b.Trigger(r.PathValue("operationId"), v.TaskID, v.Args)
 	}))
 	route("GET /nodes", 200, func(r *http.Request) (any, error) { return bp.Library(), nil })
+	route("GET /nodes/help", 200, func(r *http.Request) (any, error) { return nodeHelp() })
 	route("POST /projects/{projectId}/verification-blueprint", 201, body(func(r *http.Request, v board.VerificationTemplate) (any, error) {
 		return b.CreateVerification(r.PathValue("projectId"), v)
 	}))

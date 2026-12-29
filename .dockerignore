@@ -9,6 +9,7 @@
 !docs/design/sessions.sql
 !docs/design/automation.sql
 !docs/design/examples/*.json
+!docs/design/node-help/*.json
 !web
 !web/**
 !docker-entrypoint.sh

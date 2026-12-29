@@ -1,0 +1,114 @@
+/* 节点手册沿用桌面配色，和画布的独立主题互不影响。 */
+dialog.node-help {
+  width: min(1020px, 95vw);
+  height: min(800px, 90dvh);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.node-help::backdrop { overflow: hidden; overscroll-behavior: contain }
+.node-help .modal-head { padding: 12px 20px }
+.node-help .modal-head h2 { display: flex; align-items: center; gap: 10px; font-size: 17px }
+.node-help .modal-head h2 svg { color: var(--primary) }
+.node-help .modal-head h2 span {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+  border-left: 1px solid var(--line);
+  padding-left: 11px;
+}
+.node-guide {
+  display: grid;
+  flex: 1;
+  grid-template-columns: clamp(250px, 29%, 295px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.guide-browser {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+.guide-browser search { display: grid; padding: 16px; gap: 10px; border-bottom: 1px solid var(--line) }
+.guide-browser .search { width: 100% }
+.guide-browser .search input[type=search] { padding-right: 10px }
+.guide-browser search > div { display: flex; align-items: center; gap: 12px; justify-content: space-between }
+.guide-browser select { width: auto; max-width: 68%; padding: 5px 10px; font-size: 13px }
+.guide-browser [role=status] { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+.guide-browser nav, .guide-reader { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
+.guide-browser nav { display: block; padding: 8px 10px 18px }
+.guide-browser nav h3 { color: var(--muted); font-size: 12px; font-weight: 550; margin: 16px 11px 5px }
+.guide-browser nav h3:first-child { margin-top: 5px }
+.guide-browser nav button {
+  width: 100%;
+  min-height: 39px;
+  display: flex;
+  gap: 10px;
+  text-align: left;
+  align-items: center;
+  padding: 7px 10px;
+  color: var(--second);
+  border-radius: var(--control-radius);
+}
+.guide-browser nav small { display: block; margin-top: 3px }
+.guide-browser nav button:hover { background: var(--hover); color: var(--ink) }
+.guide-browser nav [aria-current] { background: var(--mint); color: var(--primary); font-weight: 640 }
+.guide-browser nav [aria-current]::after { content: ''; margin-left: auto; width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor }
+.guide-symbol { display: inline-grid; place-items: center; flex: none; width: 21px; height: 21px; color: var(--primary) }
+.guide-symbol[data-category=event] { color: var(--red) }
+.guide-symbol[data-category=action] { color: var(--purple) }
+.guide-symbol:is([data-category=variable],[data-category=constant]) { color: var(--gold) }
+.guide-empty { display: grid; min-height: 100%; place-content: center; justify-items: center; gap: 10px; text-align: center }
+.guide-empty svg { color: var(--muted) }
+
+.guide-reader { padding: 26px clamp(20px, 3vw, 40px) 36px }
+.guide-back { display: none; margin: 0 0 14px }
+.has-previous .guide-back { display: inline-flex }
+.guide-reader header { display: flex; align-items: center; gap: 14px }
+.guide-reader .guide-symbol {
+  width: 50px;
+  height: 50px;
+  background: color-mix(in srgb, currentColor 10%, var(--paper));
+  border-radius: var(--radius);
+  font-size: 24px;
+}
+.guide-reader .guide-symbol svg { width: 25px; height: 25px }
+.guide-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-size: 13px }
+.guide-reader h3 { font-size: 22px; line-height: 1.45; margin-top: 3px }
+.guide-summary { color: var(--ink); font-size: 15px; margin-top: 14px }
+.guide-current { margin-top: 12px; color: var(--primary) }
+.guide-reader section { margin-top: 22px }
+.guide-reader h4 { font-size: 15px; margin: 0 0 8px }
+.guide-reader ul { padding-left: 1.35em; margin: 0; line-height: 1.8; color: var(--second) }
+.guide-reader li::marker { color: var(--primary) }
+.guide-reader li + li { margin-top: 5px }
+.guide-example { padding: 14px 17px; background: color-mix(in srgb, var(--mint) 66%, var(--paper)); border-radius: var(--radius) }
+.guide-example h4 { margin-bottom: 4px; color: var(--primary); font-size: 14px }
+.guide-ports dl { display: grid; grid-template-columns: 1fr; gap: 7px; font-size: 13px }
+.guide-ports dl > div, .guide-ports dd, .guide-related { display: flex; gap: 6px; align-items: center }
+.guide-ports dt { flex: none; margin-right: 6px }
+.guide-ports dd, .guide-related { flex-wrap: wrap }
+.guide-ports dd span { padding: 2px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--second) }
+.guide-ports table { width: 100%; font-size: 13px; margin-top: 12px; table-layout: fixed; border-collapse: collapse }
+.guide-ports :is(th, td) { text-align: left; padding: 7px 12px; font-weight: 450; border-bottom: 1px solid var(--line) }
+.guide-ports thead th { font-weight: 600; background: var(--soft); color: var(--second) }
+.guide-ports th:first-child { width: 39% }
+.guide-ports td { color: var(--muted) }
+.guide-related .btn { white-space: normal; text-align: left; max-width: 100% }
+
+/* 窄窗口中目录与正文分别占满可用宽度，返回目录时保留原搜索和滚动位置。 */
+@media (max-width: 720px) {
+  dialog.node-help { width: calc(100vw - 16px); max-width: none; height: 96dvh; max-height: 96dvh }
+  .node-help .modal-head { padding: 9px 16px }
+  .node-guide { grid-template-columns: minmax(0, 1fr) }
+  .node-guide:not(.reading) .guide-reader:has(.guide-empty[hidden]), .reading .guide-browser { display: none }
+  .node-guide:has(.guide-empty:not([hidden])) { grid-template-rows: auto minmax(0, 1fr) }
+  .guide-browser { border: 0 }
+  .guide-reader { padding: 12px 17px 24px }
+  .guide-reader h3 { font-size: 19px }
+  .reading .guide-back { display: inline-flex }
+  .guide-ports :is(th, td) { padding: 7px }
+  .guide-browser nav button { min-height: 44px }
+}

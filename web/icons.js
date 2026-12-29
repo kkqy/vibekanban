@@ -73,6 +73,7 @@ const paths = {
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',
   grid: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>',
+  book: '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14"/>',
   paste: '<rect x="8" y="3" width="8" height="4" rx="1.5"/><path d="M8 5H5v16h14V5h-3m-7 7h6m-6 4h4"/>',
   undo: '<path d="M8 4 3 9l5 5M3 9h12a5 5 0 0 1 0 10h-3"/>',
   redo: '<path d="m16 4 5 5-5 5m5-5H9a5 5 0 0 0 0 10h3"/>',

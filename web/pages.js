@@ -248,7 +248,8 @@ export function keyboardHelp() {
   ]
   showModal(
     '键盘快捷键',
-    `<div class="modal-body shortcuts-list">${keys.map(([text, key]) => `<div class="row spread"><span>${text}</span><kbd>${key}</kbd></div>`).join('')}</div>`,
+    `<div class="modal-body shortcuts-list">${keys.map(([text, key]) => `<div class="row spread"><span>${text}</span><kbd>${key}</kbd></div>`).join('')}</div>
+    <footer>${button('node-help', '蓝图节点手册', 'book', 'text-btn')}</footer>`,
     'small'
   )
 }

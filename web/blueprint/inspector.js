@@ -206,6 +206,7 @@ export function inspect(s) {
  ${editable ? iconButton('copy-nodes', '复制节点', 'copy') + iconButton('delete-nodes', '删除节点', 'trash') : ''}</div>
  ${composite ? button('enter', '进入组合', 'right', 'btn compact') + (editable ? button('boundary', '管理外部引脚', 'network', 'btn compact') + button('unfold', '在原位置展开', 'layers', 'btn compact') : '') : ''}
  ${!composite && editable ? button('configure', '配置节点', 'settings', 'btn compact') : ''}
+ ${button('node-help', '节点说明', 'book', 'btn compact', `data-id="${esc(n.id)}" aria-haspopup="dialog"`)}
  ${editable && n.ports.some((p) => expandable(n, p)) ? button('expand-fields', '展开字段', 'expand', 'btn compact') : ''}
  ${n.kind === 'constant' ? jsonPanel('常量值', n.config.value, true) : ''}
  ${n.kind === 'agent.call' && !s.readonly ? '<small>每次调用都从新对话开始。要在下一轮保留上下文，请将会话输出连接到「继续会话」。</small>' + editorCapabilities(s, n) : ''}

@@ -514,6 +514,18 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /nodes/help:
+    get:
+      summary: 查询蓝图节点手册
+      description: 按节点库顺序列出每种节点，末尾附加画布组合。引脚来自通用示例，实际引脚随项目和配置变化。客户端按名称、标识、引脚、关键词及正文检索。
+      operationId: listNodeHelp
+      responses:
+        "200":
+          description: 节点文档列表
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/NodeHelp"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /projects/{projectId}/verification-blueprint:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}
@@ -1906,6 +1918,22 @@ components:
         kind: {"type": "string", "enum": ["exec", "data"]}
         type: {"type": "string"}
         rule: {"$ref": "#/components/schemas/Rule"}
+      additionalProperties: false
+    NodeHelp:
+      type: object
+      required: ["kind", "name", "group", "category", "ports", "summary", "usage", "example", "keywords", "related"]
+      properties:
+        kind: {"type": "string"}
+        name: {"type": "string"}
+        group: {"type": "string"}
+        category: {"type": "string", "enum": ["event", "action", "function", "constant", "variable", "composite"]}
+        ports: {"type": "array", "items": {"$ref": "#/components/schemas/Port"}, "description": "示例引脚，组合节点的引脚由其成员决定"}
+        summary: {"type": "string"}
+        usage: {"type": "array", "items": {"type": "string"}}
+        example: {"type": "string"}
+        notes: {"type": "array", "items": {"type": "string"}}
+        keywords: {"type": "array", "items": {"type": "string"}}
+        related: {"type": "array", "items": {"type": "string"}, "description": "相关节点的 kind"}
       additionalProperties: false
     NodeDescriptor:
       type: object
