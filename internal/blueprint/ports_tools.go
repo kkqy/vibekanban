@@ -14,38 +14,44 @@ func (p *portBuilder) agent(c Catalog) error {
 	case "agent.default", "agent.profile":
 		p.value("agent")
 	case "session.agent":
-		p.input("session", "会话", "session")
+		p.input("session", "会话", "session").Required = true
 		p.value("agent")
 	case "agent.call", "session.continue":
 		p.standardAction()
 		if n.Kind == "agent.call" {
-			p.inputDefault("agent", "代理", "agent", Values{"resolve": "projectAgent"})
-			p.input("model", "模型", "text")
+			p.inputDefault("agent", "代理", "agent", Values{"resolve": "projectAgent"}).Required = true
+			p.input("model", "模型", "text").Advanced = true
 		} else {
-			p.input("session", "会话", "session")
+			p.input("session", "会话", "session").Required = true
 		}
 		p.input("prompt", "提示词", "text")
 		if n.Kind == "agent.call" {
-			p.input("mcpIds", "MCP 服务", "text[]")
-			p.input("skillIds", "技能", "text[]")
-			p.input("directory", "工作目录", "text")
+			p.input("mcpIds", "MCP 服务", "text[]").Advanced = true
+			p.input("skillIds", "技能", "text[]").Advanced = true
+			p.input("directory", "工作目录", "text").Advanced = true
 		}
-		p.input("timeout", "超时秒数", "int")
+		p.input("timeout", "超时秒数", "int").Advanced = true
 		for _, f := range n.Fields("args") {
 			p.param(f)
 		}
 		p.output("session", "会话", "session")
-		for _, f := range n.Fields("outputs") {
+		outputs := n.Fields("outputs")
+		for _, f := range outputs {
 			if c.HasSession(f.Type) {
 				return fmt.Errorf("请使用节点的会话输出，回复字段不能生成会话")
 			}
 			p.output(f.ID, f.Name, f.Type)
 		}
-		p.output("raw", "原始回复", "text")
+		if len(outputs) == 0 {
+			p.output("raw", "回复正文", "text")
+		} else {
+			p.output("raw", "结果 JSON", "text")
+		}
 	case "mcp.call":
 		p.standardAction()
 		in, _ := n.Config["inputSchema"].(Values)
 		properties, _ := in["properties"].(Values)
+		required := Decode[[]string](in["required"])
 		bindings := Decode[map[string]string](n.Config["inputTypes"])
 		for _, key := range slices.Sorted(maps.Keys(properties)) {
 			prop, _ := properties[key].(Values)
@@ -54,7 +60,7 @@ func (p *portBuilder) agent(c Catalog) error {
 			if typ == "text" && prop["type"] != "string" {
 				name += "（JSON）"
 			}
-			p.input(key, name, typ)
+			p.input(key, name, typ).Required = slices.Contains(required, key)
 		}
 		out, _ := n.Config["outputSchema"].(Values)
 		outputType := cmp.Or(n.Str("outputType"), toolType(out))
@@ -145,7 +151,7 @@ func (p *portBuilder) interaction() error {
 				p.output(f.ID, f.Name, f.Type)
 			}
 		} else {
-			p.input("items", "候选项", item+"[]")
+			p.input("items", "候选项", item+"[]").Required = true
 			if n.Kind == "ui.choose.multiple" {
 				item += "[]"
 			}

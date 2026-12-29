@@ -68,12 +68,8 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 		Default: func(t string, v any) (any, error) { return resolveDefault(b.db, p, t, v) },
 		Read: func(n bp.Node, in object) (any, error) {
 			switch n.Kind {
-			case "project.name":
-				return p.Name, nil
-			case "project.path":
-				return p.Path, nil
-			case "project.description":
-				return p.Description, nil
+			case "project.info":
+				return object{"name": p.Name, "path": p.Path, "description": p.Description}, nil
 			case "variable.get", "variable.getField":
 				v, _ := w.plan.Graph.Variable(n.Str("variableId"))
 				var value any

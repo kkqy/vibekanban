@@ -199,8 +199,14 @@ func registerBlueprints(b *board.Board, route routeFunc) {
 	route("POST /operations/{operationId}/trigger", 202, body(func(r *http.Request, v board.TriggerInput) (any, error) {
 		return b.Trigger(r.PathValue("operationId"), v)
 	}))
-	route("GET /nodes", 200, func(r *http.Request) (any, error) { return bp.Library(), nil })
-	route("GET /nodes/help", 200, func(r *http.Request) (any, error) { return nodeHelp() })
+	route("GET /nodes", 200, func(r *http.Request) (any, error) {
+		catalog, err := nodeCatalog()
+		return catalog.nodes, err
+	})
+	route("GET /nodes/help", 200, func(r *http.Request) (any, error) {
+		catalog, err := nodeCatalog()
+		return catalog.help, err
+	})
 	route("POST /projects/{projectId}/verification-blueprint", 201, body(func(r *http.Request, v board.VerificationTemplate) (any, error) {
 		return b.CreateVerification(r.PathValue("projectId"), v)
 	}))

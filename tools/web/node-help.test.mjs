@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
-const { nodeIndex, findNodes, article } = await import('../../web/node-help.js')
+const { findNodes } = await import('../../web/node-search.js')
+const { nodeIndex, article } = await import('../../web/node-help.js')
 const { taskEvents, documentEvents } = await import('../../web/ui.js')
 const docs = Object.assign({}, ...['workflows', 'control', 'documents', 'transforms'].map(file =>
   JSON.parse(readFileSync(new URL(`../../docs/design/node-help/${file}.json`, import.meta.url), 'utf8'))))
@@ -73,6 +74,7 @@ test('画布查询匹配实际名称和展开属性，所选节点以当前引�
   assert.equal(findNodes(index, '设置本次审核.合格')[0].kind, 'variable.setField')
   assert.equal(findNodes(index, '读取本次审核.合格')[0].kind, 'variable.getField')
   assert.equal(findNodes(index, '审核意见.合格')[0].kind, 'field')
+  assert.equal(findNodes(index, '审核意见合格')[0].kind, 'field')
   const [match] = findNodes(index, '需求<复核> 审查<结论> 审核意见')
   assert.equal(match.kind, 'agent.call')
   const html = article(match, index, context.catalog)

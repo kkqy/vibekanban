@@ -40,7 +40,7 @@ export function templateEditor(el, kind, c) {
     el.append(outputs)
     el.insertAdjacentHTML(
       'beforeend',
-      '<p class="hint">代理会自行判断并执行，遇到阻碍时从失败出口返回原因。无需在提示词里指定回复格式。未设置具名输出时，可直接使用「原始回复」。</p>'
+      '<p class="hint">代理受阻时从失败出口返回原因。无需在提示词里指定回复格式。未设置具名输出时读取「回复正文」，设置后可单独使用各个输出或读取完整的「结果 JSON」。</p>'
     )
   }
   el.read = () => ({
@@ -84,8 +84,8 @@ function promptEditor(c, args, text = false) {
       template,
       'rows="6" placeholder="输入文本，在下方插入参数或字段"',
       text
-        ? '从下方选择具名输入或字段，运行时会自动替换成实际内容。'
-        : '只会发送显式插入的内容。提示词引脚传入完整文本时优先使用连线。'
+        ? '运行时只读取已插入模板的具名输入或字段。'
+        : '先用「提示词」连线传入的文本，未收到值时用引脚默认值。两者都没提供时才读取模板中引用的输入。'
     ) + select('symbol', '插入输入或字段', '')
   const box = el.querySelector('textarea')
   const pick = el.querySelector('select')

@@ -47,6 +47,8 @@ export function boundaries(g, layout, c) {
       const merged = prev && byID(ports, prev.id)
       if (merged) {
         merged.targets.push(target)
+        if (pin.required) merged.required = true
+        if (!pin.advanced) delete merged.advanced
         continue
       }
       ports.push({

@@ -492,7 +492,7 @@ export function ruleEditor(type, rule = { optional: true }, label = '输入规�
   el.innerHTML = select(
     'rule',
     label,
-    option('optional', '允许省略', rule.optional ? 'optional' : 'default') +
+    option('optional', opts.noDefaultLabel || '不设置默认值', rule.optional ? 'optional' : 'default') +
       option('default', '设置默认值', rule.optional ? 'optional' : 'default')
   )
   const sel = el.querySelector('select')

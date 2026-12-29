@@ -9,6 +9,7 @@ import {
 import { properties, source, pair, setRule, mergeInputs, realIDs, same, portAt } from './document.js'
 import { changeEventDefinition, options } from './options.js'
 import { nodeConfig } from './node-config.js'
+import { inputFallback } from './cards.js'
 
 const place = (form, sel, node) => form.querySelector(sel).replaceChildren(node)
 
@@ -61,11 +62,10 @@ export function callAgent(s, id) {
 }
 
 export function ruleForm(s, id, port, mode) {
-  const node = byID(s.g.nodes, id)
-  const path = node?.config?.path
-  const target = node?.kind === 'variable.setField' && port.id === 'value' ? path.at(-1) : port.id
+  const node = s.view.nodes.get(id)
+  const target = node.kind === 'variable.setField' && port.id === 'value' ? node.config.path.at(-1) : port.id
   const ext = ['mcpIds', 'skillIds'].includes(target) && port.type === 'text[]' ? target.slice(0, -3) : ''
-  const inherit = ext && node?.kind === 'agent.call'
+  const inherit = ext && node.kind === 'agent.call'
   const form = modalForm(
     '设置输入「' + port.name + '」（' + typeName(port.type) + '）',
     '<div class="slot"></div>' +
@@ -74,9 +74,11 @@ export function ruleForm(s, id, port, mode) {
     () => s.change((g) => setRule(g, pair(id, port), rule.read()), [id])
   )
   // 点击节点上的加号直接填值。从检查面板打开时仍展示原有规则。
-  const rule = ruleEditor(port.type, mode === 'default' ? {} : port.rule, '未收到连线值时', {
+  const rule = ruleEditor(port.type, mode === 'default' ? {} : port.rule, '未收到值时', {
+    noDefaultLabel: inputFallback(node, port, s.layout) ||
+      (port.required ? '不设置默认值（运行时需要值）' : '不设置默认值（可省略）'),
     extension: ext,
-    reference: node?.kind.startsWith('document.') ? port.id : undefined,
+    reference: node.kind.startsWith('document.') ? port.id : undefined,
     multiline: port.type === 'text' && !['model', 'name', 'title', 'path'].includes(port.id),
   })
   if (inherit) {
@@ -84,7 +86,7 @@ export function ruleForm(s, id, port, mode) {
     options[0].textContent = '继承代理配置'
     options[1].textContent = '单独指定列表'
   }
-  if (node?.kind === 'agent.call' && port.id === 'model') {
+  if (node.kind === 'agent.call' && port.id === 'model') {
     const agent = callAgent(s, id)
     const options = rule.querySelector('select').options
     options[0].textContent = '继承代理主模型'
@@ -326,7 +328,9 @@ export function boundaryForm(s, id) {
     panel.innerHTML =
       input('common', '合并后的名称', pins[0].name, 'required') +
       select('origin', '共用来源', choices + option('null', '不连接外部来源'))
-    rule = ruleEditor(pins[0].type, pins[0].rule, '统一输入规则')
+    rule = ruleEditor(pins[0].type, pins[0].rule, '统一输入规则', {
+      noDefaultLabel: pins.some((p) => p.required) ? '不设置默认值（运行时需要值）' : '不设置默认值',
+    })
     panel.append(rule)
   }
 }

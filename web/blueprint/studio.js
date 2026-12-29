@@ -358,6 +358,7 @@ export async function openStudio(root, page, id, tab, data) {
     ids: [],
     issues: [],
     inside: null,
+    expandedPins: new Set(),
     undo: [],
     redo: [],
     saved: snap(g),
@@ -582,6 +583,12 @@ export async function openStudio(root, page, id, tab, data) {
       const index = $('#node-index')
       index.hidden = !index.hidden
       $('[data-do=toggle-index]').setAttribute('aria-pressed', !index.hidden)
+    },
+    'toggle-pins': ({ id }) => {
+      if (s.expandedPins.has(id)) s.expandedPins.delete(id)
+      else s.expandedPins.add(id)
+      s.canvas.draw()
+      s.canvas.revealNode(id)
     },
     fullscreen,
     multi: () => {

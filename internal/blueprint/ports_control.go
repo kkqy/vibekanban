@@ -17,20 +17,20 @@ func (p *portBuilder) control(c Catalog) error {
 		if op, ok := strings.CutPrefix(n.Kind, "compare."); ok && !validComparison(typ, op) {
 			return fmt.Errorf("请选择文本、整数或小数")
 		}
-		p.input("left", "左值", typ)
-		p.input("right", "右值", typ)
+		p.input("left", "左值", typ).Required = true
+		p.input("right", "右值", typ).Required = true
 		p.value("bool")
 	case "not":
-		p.input("value", "输入", "bool")
+		p.input("value", "输入", "bool").Required = true
 		p.value("bool")
 	case "provided", "empty":
 		if n.Kind == "empty" && typ != "text" && !strings.HasSuffix(typ, "[]") {
 			return fmt.Errorf("请选择文本或数组")
 		}
-		p.input("value", "输入", typ)
+		p.input("value", "输入", typ).Required = n.Kind == "empty"
 		p.value("bool")
 	case "select":
-		p.input("condition", "条件", "bool")
+		p.input("condition", "条件", "bool").Required = true
 		p.input("yes", "为真时", typ)
 		p.input("no", "为假时", typ)
 		p.value(typ)
@@ -42,7 +42,8 @@ func (p *portBuilder) control(c Catalog) error {
 			p.action()
 			p.failure = "失败"
 		}
-		p.input("key", "匹配值", n.Str("keyType"))
+		keyType := n.Str("keyType")
+		p.input("key", "匹配值", keyType).Required = !actionNode
 		cases, err := n.Cases(c)
 		if err != nil {
 			return err
@@ -54,10 +55,17 @@ func (p *portBuilder) control(c Catalog) error {
 				p.input("case."+m.ID, m.Name, typ)
 			}
 		}
+		enum := strings.HasPrefix(keyType, "enum:")
 		if actionNode {
-			p.exec("out", "other", "其他")
+			name := "其他"
+			if enum {
+				name = "未提供"
+			}
+			p.exec("out", "other", name)
 		} else {
-			p.input("other", "其他", typ)
+			if !enum {
+				p.input("other", "其他", typ)
+			}
 			p.value(typ)
 		}
 	case "branch":
@@ -66,7 +74,7 @@ func (p *portBuilder) control(c Catalog) error {
 		}
 		p.action()
 		p.failure = "失败"
-		p.input("condition", "条件", "bool")
+		p.input("condition", "条件", "bool").Required = true
 		p.exec("out", "yes", "真")
 		p.exec("out", "no", "假")
 	case "fork":
@@ -92,25 +100,27 @@ func (p *portBuilder) control(c Catalog) error {
 	case "while", "for":
 		p.action()
 		p.failure = "失败"
+		index := "当前序号"
 		if n.Kind == "while" {
-			p.input("condition", "继续条件", "bool")
+			p.input("condition", "继续条件", "bool").Required = true
 		} else {
-			p.inputDefault("start", "起始值", "int", float64(0))
-			p.input("end", "结束值（含）", "int")
-			p.inputDefault("step", "步长", "int", float64(1))
+			index = "当前值"
+			p.inputDefault("start", "起始值", "int", float64(0)).Required = true
+			p.input("end", "结束值（含）", "int").Required = true
+			p.inputDefault("step", "步长", "int", float64(1)).Required = true
 		}
 		p.exec("out", "body", "循环体")
 		p.exec("out", "done", "循环结束")
-		p.output("index", "当前序号", "int")
+		p.output("index", index, "int")
 	case "break", "continue":
 		p.action()
 	case "delay", "wait":
 		p.standardAction()
 		if n.Kind == "wait" {
-			p.input("condition", "条件", "bool")
-			p.inputDefault("interval", "检查间隔（秒）", "decimal", float64(1))
+			p.input("condition", "条件", "bool").Required = true
+			p.inputDefault("interval", "检查间隔（秒）", "decimal", float64(1)).Required = true
 		} else {
-			p.inputDefault("seconds", "延时（秒）", "decimal", float64(1))
+			p.inputDefault("seconds", "延时（秒）", "decimal", float64(1)).Required = true
 		}
 	case "once":
 		p.action()
@@ -134,7 +144,7 @@ func (p *portBuilder) control(c Catalog) error {
 		item := n.Str("itemType")
 		p.action()
 		p.failure = "失败"
-		p.input("items", "数组", item+"[]")
+		p.input("items", "数组", item+"[]").Required = true
 		p.exec("out", "body", "逐项执行")
 		p.exec("out", "done", "遍历完成")
 		p.output("item", "当前项", item)

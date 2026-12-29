@@ -86,12 +86,21 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 		out := Values{}
 		n := p.Nodes[key]
 		var chosen string
-		// 选择节点只读取命中的一路，未走到的文件读取或其他计算不应影响当前路径。
+		// 先读取决定后续取值的引脚，跳过本次不需要的连线和默认值。
 		for _, pin := range p.Layout[key].Ports {
 			if pin.Kind != "data" || pin.Direction != "in" {
 				continue
 			}
 			switch n.Kind {
+			case "and", "or":
+				if pin.ID == "right" && (out["left"] == nil || n.shortCircuits(out["left"])) {
+					continue
+				}
+			case "agent.call", "session.continue", "text.format":
+				used, arg := p.templateArgs[Endpoint{key, pin.ID}]
+				if arg && (!used || n.IsAgentCall() && out["prompt"] != nil) {
+					continue
+				}
 			case "select":
 				if pin.ID != "condition" && ((pin.ID == "yes") != (out["condition"] == true) || out["condition"] == nil) {
 					continue
@@ -144,11 +153,15 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 	return result, diag
 }
 
+func (n Node) shortCircuits(left any) bool {
+	return n.Kind == "and" && left == false || n.Kind == "or" && left == true
+}
+
 func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
-	required := func(keys ...string) error {
-		for _, key := range keys {
-			if in[key] == nil {
-				return fmt.Errorf("缺少输入 %s", key)
+	required := func() error {
+		for _, pin := range p.Layout[n.ID].Ports {
+			if pin.Required && in[pin.ID] == nil {
+				return fmt.Errorf("缺少输入「%s」", pin.Name)
 			}
 		}
 		return nil
@@ -158,21 +171,20 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 		return ReadPath(in["value"], n.Path()), nil
 	case "struct.make":
 		return in, nil
-	case "equals", "compare.ne", "compare.lt", "compare.le", "compare.gt", "compare.ge", "and", "or":
-		if err := required("left", "right"); err != nil {
+	case "and", "or":
+		if n.shortCircuits(in["left"]) {
+			return in["left"], nil
+		}
+		return in["right"], required()
+	case "equals", "compare.ne", "compare.lt", "compare.le", "compare.gt", "compare.ge":
+		if err := required(); err != nil {
 			return nil, err
 		}
-		l, r := in["left"], in["right"]
-		switch n.Kind {
-		case "equals":
-			return matches("eq", l, r), nil
-		case "and":
-			return l == true && r == true, nil
-		case "or":
-			return l == true || r == true, nil
-		default:
-			return matches(strings.TrimPrefix(n.Kind, "compare."), l, r), nil
+		op := strings.TrimPrefix(n.Kind, "compare.")
+		if n.Kind == "equals" {
+			op = "eq"
 		}
+		return matches(op, in["left"], in["right"]), nil
 	case "provided":
 		return in["value"] != nil, nil
 	case "empty":
@@ -184,7 +196,7 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 		}
 		return nil, fmt.Errorf("未提供待检查的文本或数组")
 	case "select":
-		if err := required("condition"); err != nil {
+		if err := required(); err != nil {
 			return nil, err
 		}
 		if in["condition"] == true {
@@ -192,7 +204,7 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 		}
 		return in["no"], nil
 	case "pick":
-		if err := required("key"); err != nil {
+		if err := required(); err != nil {
 			return nil, err
 		}
 		return in[n.Choice(p.Catalog, in["key"])], nil
@@ -202,12 +214,12 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 		}
 		return nil, nil
 	case "not":
-		if err := required("value"); err != nil {
+		if err := required(); err != nil {
 			return nil, err
 		}
 		return in["value"] == false, nil
 	case "convert":
-		if err := required("value"); err != nil {
+		if err := required(); err != nil {
 			return nil, err
 		}
 		s := Render(in["value"])

@@ -34,8 +34,9 @@ func TestNodeHelpCoversLibrary(t *testing.T) {
 		}
 	}
 
-	entries := request[[]nodeHelpEntry](newAPIClient(t), "GET", "nodes/help", nil, 200)
-	library := bp.Library()
+	client := newAPIClient(t)
+	entries := request[[]nodeHelpEntry](client, "GET", "nodes/help", nil, 200)
+	library := request[[]bp.Descriptor](client, "GET", "nodes", nil, 200)
 	if len(entries) != len(library)+1 || entries[len(library)].Kind != "composite" {
 		t.Fatal("节点手册应包含整个节点库及组合节点")
 	}
@@ -43,6 +44,9 @@ func TestNodeHelpCoversLibrary(t *testing.T) {
 		e := entries[d.Menu.Order]
 		if e.Kind != d.Kind || e.Group != d.Menu.Group || e.Name != d.Name || len(e.Ports) == 0 {
 			t.Errorf("%s 缺少对应的节点信息或示例引脚", d.Kind)
+		}
+		if !slices.Equal(d.Menu.Keywords, e.Keywords) {
+			t.Errorf("%s 的节点搜索词与手册不一致", d.Kind)
 		}
 	}
 	for _, e := range entries {

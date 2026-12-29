@@ -42,7 +42,7 @@ func TestAgentCorrectionKeepsCallAndValidatesBusinessOutputs(t *testing.T) {
 	const good = `{"complete":true,"report":"已实现"}`
 	next.respond(`{"status":"completed","reason":"","summary":"沿用项目现有的导出范围","outputs":` + good + `}`)
 	waitRun(t, b, id, "completed")
-	step := must(b.RunDetail(id))["steps"].([]Step)[3]
+	step := must(b.RunDetail(id))["steps"].([]Step)[2]
 	detail := bp.Decode[object](must(b.StepDetail(id, step.ID)))
 	call := detail["call"].(object)
 	requested, reported := call["requested"].(object), call["reported"].(object)
@@ -72,7 +72,7 @@ func TestAgentFailureReturnsToTodoWithoutInteraction(t *testing.T) {
 			call.respond(encode(object{"status": c.status, "reason": c.reason, "summary": "", "outputs": nil}))
 		}
 		waitRun(t, b, id, "completed")
-		step := must(b.RunDetail(id))["steps"].([]Step)[3]
+		step := must(b.RunDetail(id))["steps"].([]Step)[2]
 		detail := bp.Decode[object](must(b.StepDetail(id, step.ID)))
 		reported := detail["call"].(object)["reported"].(object)
 		if step.Error == nil || step.Error.Code != c.code || !strings.Contains(step.Error.Message, c.reason) || step.ExitPort != "fail" ||
@@ -117,10 +117,9 @@ func TestInventoryReadsProjectAndDoesNotDevelopItsOwnCards(t *testing.T) {
 		group := must(b.Event(eventID))
 		event := group["event"].(object)
 		runs := group["runs"].([]Run)
-		if event["source"] != "blueprint" || event["parentRunId"] != id || event["kind"] != "task.added" || len(runs) != 1 {
+		if event["source"] != "blueprint" || event["parentRunId"] != id || event["kind"] != "task.added" || len(runs) != 0 {
 			t.Fatal(group)
 		}
-		waitRun(t, b, runs[0].ID, "completed")
 	}
 	cards := must(cards(b.db, p.ID, false))
 	if len(runner) != 0 || len(cards) != 3 || cards[0].Status != "todo" || cards[0].Title != "下载" || cards[1].Status != "done" || cards[2].Status != "done" {

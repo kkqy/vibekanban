@@ -8,11 +8,13 @@ import (
 
 // Menu 只用于创建节点。组样式与执行类别分开，例如「任务管理」也包含读取会话的函数。
 type Menu struct {
-	Group  string `json:"group"`
-	Style  string `json:"style"`
-	Order  int    `json:"order"`
-	Open   bool   `json:"open,omitempty"`
-	Preset Values `json:"preset,omitempty"`
+	Group    string       `json:"group"`
+	Style    string       `json:"style"`
+	Order    int          `json:"order"`
+	Open     bool         `json:"open,omitempty"`
+	Keywords []string     `json:"keywords,omitempty"`
+	Preset   Values       `json:"preset,omitempty"`
+	Expand   []Projection `json:"expand,omitempty"`
 }
 
 type nodeEntry struct {
@@ -88,9 +90,9 @@ var nodeGroups = []struct {
 		{"branch", "判断", nil},
 		{"switch", "多路分支", Values{"keyType": "enum:status"}},
 		{"fork", "并发", Values{"outputs": []string{"a", "b"}}},
-		{"join", "WaitGroup 汇合", Values{"count": 2}},
+		{"join", "等待汇合", Values{"count": 2}},
 		{"foreach", "遍历数组", Values{"itemType": "task"}},
-		{"for", "次数循环", nil},
+		{"for", "范围循环", nil},
 		{"while", "条件循环", nil},
 		{"break", "跳出循环", nil},
 		{"continue", "继续循环", nil},
@@ -120,9 +122,7 @@ var nodeGroups = []struct {
 		{"variable.setField", "写入变量属性", nil},
 	}},
 	{"项目和文件", "function", true, []nodeEntry{
-		{"project.name", "获取项目名称", nil},
-		{"project.path", "获取项目路径", nil},
-		{"project.description", "获取项目说明", nil},
+		{"project.info", "获取项目信息", nil},
 		{"board.list", "获取任务看板", nil},
 		{"board.stats", "获取项目任务统计", nil},
 		{"task.get", "读取任务", nil},
@@ -163,7 +163,7 @@ var nodeGroups = []struct {
 		{"empty", "是否为空", Values{"type": "text"}},
 		{"between", "范围判断", Values{"type": "decimal"}},
 		{"pick", "多路选择", Values{"type": "text", "keyType": "enum:status"}},
-		{"coalesce", "取首个有效值", Values{"type": "text", "count": 2}},
+		{"coalesce", "取首个已提供值", Values{"type": "text", "count": 2}},
 		{"convert", "转换类型", Values{"of": "int", "type": "text"}},
 	}},
 	{"文本", "function", false, []nodeEntry{
@@ -191,9 +191,9 @@ var nodeGroups = []struct {
 		{"array.findIndex", "查找下标", taskArrayPredicate()},
 		{"array.filter", "筛选数组", taskArrayPredicate()},
 		{"array.unique", "数组去重", Values{"itemType": "task"}},
-		{"array.sort", "数组排序", Values{"itemType": "task"}},
+		{"array.sort", "数组排序", Values{"itemType": "task", "path": []string{"id"}}},
 		{"array.slice", "数组切片", Values{"itemType": "task"}},
-		{"array.project", "提取属性", Values{"itemType": "task"}},
+		{"array.project", "提取属性", Values{"itemType": "task", "path": []string{"title"}}},
 		{"array.diff", "数组差集", Values{"itemType": "task"}},
 		{"array.intersect", "数组交集", Values{"itemType": "task"}},
 		{"array.count", "数组计数", Values{"itemType": "task"}},
@@ -253,6 +253,7 @@ func Library() []Descriptor {
 	list := make([]Descriptor, 0, len(nodeNames))
 	for _, group := range nodeGroups {
 		for _, node := range group.entries {
+			menu := &Menu{Group: group.name, Style: group.style, Order: len(list), Open: group.open, Preset: node.preset}
 			config := Values{}
 			maps.Copy(config, node.preset)
 			switch node.kind {
@@ -269,17 +270,20 @@ func Library() []Descriptor {
 				config["fields"] = []Field{{ID: "reply", Name: "回答", Type: "text"}}
 			case "field":
 				config["of"], config["path"] = "task", []string{"title"}
-			case "array.sort", "array.project":
-				config["path"] = []string{"title"}
+			case "project.info":
+				info, _ := catalog.Type("struct:projectInfo")
+				for _, f := range info.Fields {
+					menu.Expand = append(menu.Expand, Projection{ID: f.ID, Port: "value", Path: []string{f.ID}})
+				}
 			case "struct.make":
 				config["type"] = "agent"
 			}
-			d, _ := Describe(Node{Kind: node.kind, Config: config}, graph, catalog)
+			d, _ := Describe(Node{Kind: node.kind, Config: config, Expand: menu.Expand}, graph, catalog)
 			d.Name = node.name
 			if options := nodeOptions[node.kind]; options != nil {
 				d.Config = options
 			}
-			d.Menu = &Menu{Group: group.name, Style: group.style, Order: len(list), Open: group.open, Preset: node.preset}
+			d.Menu = menu
 			list = append(list, d)
 		}
 	}

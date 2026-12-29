@@ -202,6 +202,11 @@ var builtins = []TypeDef{
 		{ID: "done", Name: "已完成", Type: "int"},
 		{ID: "total", Name: "合计", Type: "int"},
 	}},
+	{ID: "projectInfo", Name: "项目信息", Kind: "struct", Fields: []Field{
+		{ID: "name", Name: "项目名称", Type: "text"},
+		{ID: "path", Name: "项目路径", Type: "text"},
+		{ID: "description", Name: "项目说明", Type: "text"},
+	}},
 	{ID: "runInfo", Name: "执行信息", Kind: "struct", Fields: []Field{
 		{ID: "id", Name: "执行标识", Type: "text"},
 		{ID: "branchId", Name: "分支标识", Type: "text"},
@@ -401,7 +406,7 @@ func (c Catalog) Check(typ string, v any, path ...any) *Diagnostic {
 func (c Catalog) CheckRule(typ string, rule Values) error {
 	v, has := rule["default"]
 	if len(rule) != 1 || (!has && rule["optional"] != true) {
-		return fmt.Errorf("必须设置默认值或允许省略")
+		return fmt.Errorf("请选择「设置默认值」或「不设置默认值」")
 	}
 	if !has {
 		return nil

@@ -144,13 +144,14 @@ test('未连接的会话提供选择连线入口，输入和输出同名但锚�
       { id: 'in', name: '执行', direction: 'in', kind: 'exec' },
       { id: 'next', name: '成功', direction: 'out', kind: 'exec' },
       { id: 'fail', name: '失败', direction: 'out', kind: 'exec' },
-      { id: 'session', name: '会话', direction: 'in', kind: 'data', type: 'session', rule: { optional: true } },
+      { id: 'session', name: '会话', direction: 'in', kind: 'data', type: 'session', required: true, rule: { optional: true } },
       { id: 'session', name: '会话', direction: 'out', kind: 'data', type: 'session' },
     ],
   }
   const shape = nodeShape(state, node)
   const html = shape.attrs.content.html
   assert.match(html, /data-do="link".*data-pin="in:session"/)
+  assert.match(html, /运行时需要值，由连线提供/)
   assert.doesNotMatch(html, /可省略|data-do="rule"/)
   const readonly = nodeShape({ ...state, readonly: true }, node).attrs.content.html
   assert.doesNotMatch(readonly, /data-do="link"|data-do="rule"/)
@@ -177,7 +178,7 @@ test('可选输入用加号设置默认值，实际文本“可省略”仍按�
   pin.rule = { default: '可省略' }
   const literal = nodeShape(state, node).attrs.content.html
   assert.match(literal, /data-do="rule" data-id="ask" data-pin="in:prompt">可省略<\/button>/)
-  assert.doesNotMatch(literal, /bp-chip optional/)
+  assert.doesNotMatch(literal, /bp-chip unset/)
 
   const origin = { id: 'text', name: '问题', ports: [{ id: 'value', name: '值', direction: 'out' }] }
   const links = new Map([['in:prompt', { from: ['text', 'out:value'] }]])
@@ -190,4 +191,83 @@ test('可选输入用加号设置默认值，实际文本“可省略”仍按�
   const replay = nodeShape({ ...state, view, readonly: true }, node).attrs.content.html
   assert.match(replay, /disabled>可省略<\/button>/)
   assert.doesNotMatch(replay, /data-do="rule"/)
+})
+
+test('无默认值的必需输入不提示可选，显式的假仍然是默认值', () => {
+  const pin = {
+    id: 'condition', name: '条件', direction: 'in', kind: 'data', type: 'bool',
+    rule: { optional: true }, required: true,
+  }
+  const node = { id: 'if', name: '判断', kind: 'branch', category: 'action', at: [0, 0], ports: [pin] }
+  const html = nodeShape(state, node).attrs.content.html
+  assert.match(html, /bp-chip unset required.*运行时需要值，点击设置默认值.*data-mode="default"/)
+  assert.doesNotMatch(html, /可选|可省略/)
+  pin.rule = { default: false }
+  const filled = nodeShape(state, node).attrs.content.html
+  assert.match(filled, /默认值 假.*>假<\/button>/)
+  assert.doesNotMatch(filled, /bp-chip unset|data-mode="default"/)
+})
+
+test('高级引脚折叠时保留空列表和组合外连线，拖线菜单与卡片的落点一致', () => {
+  const pin = (id, type, name) => ({
+    id, type, name, direction: 'in', kind: 'data', advanced: true, rule: { optional: true },
+  })
+  const timeout = pin('timeout', 'int', '超时秒数')
+  const node = {
+    id: 'call', name: '调用 Agent', kind: 'agent.call', category: 'action', at: [60, 30],
+    ports: [
+      pin('model', 'text', '模型'),
+      { ...pin('skillIds', 'text[]', '技能'), rule: { default: [] } },
+      pin('directory', 'text', '工作目录'),
+      timeout,
+    ],
+  }
+  const run = {
+    ...state, readonly: true, inside: 'pair', expandedPins: new Set(),
+    layout: { limit: { name: '时限', ports: [{ id: 'value', name: '值', direction: 'out' }] } },
+    view: { nodes: new Map(), links: new Map() },
+    g: { edges: [{ kind: 'data', from: ['limit', 'value'], to: ['call', 'timeout'] }] },
+  }
+  const before = structuredClone(node)
+  const collapsed = nodeShape(run, node)
+  assert.deepEqual(collapsed.ports.items.map((p) => p.id), ['in:skillIds', 'in:timeout'])
+  assert.match(collapsed.attrs.content.html, /0 项.*来自 时限.*aria-expanded="false".*更多参数/s)
+  const target = cardLayout(node, { connected: (p) => p === timeout }).pins.find((r) => r.pin === timeout)
+  assert.deepEqual(collapsed.ports.items[1].args, { x: target.x, y: target.y })
+  run.expandedPins.add(node.id)
+  const expanded = nodeShape(run, node)
+  assert.equal(expanded.height - collapsed.height, 2 * 32)
+  assert.equal(expanded.ports.items.length, 4)
+  assert.match(expanded.attrs.content.html, /继承代理.*aria-expanded="true".*收起/s)
+  assert.deepEqual(node, before)
+})
+
+test('编辑文档未覆盖原版本时沿用传入文档版本，指定版本后直接显示', () => {
+  const version = {
+    id: 'baseVersion', type: 'int', name: '原版本', direction: 'in', kind: 'data',
+    advanced: true, rule: { optional: true },
+  }
+  const node = { id: 'edit', name: '编辑文档', kind: 'document.edit', category: 'action', at: [0, 0], ports: [version] }
+  const show = nodeShape({ ...state, expandedPins: new Set(['edit']) }, node)
+  assert.match(show.attrs.content.html, /未收到值时用文档版本/)
+  version.rule = { default: 3 }
+  const fixed = nodeShape(state, node)
+  assert.match(fixed.attrs.content.html, /默认值 3/)
+  assert.doesNotMatch(fixed.attrs.content.html, /更多参数|用文档版本/)
+})
+
+test('数组卡片按当前目录中的字段名称标出比较依据和方向', () => {
+  const catalog = { types: [{ id: 'issue', kind: 'struct', fields: [
+    { id: 'number', name: '编号', type: 'int' }, { id: 'title', name: '标题', type: 'text' },
+  ] }] }
+  const card = (kind, key, descending) => nodeShape({ ...state, catalog }, {
+    id: 'array', name: kind, kind, category: 'function', at: [0, 0], ports: [],
+    config: { itemType: 'struct:issue', path: [key], descending },
+  }).attrs.content.html
+  assert.match(card('array.sort', 'number'), /按编号升序/)
+  assert.match(card('array.sort', 'title', true), /按标题降序/)
+  assert.match(card('array.unique', 'number'), /按编号去重/)
+  assert.match(card('array.project', 'title'), /提取标题/)
+  assert.match(card('array.intersect', 'number'), /按编号求交集/)
+  assert.match(card('array.diff', 'title'), /按标题求差集/)
 })

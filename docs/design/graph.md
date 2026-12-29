@@ -28,11 +28,11 @@
 
 ## 节点目录和创建预设
 
-[节点目录](../../internal/blueprint/library.go)集中定义种类、名称、菜单分组、排列和静态初值。`GET /nodes` 仍按 `kind` 排列，编辑器按 `menu.order` 展示。菜单的 `style` 用于区分流程和数据分组，同一组可以包含不同执行类别的节点。
+[节点目录](../../internal/blueprint/library.go)集中定义种类、名称、菜单分组、排列和静态初值。`GET /nodes` 按 `kind` 排列，`menu.keywords` 取自节点帮助，`menu.expand` 指定新节点默认展开的输出字段。编辑器按 `menu.order` 展示。菜单的 `style` 用于区分流程和数据分组，同一组可以包含不同执行类别的节点。
 
-当前目录有 17 个分组、161 种节点。每种行为使用独立的 `kind`，例如 `math.add` 固定接收两个数，`math.round` 只接收一个小数。组合由画布生成，另有一篇帮助。使用已移除节点类型或旧版条件组配置的图不兼容，不会自动迁移。
+当前目录有 17 个分组、159 种节点。每种行为使用独立的 `kind`，例如 `math.add` 固定接收两个数，`math.round` 只接收一个小数。组合由画布生成，另有一篇帮助，共 160 篇。使用已移除节点类型或旧版条件组配置的图不兼容，不会自动迁移。
 
-[创建菜单](../../web/blueprint/palette.js)根据当前项目的操作、命令、代理配置、类型和图中变量展开选项。拖线时结合引脚类型和方向调整初值，再通过项目的 `ports` 接口筛选可连接的引脚。只把选定的 `kind` 和具体 `config` 写入新节点。编辑已有节点或回放历史版本时沿用图中的配置和对应目录快照，不重新套用菜单初值。
+[创建菜单](../../web/blueprint/palette.js)根据当前项目的操作、命令、代理配置、类型和图中变量展开选项。拖线时结合引脚类型和方向调整初值，再通过项目的 `ports` 接口筛选可连接的引脚。新节点保存选定的 `kind`、具体 `config` 和适用的 `expand`。编辑已有节点或回放历史版本时沿用图中的配置和对应目录快照，不重新套用菜单初值。
 
 ## 值与输入规则
 
@@ -47,19 +47,20 @@
 | `enum:ID` | 保存定义中的成员值，同一枚举的成员底层类型一致。按定义 ID 连线。内置 `enum:status`、`enum:source` 和 `enum:provider` 用字符串值 |
 | `T[]` | 按位置保存同类型元素，递归检查每项，保留原顺序和完整内容 |
 
-1. 数据引脚和表单共用 `{id,name,type,rule}`。`rule` 只接受 `{"default":值}` 或 `{"optional":true}` 之一。未覆盖的静态输入由节点目录补齐规则，保存后的编译结果每个数据输入都恰有一项。执行引脚没有数据规则。
+1. 数据引脚和表单共用 `{id,name,type,rule}`。`rule` 只接受 `{"default":值}` 或 `{"optional":true}` 之一，后者表示没有默认值。未覆盖的静态输入由节点目录补齐规则，保存后的编译结果每个数据输入都恰有一项。执行引脚没有数据规则。
 2. 代理默认值可指定 `{"default":{"resolve":"projectAgent"}}` 或 `{"default":{"resolve":"profile","profileId":"daily"}}`。在操作提交或调用取参时读取。固定代理常量保存全部五项。当任务选择器选中固定目标时存任务 ID 的选择描述 `{"default":{"resolve":"task","taskId":42}}`，取参时读取对应任务。
-3. 先找数据线本次路径上的值。找不到再取引脚默认，允许省略则保持未提供。`false`、`0`、`""` 和 `[]` 都是显式值。Go 内部用值和存在位，JSON 对象省略对应键，`null` 不代替未提供。断线恢复原规则。
-4. 省略规则决定是否提供值，动作语义决定能否继续。例如编辑任务缺少目标、判断缺少条件、读取文件缺少路径时，报告具体输入。可选的属性赋值缺值时保留原值。普通动作没有执行过时不能借用别次执行或其他分支的输出。
-5. 项目内同签名定义可改名并保留 ID。改变参数类型用新参数 ID，改变结构体字段类型或枚举值域时生成新的类型 ID，并给编辑器列出需更新的连线。旧版本带自己的类型快照。复制操作到另一项目时复制依赖的自定义类型并重映射 ID，保留内置类型和共享代理库引用，目标项目的任务或文档默认值在复制表单内指定。
+3. 先找数据线本次路径上的值。找不到再取引脚默认值，没有默认值则保持未提供。`false`、`0`、`""` 和 `[]` 都是显式值。Go 内部用值和存在位，JSON 对象省略对应键，`null` 不代替未提供。断线恢复原规则。
+4. 数据输入的 `required:true` 表示运行到需要该输入时必须有值，连线和默认值均可提供。编译允许暂时留空。例如「判断」的条件采用 `{"optional":true}` 时，执行到该节点仍需提供逻辑值。「编辑任务」需要目标任务，未提供的标题和内容则保留原值。普通动作没有执行过时不能借用别次执行或其他分支的输出。
+5. `advanced:true` 标记高级输入。编辑器默认折叠未接线且没有默认值的高级输入。`agent.call` 的 `model, mcpIds, skillIds, directory, timeout`、`session.continue` 的 `timeout` 以及 `document.edit` 的 `baseVersion` 使用此标记。
+6. 项目内同签名定义可改名并保留 ID。改变参数类型用新参数 ID，改变结构体字段类型或枚举值域时生成新的类型 ID，并给编辑器列出需更新的连线。旧版本带自己的类型快照。复制操作到另一项目时复制依赖的自定义类型并重映射 ID，保留内置类型和共享代理库引用，目标项目的任务或文档默认值在复制表单内指定。
 
 ## 节点目录
 
 [节点使用指南](nodes.md)覆盖选择、数组与文本、项目命令、Git 查询、循环、交互和调试。以下记录基础接口约定。
 
-`internal/blueprint` 提供一份节点目录，描述种类、固定引脚、动态引脚生成规则和编辑控件。编辑器从接口获取它，服务端按同一份定义编译。下表中 `T` 表示在添加节点或首次接线时确定的类型。普通动作默认有 `in → next`，可能失败的动作另有 `fail` 与文本 `error`。未写明固定默认的数据输入按允许省略生成，消费时按上节处理。
+`internal/blueprint` 提供一份节点目录，描述种类、固定引脚、动态引脚生成规则和编辑控件。编辑器从接口获取它，服务端按同一份定义编译。下表中 `T` 表示在添加节点或首次接线时确定的类型。普通动作默认有 `in → next`，可能失败的动作另有 `fail` 与文本 `error`。未设置默认值的数据输入按上节规则取值。
 
-[任务](data.md#项目与任务写入)和[文档](data.md#项目文档)的每种事件都有独立节点。`kind` 去掉开头的 `event.` 即为触发事件键，例如 `event.task.added` 对应 `task.added`。这些节点都输出执行 `next` 和来源 `source:enum:source`。`config` 只保存筛选项，`source` 可选 `user` 或 `blueprint`，各项留空不限，全部匹配时启动。
+[任务](data.md#项目与任务写入)和[文档](data.md#项目文档)的每种事件都有独立节点。`kind` 去掉开头的 `event.` 即为触发事件键，例如 `event.task.added` 对应 `task.added`。这些节点都输出执行 `next` 和来源 `source:enum:source`。`config` 只保存筛选项，`source` 可选 `user` 或 `blueprint`，各项留空不限，全部匹配时启动。任务编辑只响应标题或正文的实际变化，列内排序不触发事件。
 
 | 种类与标识 | 配置、数据和执行语义 |
 | --- | --- |
@@ -73,7 +74,7 @@
 | 文档操作事件 `event.operation.document` | 绑定文档操作，另输出触发时的目标 `document` |
 | 常量 `constant`、变量 `variable.get` | 前者配置 `type, value`，后者配置 `variableId`。各输出 `value:T` |
 | 读取变量属性 `variable.getField` | 以 `variableId` 和非空 `path` 直接读取属性，按该属性类型输出 `value`，无需数据输入 |
-| 函数 `project.name / project.path / project.description` | 返回触发图所属项目的一项信息，输出 `value:text` |
+| 获取项目信息 `project.info` | 输出 `value:struct:projectInfo`。编辑器新建节点时通过 `expand` 展开项目名称 `name`、项目路径 `path` 和项目说明 `description`，三项均为文本，完整对象仍可连线 |
 | 函数 `agent.default / agent.profile` | 读取项目默认或通过 `profileId` 指定的当前配置，输出 `value:agent` |
 | 函数 `file.read / board.list / task.get` | 分别按项目相对 `path` 读文本、按 `includeArchived` 默认假读有序任务数组、按 `id` 重读一张任务。均输出 `value` |
 | 函数 `file.search.name`、`file.search.content` | 前者匹配文件名，后者读取内容后匹配。均接收 `query, directory, pattern, recursive, caseSensitive`，输出 `value:text[]` 路径数组 |
@@ -82,7 +83,7 @@
 | 函数 `equals`、`compare.ne` | 比较同一类型的 `left, right` 是否相等或不等，输出 `value:bool` |
 | 函数 `compare.lt`、`compare.le`、`compare.gt`、`compare.ge` | 分别判断小于、小于等于、大于、大于等于。两侧使用相同的整数、小数或文本类型 |
 | 函数 `text.contains`、`text.starts`、`text.ends` | 用 `part` 检查 `text` 的包含关系、前缀或后缀，输出 `value:bool` |
-| 函数 `and`、`or`、`not` | 前两者接收逻辑值 `left, right`，取反接收 `value`，均输出 `value:bool` |
+| 函数 `and`、`or`、`not` | `and` 和 `or` 先读 `left:bool`，缺失时报错。`and` 遇到假、`or` 遇到真时直接返回左值，其余情况读取 `right:bool`。`not` 取反 `value:bool`。三者均输出 `value:bool` |
 | 函数 `math.add`、`math.sub`、`math.mul`、`math.div`、`math.mod`、`math.pow`、`math.min`、`math.max` | 分别执行加、减、乘、除、取余、幂、最小值、最大值。输入 `left, right` 和输出 `value` 共用所选数值类型 |
 | 函数 `math.abs` | `value` 接收整数或小数，绝对值输出保持同一类型 |
 | 函数 `math.round`、`math.floor`、`math.ceil`、`math.trunc` | 均接收 `value:decimal`，分别四舍五入、向下取整、向上取整、截去小数，输出 `value:int` |
@@ -95,7 +96,7 @@
 | 设置任务状态 `task.status` | 取目标 `task` 和 `status:enum:status`，输出移列后的 `task`。写回完成或未完成时[核对需求版本](data.md#项目与任务写入) |
 | 动作 `task.archive / task.restore / task.delete` | 取目标 `task`，输出归档或恢复后的任务，删除输出删除前的任务。均走统一任务用例 |
 | 动作 `document.read` | 取目标 `document`，按标识读取当前版本，输出同一次读取的 `document, content:text, version:int` |
-| 动作 `document.create / document.edit` | 创建取 `title` 和可选的 `content, folderId`。编辑取 `document, baseVersion:int` 和 `title, content` 中至少一项，保留省略字段。均输出 `document`。编辑另有[版本冲突出口](runtime.md#文档快照与版本冲突) `conflict` |
+| 动作 `document.create / document.edit` | 创建取 `title` 和可选的 `content, folderId`。编辑取 `document` 和 `title, content` 中至少一项，保留省略字段。`baseVersion:int` 默认取传入文档的版本。均输出 `document`。编辑另有[版本冲突出口](runtime.md#文档快照与版本冲突) `conflict` |
 | 动作 `document.append / document.move / document.delete` | 均输入和输出 `document`。追加取 `content:text`。移动取 `folderId:text` 和可选的 `beforeId:text`，省略后者排在末尾。删除移入回收站 |
 | 动作 `task.document.link / task.document.unlink` | 取同一项目的 `task, document`，建立或解除关联，输出 `document` |
 | 触发项目操作 `operation.emit.project` | 用 `operationId` 绑定项目操作，每个参数 ID 对应一个输入。分发后输出 `eventId:text`，走 `next` |
@@ -105,7 +106,7 @@
 | 写入变量属性 `variable.setField` | 按 `variableId` 和非空 `path` 选定可写属性，接收该属性类型的 `value`，输出完整变量 |
 | 判断 `branch` | 唯一数据输入为 `condition:bool`。为真走 `yes`，为假走 `no`，取值失败走 `fail` 并输出 `error:text` |
 | 成功结束 `end`、主动报错 `debug.error` | 分别以 `reason` 记录成功结束原因、以 `message` 记录失败信息。两者都没有后续出口 |
-| 动作 `fork / join / foreach` | 并发按 `outputs` 列表分路。WaitGroup 用 `count` 个输入 `in0…inN-1`、一个 `next`。遍历按 `itemType` 接 `items`，走 `body/done`，体内输出 `item,index`。见[分支规则](runtime.md#并发与汇合) |
+| 动作 `fork / join / foreach` | 并发按 `outputs` 列表分路。「等待汇合」用 `count` 个输入 `in0…inN-1`、一个 `next`。遍历按 `itemType` 接 `items`，走 `body/done`，体内输出 `item,index`。见[分支规则](runtime.md#并发与汇合) |
 | 动作 `agent.call / session.continue` | 前者接受 `agent`，总是开始新对话。后者只按 `session` 续接。二者都提供 `raw` 和可用的 `session`，支持 `args, template, outputs`。见[调用契约](agents.md) |
 | 函数 `session.agent / task.session.get` | 按会话读取代理配置，输出 `value:agent`。或按任务和名称读取关联，输出 `value:session`，缺少时可用「是否提供」判断 |
 | 动作 `task.session.set / task.session.remove` | 按 `task, name` 设置或解除关联。设置时额外接入并输出 `session`，移除时保留原会话 |
@@ -119,17 +120,20 @@
 ## 编译与求值
 
 1. 从图、内置目录、项目操作和类型建立 ID 索引。先为每个节点生成引脚，再覆盖保存的输入规则。操作、代理输出和结构体字段按稳定 ID 生成端点。
-2. 校验端点存在、输入输出方向、执行或数据类别、类型相等、执行输出最多一条线、数据输入最多一条线。普通执行输入可接多条，数据输出可供多处使用。校验常量、变量初始值、组合映射和表单规则。同步取值链不能循环依赖自身，诊断返回整条依赖路径。
+2. 校验端点存在、输入输出方向、执行或数据类别、类型相等、执行输出最多一条线、数据输入最多一条线。普通执行输入可接多条，数据输出可供多处使用。校验常量、变量初始值、组合映射、表单规则及模板引用。运行时可能跳过的连线仍要检查端点、类型与依赖。同步取值链不能循环依赖自身，诊断返回整条依赖路径。
 3. 校验成功后产生事件索引、执行后继表、数据源表和类型快照。执行索引键为任务或文档事件种类，或带 `operation:` 前缀的操作 ID，值为入口 ID 列表。缓存按蓝图版本分开。保存失败只回传诊断，保留本地编辑内容。未接执行出口可正常保存，抵达时按路径结束处理。
 4. 每个动作到达时新建求值上下文。只沿这个动作需要的输入递归求值。同一个函数节点在这次取参期按节点 ID 缓存一次。不同动作、遍历的下一项、重试各自重新计算。空文件返回 `""`。读取失败在函数上记录路径与原因，在消费动作标记「取参失败」，动作主体不运行，可从消费动作的失败出口继续。
-5. 常量来自当前执行所用版本。变量、项目属性、配置和看板取当前值。事件和已执行动作从本路径引用的步骤读取不可变输出。任何数据线都不主动调度动作。
+5. `text.format` 只求值模板实际引用的具名输入。`agent.call` 和 `session.continue` 先取固定输入，`prompt` 有值时跳过所有模板参数，未提供时同样只求值实际引用的输入。未读取的连线与默认值不会产生求值记录。
+6. 常量来自当前执行所用版本。变量、项目属性、配置和看板取当前值。事件和已执行动作从本路径引用的步骤读取不可变输出。任何数据线都不主动调度动作。
 
 ### 动态引脚和条件
 
 - `expand` 的元素为 `{"id":"cardTitle","port":"after","path":["title"]}`。引脚类型按字段逐级推导，边的来源为 `[节点ID,"cardTitle"]`，在读取时取原始输出中的字段。重命名和修改未展开的其他字段不改变该引脚。
-- `switch / pick` 的 `keyType` 是枚举、文本或整数。枚举由定义生成成员，其他类型配置 `cases`，每一项含 `id, name, value`。每项引脚为 `case.成员ID`，另有 `other`。`select / pick / coalesce` 只求需要的参数。
+- `switch / pick` 的 `keyType` 是枚举、文本或整数。枚举由定义生成成员，其他类型配置 `cases`，每一项含 `id, name, value`。每项引脚为 `case.成员ID`。文本和整数保留「其他」`other`。枚举的 `pick` 只有各成员对应的选项，匹配值缺失时报错。枚举的 `switch` 保留 `other` 执行出口，显示为「未提供」。
+- `select` 和 `pick` 只读取选中的一路。「取首个已提供值」`coalesce` 从前向后读取，遇到第一个已提供的值就停止，包括 `false`、`0`、空文本和空数组。
 - `branch` 直接读取逻辑值。多个比较结果由 `and`、`or`、`not` 组合后接入 `condition`。
 - `array.filter`、`array.find`、`array.findIndex` 各配置一项比较，创建预设为 `{"itemType":"task","path":["status"],"op":"eq"}`。`path` 为空数组时比较整个元素。`value` 的输入类型与所选字段或整个元素一致。
+- `array.sort` 的创建预设按任务编号 `id` 排序，`array.project` 的创建预设提取任务标题 `title`。两者都用 `path` 记录所选属性。
 - `fork.outputs` 记录分支 ID 顺序，`names` 按分支 ID 指定名称。`ui.buttons.buttons` 的每项有 `id, name`，对应出口为 `button.按钮ID`，另有 `cancel`。
 
 ### 变量与属性赋值
@@ -150,7 +154,7 @@
 - 文档操作使用 `target: "document"`。触发时在 `args` 外提供 `documentId`，入口的 `document` 为目标文档，参数不能占用同名标识。项目和任务操作也能声明文档类型的参数。提交时按标识核对当前项目和文档是否在用，并为目标与参数保存触发时的元数据。
 - 提交表单时按当前操作定义解析参数，显式的空值保留，未提供的可选字段省略。入口按自身版本冻结的参数 ID 取值，忽略额外字段，旧入口缺少的字段按原规则补默认或保持省略。图中发出操作使用其保存时的输入签名。编辑页列出待同步的参数和连线，保存更改时再更新签名。
 - 修改类型或操作后，编辑器保留同 ID、同类型的边。失去匹配的端点标明原名称和原因，可重新接线或移除。运行版和历史版始终用保存的签名。
-- 从项目甲复制到乙只创建乙的操作及依赖定义。用 `documentDefaults` 指定原文档 ID 到乙项目文档 ID 的映射，同一份文档在默认值的结构体和数组中重复出现时共用映射。乙的作者自行添加入口。`project.*` 函数始终从本次执行指向的项目取值。
+- 从项目甲复制到乙只创建乙的操作及依赖定义。用 `documentDefaults` 指定原文档 ID 到乙项目文档 ID 的映射，同一份文档在默认值的结构体和数组中重复出现时共用映射。乙的作者自行添加入口。`project.info` 始终从本次执行指向的项目取值。
 
 ### 分组和组合
 
@@ -168,7 +172,7 @@
 
 | 图 | 测试输入 | 应观察的效果 |
 | --- | --- | --- |
-| [默认开发](examples/default-development.json) | `task.added`，来源 `user`，新任务 `todo`，[代理回复](agents.md#无人值守回复与具名输出)的业务字段为 `{"complete":false,"report":"分页测试未通过"}` | `doing → todo`，展示说明。改来源为 `blueprint` 时止于「判断」的「假」出口，不调用代理 |
+| [默认开发](examples/default-development.json) | `task.added`，来源 `user`，新任务 `todo`，[代理回复](agents.md#无人值守回复与具名输出)的业务字段为 `{"complete":false,"report":"分页测试未通过"}` | `doing → todo`，展示说明。改来源为 `blueprint` 或初始状态为 `doing`、`done` 时，保留事件，默认开发图不创建执行 |
 | [开发验收](examples/verified-development.json) | 用户添加未完成任务，测试通过，独立审查返回 `passed=false` | 第一个「判断」走「假」，由「小于」比较修复次数与上限，第二个「判断」按结果分流。允许修复时续接开发会话，次数耗尽时退回未完成、追加记录并主动报错 |
 | [交付验收](examples/delivery.json) | 手动把进行中的任务移到已完成 | 通过后保留内容并追加记录，退回时移至进行中，稍后提醒在一分钟后再次显示验收按钮 |
 | [切换审查模型](examples/review-agent.json) | 执行 `switchModel`，提供 `{"modelName":"review-b"}` | 先整值赋值再改模型，`review` 使用 `patch.value`，原指令和列表不变，原常量仍为空模型 |

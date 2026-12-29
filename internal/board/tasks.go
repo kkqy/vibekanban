@@ -161,7 +161,7 @@ func (b *Board) changeTask(tx *sql.Tx, pid string, id int64, patch object, remov
 					}
 				}
 			}
-			if t.Title != before.Title || t.Content != before.Content || !moved && t.Position != before.Position {
+			if t.Title != before.Title || t.Content != before.Content {
 				kinds = append(kinds, "task.edited")
 			}
 			if moved {
@@ -182,7 +182,7 @@ func (b *Board) changeTask(tx *sql.Tx, pid string, id int64, patch object, remov
 					}
 				}
 			}
-			if len(kinds) > 0 {
+			if len(kinds) > 0 || t.Position != before.Position {
 				_, err := tx.Exec(`UPDATE cards SET content_version=content_version+(title<>? OR content<>?),title=?,content=?,status=?,position=?,updated_at=?,
       completed_at=CASE WHEN ?='done' THEN coalesce(completed_at,?) END,
       archived_at=CASE WHEN ? THEN coalesce(archived_at,?) END WHERE id=?`, t.Title, t.Content, t.Title, t.Content, t.Status, t.Position, ts, t.Status, ts, archived, ts, id)

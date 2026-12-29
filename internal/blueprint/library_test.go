@@ -79,6 +79,8 @@ func TestDataNodePresetsAndPins(t *testing.T) {
 		{"array.filter", "items value", "task[]"},
 		{"array.remove", "items value", "task[]"},
 		{"array.removeAt", "items index", "task[]"},
+		{"array.sort", "items", "task[]"},
+		{"array.project", "items", "text[]"},
 	} {
 		i := slices.IndexFunc(nodes, func(n Descriptor) bool { return n.Kind == tc.kind })
 		if i < 0 {
@@ -115,6 +117,74 @@ func TestDataNodePresetsAndPins(t *testing.T) {
 	} {
 		if _, err := Describe(n, Graph{}, Catalog{}); err == nil {
 			t.Fatal("无效配置不应继承菜单预设", n)
+		}
+	}
+}
+
+func TestInputRequirementsAreIndependentOfDefaults(t *testing.T) {
+	g := Graph{Format: 1, Nodes: []Node{
+		{ID: "branch", Kind: "branch"},
+		{ID: "create", Kind: "task.create", Inputs: map[string]Values{"title": {"default": "预设"}}},
+		{ID: "edit", Kind: "task.edit"},
+		{ID: "slice", Kind: "text.slice"},
+		{ID: "call", Kind: "agent.call"},
+		{ID: "resume", Kind: "session.continue"},
+		{ID: "doc", Kind: "document.edit"},
+		{ID: "tool", Kind: "mcp.call", Config: Values{"serverId": "m", "tool": "search", "inputSchema": Values{
+			"properties": Values{"query": Values{"type": "string"}, "limit": Values{"type": "integer"}},
+			"required":   []string{"query"},
+		}}},
+	}}
+	plan, issues := Compile(g, Catalog{})
+	if len(issues) != 0 {
+		t.Fatal("运行时所需输入可以稍后提供", issues)
+	}
+	for _, tc := range []struct{ id, required, advanced string }{
+		{"branch", "condition", ""},
+		{"create", "title", ""},
+		{"edit", "task", ""},
+		{"slice", "text start", ""},
+		{"tool", "query", ""},
+		{"call", "agent", "model mcpIds skillIds directory timeout"},
+		{"resume", "session", "timeout"},
+		{"doc", "document", "baseVersion"},
+	} {
+		var required, advanced []string
+		for _, pin := range plan.Layout[tc.id].Ports {
+			if (pin.Required || pin.Advanced) && (pin.Kind != "data" || pin.Direction != "in") {
+				t.Fatal("只标记数据输入", pin)
+			}
+			if pin.Required {
+				required = append(required, pin.ID)
+			}
+			if pin.Advanced {
+				advanced = append(advanced, pin.ID)
+			}
+		}
+		if strings.Join(required, " ") != tc.required || strings.Join(advanced, " ") != tc.advanced {
+			t.Fatal(tc.id, required, advanced)
+		}
+	}
+}
+
+func TestEnumChoicePorts(t *testing.T) {
+	for _, tc := range []struct{ kind, key, other string }{
+		{"switch", "enum:status", "未提供"}, {"pick", "enum:status", ""},
+		{"switch", "text", "其他"}, {"pick", "text", "其他"},
+	} {
+		n := Node{Kind: tc.kind, Config: Values{"type": "text", "keyType": tc.key, "cases": []Member{{ID: "x", Name: "甲", Value: "x"}}}}
+		d, err := Describe(n, Graph{}, Catalog{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var other string
+		for _, pin := range d.Ports {
+			if pin.ID == "other" {
+				other = pin.Name
+			}
+		}
+		if other != tc.other {
+			t.Fatal(tc, d.Ports)
 		}
 	}
 }

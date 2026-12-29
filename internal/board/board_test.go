@@ -405,3 +405,21 @@ ALTER TABLE cards DROP COLUMN content_version;
 ALTER TABLE projects DROP COLUMN concurrency;
 ` + changes))
 }
+
+func TestTaskReorderDoesNotEmitEdit(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	p := sampleProject(t, b)
+	first := must(b.ChangeTask(p.ID, 0, object{"title": "甲", "status": "done"}, false))
+	second := must(b.ChangeTask(p.ID, 0, object{"title": "乙", "status": "done"}, false))
+	if len(first.Events[0].RunIDs) != 0 || len(second.Events[0].RunIDs) != 0 {
+		t.Fatal("直接添加已完成任务不应启动默认开发流程")
+	}
+	reordered := must(b.ChangeTask(p.ID, second.Task.ID, object{"beforeId": first.Task.ID}, false))
+	if len(reordered.Events) != 0 || reordered.Task.ContentVersion != second.Task.ContentVersion || reordered.Task.Position != 0 || must(b.Task(first.Task.ID)).Position != 1 {
+		t.Fatal("同列排序只改变顺序", reordered)
+	}
+	moved := must(b.ChangeTask(p.ID, second.Task.ID, object{"status": "doing", "beforeId": nil}, false))
+	if len(moved.Events) != 1 || must(b.Event(moved.Events[0].EventID))["event"].(object)["kind"] != "task.status" {
+		t.Fatal("跨列移动应只触发状态变化", moved.Events)
+	}
+}

@@ -63,7 +63,7 @@ func (p *portBuilder) event(c Catalog) error {
 	if target != "project" {
 		def, _ := c.Type(target)
 		if emit {
-			p.input(target, "目标"+def.Name, target)
+			p.input(target, "目标"+def.Name, target).Required = true
 		} else {
 			p.output(target, "目标"+def.Name, target)
 		}
@@ -88,25 +88,25 @@ func (p *portBuilder) board() {
 		p.inputDefault("includeArchived", "包含归档", "bool", false)
 		p.value("task[]")
 	case "task.get":
-		p.input("id", "任务编号", "int")
+		p.input("id", "任务编号", "int").Required = true
 		p.value("task")
 	case "task.create", "task.edit", "task.status", "task.archive", "task.restore", "task.delete":
 		p.standardAction()
 		if n.Kind != "task.create" {
-			p.input("task", "目标任务", "task")
+			p.input("task", "目标任务", "task").Required = true
 		}
 		output := "任务"
 		switch n.Kind {
 		case "task.create":
 			output = "新任务"
-			p.input("title", "标题", "text")
+			p.input("title", "标题", "text").Required = true
 			p.inputDefault("content", "内容", "text", "")
 			p.inputDefault("status", "初始状态", "enum:status", "todo")
 		case "task.edit":
 			p.input("title", "标题", "text")
 			p.input("content", "内容", "text")
 		case "task.status":
-			p.input("status", "状态", "enum:status")
+			p.input("status", "状态", "enum:status").Required = true
 		case "task.delete":
 			output = "删除前任务"
 		}
@@ -115,17 +115,17 @@ func (p *portBuilder) board() {
 		if n.Kind != "task.session.get" {
 			p.standardAction()
 		}
-		p.input("task", "目标任务", "task")
-		p.input("name", "会话名称", "text")
+		p.input("task", "目标任务", "task").Required = true
+		p.input("name", "会话名称", "text").Required = true
 		switch n.Kind {
 		case "task.session.get":
 			p.output("value", "会话", "session")
 		case "task.session.set":
-			p.input("session", "会话", "session")
+			p.input("session", "会话", "session").Required = true
 			p.output("session", "会话", "session")
 		}
 	case "task.history", "task.results":
-		p.input("task", "目标任务", "task")
+		p.input("task", "目标任务", "task").Required = true
 		if n.Kind == "task.history" {
 			p.value("struct:taskRun[]")
 		} else {
@@ -133,7 +133,7 @@ func (p *portBuilder) board() {
 		}
 	case "task.note":
 		p.standardAction()
-		p.input("task", "目标任务", "task")
+		p.input("task", "目标任务", "task").Required = true
 		p.input("text", "记录内容", "text")
 		p.input("files", "关联文件", "text[]")
 		p.output("text", "记录内容", "text")
@@ -150,15 +150,15 @@ func (p *portBuilder) document() {
 		p.input("folderId", "目录标识", "text")
 		p.value("document[]")
 	case "document.search":
-		p.input("query", "搜索文本", "text")
+		p.input("query", "搜索文本", "text").Required = true
 		p.value("document[]")
 	case "task.documents":
-		p.input("task", "目标任务", "task")
+		p.input("task", "目标任务", "task").Required = true
 		p.value("document[]")
 	default:
 		p.standardAction()
 		if n.Kind != "document.create" {
-			p.input("document", "目标文档", "document")
+			p.input("document", "目标文档", "document").Required = true
 		}
 		output := "文档"
 		switch n.Kind {
@@ -173,21 +173,21 @@ func (p *portBuilder) document() {
 			p.output("content", "正文", "text")
 			p.output("version", "版本", "int")
 		case "document.create":
-			p.input("title", "标题", "text")
+			p.input("title", "标题", "text").Required = true
 			p.inputDefault("content", "正文", "text", "")
 			p.inputDefault("folderId", "目录标识", "text", "")
 		case "document.edit":
-			p.input("baseVersion", "原版本", "int")
+			p.input("baseVersion", "原版本", "int").Advanced = true
 			p.input("title", "新标题", "text")
 			p.input("content", "新正文", "text")
 			p.exec("out", "conflict", "版本冲突")
 		case "document.append":
-			p.input("content", "追加内容", "text")
+			p.input("content", "追加内容", "text").Required = true
 		case "document.move":
-			p.input("folderId", "目标目录标识", "text")
+			p.input("folderId", "目标目录标识", "text").Required = true
 			p.input("beforeId", "排在此文档之前", "text")
 		case "task.document.link", "task.document.unlink":
-			p.input("task", "目标任务", "task")
+			p.input("task", "目标任务", "task").Required = true
 		}
 	}
 }
@@ -195,8 +195,8 @@ func (p *portBuilder) document() {
 func (p *portBuilder) project() {
 	n := p.node
 	switch n.Kind {
-	case "project.name", "project.path", "project.description":
-		p.value("text")
+	case "project.info":
+		p.value("struct:projectInfo")
 	case "run.info":
 		p.value("struct:runInfo")
 	case "file.list", "file.search.name", "file.search.content":
@@ -204,17 +204,17 @@ func (p *portBuilder) project() {
 		p.inputDefault("pattern", "文件名模式", "text", "*")
 		p.inputDefault("recursive", "包含子目录", "bool", true)
 		if n.Kind != "file.list" {
-			p.input("query", "搜索文本", "text")
+			p.input("query", "搜索文本", "text").Required = true
 			p.inputDefault("caseSensitive", "区分大小写", "bool", true)
 		}
 		p.value("text[]")
 	case "file.exists":
-		p.input("path", "相对路径", "text")
+		p.input("path", "相对路径", "text").Required = true
 		p.value("bool")
 	case "file.write", "file.append":
 		p.standardAction()
-		p.input("path", "相对路径", "text")
-		p.input("text", "内容", "text")
+		p.input("path", "相对路径", "text").Required = true
+		p.input("text", "内容", "text").Required = true
 		p.output("path", "文件路径", "text")
 		p.output("bytes", "写入字节数", "int")
 	case "git.status":
@@ -228,8 +228,8 @@ func (p *portBuilder) project() {
 	case "git.diff.working", "git.diff.staged", "git.diff.versions":
 		p.standardAction()
 		if n.Kind == "git.diff.versions" {
-			p.input("from", "起始版本", "text")
-			p.input("to", "结束版本", "text")
+			p.input("from", "起始版本", "text").Required = true
+			p.input("to", "结束版本", "text").Required = true
 		} else {
 			p.input("from", "基准版本", "text")
 		}
@@ -237,7 +237,7 @@ func (p *portBuilder) project() {
 		p.output("diff", "差异", "text")
 	case "git.log":
 		p.standardAction()
-		p.inputDefault("count", "提交数量", "int", float64(10))
+		p.inputDefault("count", "提交数量", "int", float64(10)).Required = true
 		p.input("path", "文件路径", "text")
 		p.output("entries", "提交记录", "text[]")
 		p.output("text", "提交摘要", "text")
@@ -250,7 +250,7 @@ func (p *portBuilder) project() {
 		p.output("stdout", "标准输出", "text")
 		p.output("stderr", "错误输出", "text")
 	case "file.read":
-		p.input("path", "相对路径", "text")
+		p.input("path", "相对路径", "text").Required = true
 		p.value("text")
 	}
 }

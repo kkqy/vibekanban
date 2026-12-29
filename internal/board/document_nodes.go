@@ -115,6 +115,10 @@ func (b *Board) documentAction(tx *sql.Tx, pid, kind string, in, out object, ori
 	change := bp.Decode[DocumentChange](in)
 	_, change.Action, _ = strings.CutLast(kind, ".")
 	switch kind {
+	case "document.edit":
+		if in["baseVersion"] == nil {
+			change.BaseVersion = numberID(ref["version"])
+		}
 	case "document.move":
 		if in["folderId"] == nil {
 			return errors.New("请选择目标目录")

@@ -26,11 +26,11 @@ import {
   confirmAction,
 } from '../ui.js'
 import { markdown, comparison, commandOutput } from '../output.js'
-import { summary, typeName, providerCapabilities, hasSession } from '../fields.js'
+import { typeName, providerCapabilities, hasSession } from '../fields.js'
 import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
 import { connect, keyOf, pair, same, source, portAt, compatible, properties } from './document.js'
-import { pinColor, stepLabel } from './cards.js'
+import { pinColor, stepLabel, defaultText, inputFallback } from './cards.js'
 import { callAgent, ruleForm, boundaryForm, groupForm } from './config.js'
 import { modelSummary } from '../model-options.js'
 import { icon } from '../icons.js'
@@ -103,26 +103,28 @@ function pinRow(s, n, p) {
       return `<div class="row spread"><button class="wire-from" data-do="locate" data-id="${esc(id)}">${side === 'to' ? '来自' : '前往'} ${esc(pinName(s, [id, key]))}</button>${s.readonly ? '' : iconButton('unlink', '断开连线', 'close', `data-edge="${i}"`)}</div>`
     })
     .join('')
-  let rule = ''
-  if (input && !hasSession(p.type, s.catalog)) {
-    const inherit = n.kind === 'agent.call' && ['model', 'mcpIds', 'skillIds'].includes(p.id)
-    const brief = p.rule?.optional
-      ? inherit
-        ? '继承代理配置'
-        : '允许省略'
-      : summary(p.type, p.rule?.default, s.catalog)
-    rule = `<div class="row spread"><span class="pin-value">${edges.length ? '断开后 ' : ''}${esc(brief)}</span>
- ${s.readonly ? '' : button('rule', '设置', '', 'text-btn', attr)}</div>`
-  }
   const linkedElsewhere = !from && s.inside && input && source(s.g, actual[0])
+  let rule = ''
+  if (input) {
+    const wiredOnly = hasSession(p.type, s.catalog)
+    const fallback = inputFallback(n, p, s.layout)
+    let brief = p.required ? '运行时需要值' : '可省略'
+    if (p.rule?.default !== undefined) {
+      const when = from || linkedElsewhere ? '未收到值时使用' : ''
+      brief = (p.required ? '运行时需要值 · ' : '') + when + '默认值 ' + defaultText(s, n, p)
+    } else if (fallback) brief = '未收到值时' + fallback
+    else if (wiredOnly) brief += '，由连线提供'
+    rule = `<div class="row spread"><span class="pin-value">${esc(brief)}</span>
+ ${s.readonly || wiredOnly ? '' : button('rule', '设置', '', 'text-btn', attr)}</div>`
+  }
   const meta = n.kind === 'mcp.call' && input ? n.config.inputSchema?.properties?.[p.id] : null
   return `<div class="pin-row">
  <div class="row"><span class="pin ${p.kind}${p.type?.endsWith('[]') ? ' array' : ''}" style="--pin:${pinColor(p)}"></span><b>${esc(p.name)}</b>
  <small>${p.kind === 'exec' ? '执行线' : esc(typeName(p.type, s.catalog))}</small><div class="space"></div>
  ${!s.readonly && expandable(n, p) ? iconButton('expand-fields', '展开' + p.name + '字段', 'expand', attr) : ''}
- ${!s.readonly && !(one && edges.length) ? iconButton('link', '连接' + p.name, 'network', attr) : ''}</div>
+ ${!s.readonly && !(one && edges.length) && !linkedElsewhere ? iconButton('link', '连接' + p.name, 'network', attr) : ''}</div>
  ${p.targets ? `<small>${esc(p.targets.map((t) => title(s, t[0])).join('、'))}</small>` : ''}
- ${meta ? `<small>${n.config.inputSchema.required?.includes(p.id) ? '必填 ' : ''}${esc(meta.description || meta.type || 'JSON 文本')}</small>` : ''}
+ ${meta ? `<small>${esc(meta.description || meta.type || 'JSON 文本')}</small>` : ''}
  ${from}${linkedElsewhere ? `<small>来自组合外 ${esc(title(s, linkedElsewhere[0]))}</small>` : ''}${rule}</div>`
 }
 
@@ -217,6 +219,7 @@ export function inspect(s) {
  ${n.kind === 'agent.call' && !s.readonly ? '<small>每次调用都从新对话开始。要在下一轮保留上下文，请将会话输出连接到「继续会话」。</small>' + editorCapabilities(s, n) : ''}
  ${n.kind === 'session.continue' ? '<small>沿用会话的代理、模型、工作目录和扩展。可单独配置本轮提示词和具名输入输出。原会话不可用时走失败分支。</small>' : ''}
  ${n.kind === 'session.agent' ? '<small>得到可独立使用的代理配置。将它连接到「调用 Agent」会开启新对话。</small>' : ''}
+ ${n.kind === 'document.edit' ? '<small>请提供新标题或新正文。默认用传入文档的版本检查冲突，可在「原版本」指定其他版本。</small>' : ''}
  ${n.kind === 'task.session.get' ? '<small>按名称读取任务关联的会话。可用「是否提供」判断是否已有会话。</small>' : ''}
  ${n.kind === 'task.session.set' ? '<small>同一任务可以按名称保存多段会话。再次设置同名会话会替换原关联。</small>' : ''}
  ${n.kind === 'task.session.remove' ? '<small>仅移除指定名称的关联，原会话仍可通过其他引用继续使用。</small>' : ''}
@@ -358,6 +361,9 @@ async function stepDetails(s, holder, offset, open) {
     const kind = s.layout[step.nodeId].kind
     const waiting = step.phase === 'waiting'
     const raw = outputs?.raw
+    const rawLabel = step.error && ['agent.call', 'session.continue'].includes(kind)
+      ? '原始回复'
+      : portAt(s.layout[step.nodeId], 'out:raw')?.name
     const text = logs
       .filter((l) => l.kind === 'display')
       .map((l) => l.message)
@@ -369,7 +375,7 @@ async function stepDetails(s, holder, offset, open) {
  ${step.wakeAt ? `<small>${stamp(step.wakeAt)}${kind === 'delay' ? ' 继续' : ' 再次检查'}</small>` : ''}
  ${kind.startsWith('ui.diff.') && outputs?.comparison ? comparison(outputs.comparison) : text ? (outputs.format === 'plain' ? `<pre class="path">${esc(text)}</pre>` : markdown(text)) : ''}
  ${call?.reported?.summary ? `<details class="values" open><summary>执行说明</summary><pre class="path">${esc(call.reported.summary)}</pre></details>` : ''}
- ${call?.requested?.command ? commandOutput(outputs) : ''}${raw ? `<details class="values" open><summary>原始回复</summary><pre class="path">${esc(raw)}</pre></details>` : ''}
+ ${call?.requested?.command ? commandOutput(outputs) : ''}${raw ? `<details class="values" open><summary>${esc(rawLabel)}</summary><pre class="path">${esc(raw)}</pre></details>` : ''}
  ${callInfo(call)}${jsonPanel('本次输入', inputs)}${jsonPanel('本次输出', outputs)}
  ${functions?.length || Object.keys(functions || {}).length ? jsonPanel('同步函数取值', functions) : ''}
  ${progress.length ? `<div class="step-logs"><h4>运行日志</h4>${progress.map((l) => `<div><time>${stamp(l.createdAt)}</time><p>${esc(l.message)}</p></div>`).join('')}</div>` : ''}

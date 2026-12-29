@@ -12,7 +12,7 @@ func TestSelectionReadsOnlyChosenInput(t *testing.T) {
 		input                      any
 	}{
 		{"select", "condition", "no", "yes", false},
-		{"pick", "key", "case.todo", "other", "todo"},
+		{"pick", "key", "case.todo", "case.done", "todo"},
 		{"coalesce", "", "item1", "item2", nil},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {

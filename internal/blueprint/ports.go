@@ -14,6 +14,9 @@ type Port struct {
 	Kind      string `json:"kind"`
 	Type      string `json:"type,omitempty"`
 	Rule      Values `json:"rule,omitempty"`
+	// 运行时必需的值也能由默认值提供，无需在编译时强制连线。
+	Required bool `json:"required,omitempty"`
+	Advanced bool `json:"advanced,omitempty"`
 }
 
 type Descriptor struct {
@@ -69,19 +72,20 @@ func (p *portBuilder) output(id, name, typ string) {
 	p.Ports = append(p.Ports, Port{ID: id, Direction: "out", Kind: "data", Name: name, Type: typ})
 }
 
-func (p *portBuilder) param(f Field) {
+func (p *portBuilder) param(f Field) *Port {
 	if custom, ok := p.node.Inputs[f.ID]; ok {
 		f.Rule = custom
 	}
 	p.Ports = append(p.Ports, Port{ID: f.ID, Name: f.Name, Direction: "in", Kind: "data", Type: f.Type, Rule: f.Rule})
+	return &p.Ports[len(p.Ports)-1]
 }
 
-func (p *portBuilder) input(id, name, typ string) {
-	p.param(Field{ID: id, Name: name, Type: typ, Rule: Values{"optional": true}})
+func (p *portBuilder) input(id, name, typ string) *Port {
+	return p.param(Field{ID: id, Name: name, Type: typ, Rule: Values{"optional": true}})
 }
 
-func (p *portBuilder) inputDefault(id, name, typ string, value any) {
-	p.param(Field{ID: id, Name: name, Type: typ, Rule: Values{"default": value}})
+func (p *portBuilder) inputDefault(id, name, typ string, value any) *Port {
+	return p.param(Field{ID: id, Name: name, Type: typ, Rule: Values{"default": value}})
 }
 
 func (p *portBuilder) value(typ string) { p.output("value", "值", typ) }

@@ -13,10 +13,11 @@ import {
   blankGraph,
 } from '../ui.js'
 import { icon } from '../icons.js'
+import { compact, findNodes } from '../node-search.js'
 import { typeName, summary, definition, hasSession } from '../fields.js'
 import { properties, compatible, connect, operationTarget } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
-import { shapeTypes, sortable } from './options.js'
+import { nodeDefinition, shapeTypes, sortable } from './options.js'
 
 function defaultValue(type) {
   if (type.endsWith('[]')) return []
@@ -36,7 +37,7 @@ function defaultValue(type) {
 }
 
 // 节点库提供静态分组与初值。项目内容和拖线类型决定本次创建的选项，连接前仍由后端生成引脚。
-export function palette(s, bound) {
+export function palette(s, bound, selectedVariable) {
   const list = []
   const pin = bound?.pin
   const type = pin?.type || 'text'
@@ -44,6 +45,7 @@ export function palette(s, bound) {
   const definitions = [...S.builtins, ...S.catalog.types]
   const shapes = shapeTypes(definitions)
   for (const { kind, name, menu, configSchema } of [...S.nodes].sort((a, b) => a.menu.order - b.menu.order)) {
+    if (selectedVariable && kind !== 'variable.get') continue
     const { group, style } = menu
     const add = (config, caption = name, extra) =>
       list.push({ group, style, kind, config, name: caption, ...extra })
@@ -79,15 +81,22 @@ export function palette(s, bound) {
         config.commandId = S.project.commands?.[0]?.id || ''
         break
       case 'variable.get':
-        // 每个变量的读取、写入与属性选项排在一起。
         for (const v of s.g.variables) {
+          if (selectedVariable && v.id !== selectedVariable) continue
           const variableId = v.id
-          add({ variableId }, '读取' + v.name, { variableId })
-          add({ variableId }, '设置' + v.name, { kind: 'variable.set', variableId })
-          for (const f of properties(v.type, true))
-            add({ variableId, path: f.path }, '设置' + v.name + '.' + f.name, { kind: 'variable.setField', variableId })
-          for (const f of properties(v.type))
-            add({ variableId, path: f.path }, '读取' + v.name + '.' + f.name, { kind: 'variable.getField', variableId })
+          const variable = { id: 'var:' + variableId, name: v.name }
+          const folders = [variable]
+          add({ variableId }, '读取' + v.name, { variableId, folders })
+          add({ variableId }, '设置' + v.name, { kind: 'variable.set', variableId, folders })
+          for (const write of [false, true]) {
+            const kind = write ? 'variable.setField' : 'variable.getField'
+            const action = write ? '设置' : '读取'
+            const fields = { id: kind + ':' + variableId, name: action + '属性' }
+            for (const f of properties(v.type, write))
+              add({ variableId, path: f.path }, action + v.name + '.' + f.name, {
+                kind, variableId, folders: [variable, fields], label: f.name,
+              })
+          }
         }
         continue
       case 'variable.set':
@@ -95,19 +104,20 @@ export function palette(s, bound) {
       case 'variable.setField':
         continue
       case 'constant': {
+        const common = ['text', 'int', 'bool', 'decimal']
         const types = [
-          'text',
-          'bool',
-          'int',
-          'decimal',
+          ...common,
           ...shapes,
           ...definitions.filter((t) => t.kind === 'enum').map((t) => 'enum:' + t.id),
         ]
         for (const t of pin?.type ? [type] : [...types, ...types.map((t) => t + '[]')]) {
-          if (!hasSession(t))
-            add({ type: t, value: defaultValue(t) }, typeName(t) + '常量', {
-              group: t.endsWith('[]') ? '数组' + group : group,
-            })
+          if (hasSession(t)) continue
+          const category = t.endsWith('[]') ? '数组' + group : group
+          const more = !pin?.type && !common.includes(t.replace(/\[\]$/, ''))
+          add({ type: t, value: defaultValue(t) }, typeName(t) + '常量', {
+            group: category,
+            folders: more ? [{ id: category + ':more', name: '更多类型' }] : [],
+          })
         }
         continue
       }
@@ -139,18 +149,26 @@ export function palette(s, bound) {
         const project = kind === 'array.project'
         if (project && !properties(config.itemType).length) config.itemType = menu.preset.itemType
         const fields = properties(config.itemType).filter((f) => project || sortable(f.type))
-        const field =
-          fields.find((f) => pin?.direction === 'in' && f.type === itemType) ||
-          fields.find((f) => f.type === 'text') ||
-          fields[0]
+        // 从目标数组反向连线时，提取结果必须匹配目标元素类型。
+        const target = project && pin?.direction === 'in' ? itemType : null
+        const preset = config.itemType === menu.preset.itemType && fields.find((f) => f.path[0] === config.path?.[0])
+        if (preset && (!target || preset.type === target)) break
+        const field = fields.find((f) => f.type === target) || fields.find((f) => f.type === 'text') || fields[0]
         if (field) config.path = field.path
-        else if (!project && !sortable(config.itemType)) continue
+        else if (!project && sortable(config.itemType)) config.path = []
+        else continue
         break
       }
       case 'field':
-        for (const t of shapes)
-          for (const f of properties(t))
-            add({ of: t, path: f.path }, typeName(t) + '.' + f.name)
+        for (const t of shapes) {
+          if (pin?.direction === 'out' && pin.type !== t) continue
+          const object = typeName(t)
+          const folders = [{ id: 'field:' + t, name: object }]
+          for (const f of properties(t)) {
+            if (pin?.direction === 'in' && pin.type !== f.type) continue
+            add({ of: t, path: f.path }, object + '.' + f.name, { folders, label: f.name })
+          }
+        }
         continue
       case 'struct.make':
         for (const t of shapes)
@@ -160,52 +178,104 @@ export function palette(s, bound) {
         if (config.type && pin?.type && (!configSchema.type || configSchema.type.some(o => o.value === type)))
           config.type = type
     }
-    add(config)
+    add(config, name, menu.expand && { expand: menu.expand })
   }
   return list
 }
 
-function library(list, open) {
-  const groups = new Map()
-  for (const [i, o] of list.entries()) {
-    if (!groups.has(o.group)) groups.set(o.group, { style: o.style, buttons: [] })
-    groups.get(o.group).buttons.push(`<button type="button" draggable="true" class="palette-item" data-index="${i}" title="${esc(o.name)}">
- <span class="palette-symbol bp-${o.style}">${nodeIcon(o.kind)}</span><span>${esc(o.name)}${o.join ? `<small>${esc(o.join.name)}${o.join.type ? ' ' + esc(typeName(o.join.type)) : ''}</small>` : ''}</span></button>`)
-  }
-  return (
-    [...groups]
-      .map(
-        ([
-          name,
-          { style, buttons },
-        ]) => `<details class="palette-group" data-kind="${['event', 'action'].includes(style) ? 'flow' : 'data'}" ${!open || open.includes(name) ? 'open' : ''}>
- <summary>${esc(name)}${icon('down', 13)}</summary><div class="palette-options">${buttons.join('')}</div></details>`
-      )
-      .join('') || '<p class="hint">没有可连接的节点</p>'
-  )
+// 搜索始终覆盖具体的创建选项，无需展开菜单或另取手册正文。
+export function paletteIndex(items) {
+  return items.map(({ name, kind, group, join, label }, i) => {
+    const node = nodeDefinition(kind)
+    const aliases = [node.name, ...(node.menu.keywords || [])]
+    if (label) aliases.push(name.replaceAll('.', ''))
+    const keys = [name, kind, ...aliases].map(compact)
+    const pins = join ? [join.name, join.id, typeName(join.type)].join(' ').toLowerCase() : ''
+    return { i, keys, pins, pin: join && compact(join.name), search: [group, ...keys, pins].join(' ').toLowerCase() }
+  })
 }
-function bindSearch(box, items, add) {
-  const input = box.querySelector('input[type=search]')
-  function update() {
-    const term = input.value.trim().toLowerCase()
-    const tabs = box.querySelector('.palette-tabs')
-    const current = tabs?.querySelector('[aria-pressed=true]')?.dataset.kind
-    if (tabs) tabs.hidden = !!term
-    for (const group of box.querySelectorAll('details')) {
-      const buttons = [...group.querySelectorAll('button')]
-      for (const btn of buttons) {
-        const { kind } = items[btn.dataset.index]
-        btn.hidden =
-          !btn.textContent.toLowerCase().includes(term) &&
-          !kind.toLowerCase().includes(term) &&
-          !(kind === 'not' && term === '取非') &&
-          !group.querySelector('summary').textContent.includes(term)
-      }
-      group.hidden = !term && current ? current !== group.dataset.kind : !buttons.some((b) => !b.hidden)
-      if (term) group.open = true
+
+export function paletteGroups(items) {
+  const groups = new Map()
+  for (const [i, item] of items.entries()) {
+    let children = groups
+    let group
+    const root = { id: item.group, name: item.group }
+    for (const { id, name } of [root, ...(item.folders || [])]) {
+      if (!children.has(id)) children.set(id, { id, name, style: item.style, children: new Map(), indices: [] })
+      group = children.get(id)
+      children = group.children
     }
-    box.querySelector('.no-results').hidden = !term || !!box.querySelector('details:not([hidden])')
+    group.indices.push(i)
   }
+  return groups
+}
+
+const search = `<label class="search">${icon('search', 15)}<input placeholder="搜索节点" type="search" aria-label="搜索节点" autocomplete="off"></label><div class="pick-list"></div>`
+
+const defaultGroups = () => new Set(S.nodes.filter((n) => n.menu.open).map((n) => n.menu.group))
+
+function bindPalette(box, items, open, add) {
+  const input = box.querySelector('input[type=search]')
+  const tabs = box.querySelector('.palette-tabs')
+  const list = box.querySelector('.pick-list')
+  const groups = paletteGroups(items)
+  let index
+
+  function option(i) {
+    const { name, label, join, style, kind } = items[i]
+    const caption = input.value.trim() ? name : label || name
+    const pin = join ? `<small>${esc(join.name)} ${esc(typeName(join.type))}</small>` : ''
+    return `<button type="button" draggable="true" class="palette-item" data-index="${i}" title="${esc(name)}">
+      <span class="palette-symbol bp-${style}">${nodeIcon(kind)}</span><span>${esc(caption)}${pin}</span></button>`
+  }
+
+  function section({ id, name, children, indices }) {
+    const el = document.createElement('details')
+    el.className = 'palette-group'
+    el.innerHTML = `<summary>${esc(name)}${icon('down', 13)}</summary>`
+    // 只渲染展开的层级。折叠父分组或清空搜索后，保留子分组的开合状态。
+    function fill() {
+      if (indices.length) el.insertAdjacentHTML('beforeend', `<div class="palette-options">${indices.map(option).join('')}</div>`)
+      for (const child of children.values()) el.append(section(child))
+    }
+    if (open.has(id)) {
+      el.open = true
+      fill()
+    }
+    el.ontoggle = () => {
+      if (el.open) {
+        open.add(id)
+        if (el.childElementCount === 1) fill()
+      } else {
+        open.delete(id)
+        el.replaceChildren(el.firstElementChild)
+      }
+    }
+    return el
+  }
+
+  function update() {
+    const query = input.value.trim()
+    if (tabs) tabs.hidden = !!query
+    list.scrollTop = 0
+    if (query) {
+      index ||= paletteIndex(items)
+      const matches = findNodes(index, query)
+      list.innerHTML = matches.length
+        ? `<div class="palette-options">${matches.map(({ i }) => option(i)).join('')}</div>`
+        : '<p class="hint">没有找到匹配的节点</p>'
+      return
+    }
+    const tab = tabs?.querySelector('[aria-pressed=true]').dataset.kind
+    list.replaceChildren()
+    for (const group of groups.values()) {
+      const kind = ['event', 'action'].includes(group.style) ? 'flow' : 'data'
+      if (!tab || tab === kind) list.append(section(group))
+    }
+    if (!list.childElementCount) list.innerHTML = '<p class="hint">没有可连接的节点</p>'
+  }
+
   input.oninput = update
   for (const btn of box.querySelectorAll('.palette-tabs button')) {
     btn.onclick = () => {
@@ -215,10 +285,11 @@ function bindSearch(box, items, add) {
     }
   }
   input.onkeydown = (e) => {
+    if (e.isComposing) return
     if (e.key === 'Escape' && box.id === 'node-picker') closePicker()
-    if (e.key === 'Enter' && !e.isComposing) {
+    if (e.key === 'Enter') {
       e.preventDefault()
-      box.querySelector('details[open]:not([hidden]) button[data-index]:not([hidden])')?.click()
+      list.querySelector('button')?.click()
     }
   }
   box.onclick = (e) => {
@@ -232,34 +303,43 @@ function bindSearch(box, items, add) {
       e.dataTransfer.setData('application/vk-node', JSON.stringify(items[i]))
     }
   }
+  update()
 }
-const search = `<label class="search">${icon('search', 15)}<input placeholder="搜索节点" type="search" aria-label="搜索节点" autocomplete="off"></label><p class="hint no-results" hidden>没有找到匹配的节点</p>`
 
 export function renderPalette(s) {
   const box = $('#palette')
   const input = box.querySelector('input')?.value || ''
   const scroll = box.scrollTop
-  const open = box.childElementCount
-    ? [...box.querySelectorAll('details[open] summary')].map((x) => x.textContent.trim())
-    : S.nodes.filter((n) => n.menu.open).map((n) => n.menu.group)
-  const items = palette(s)
   const data = !!box.querySelector('.palette-tabs [data-kind=data][aria-pressed=true]')
   box.innerHTML =
     `<div class="palette-tabs" role="group" aria-label="节点分类">
     <button type="button" data-kind="flow" aria-pressed="${!data}">${icon('workflow', 16)}流程</button>
     <button type="button" data-kind="data" aria-pressed="${data}">${icon('braces', 16)}数据</button>
-  </div>` +
-    search +
-    library(items, open)
-  bindSearch(box, items, (item) => addNode(s, item))
+  </div>` + search
   box.querySelector('input').value = input
-  box.querySelector('input').oninput()
+  s.paletteOpen ??= defaultGroups()
+  bindPalette(box, palette(s), s.paletteOpen, (item) => addNode(s, item))
   box.scrollTop = scroll
 }
 
 export function closePicker() {
   $('#node-picker')?.remove()
 }
+
+// 拖线时用相同的创建预设预览引脚，包含默认展开的属性。
+function newNode({ kind, config, expand }, id, at) {
+  return { id, kind, at, config, ...(expand && { expand }) }
+}
+
+export function connectionOptions(item, node, source) {
+  // 高级参数可直接接线，落点取选中引脚接通后的布局。
+  return node.ports.filter((pin) => compatible(source, pin)).map((pin) => {
+    const rows = cardLayout(node, { connected: (p) => p === pin }).pins
+    const { x, y } = rows.find((row) => row.pin === pin)
+    return { ...item, join: pin, offset: [x, y] }
+  })
+}
+
 export async function showPicker(s, pos, tail, variableId) {
   closePicker()
   if (s.readonly) return
@@ -269,29 +349,29 @@ export async function showPicker(s, pos, tail, variableId) {
   const rect = holder.getBoundingClientRect()
   popup.innerHTML =
     `<div class="row spread"><b>${tail ? '接到 ' + esc(tail.pin.name) : '添加节点'}</b>${iconButton('close-picker', '关闭节点菜单', 'close')}</div>` +
-    search +
-    '<div class="pick-list"><small>正在加载…</small></div>'
+    search
   holder.append(popup)
   const [x, y] = pos || s.canvas.middle()
   const p = s.canvas.graph.localToClient(x, y)
   popup.style.left = Math.max(6, Math.min(p.x - rect.left, rect.width - popup.offsetWidth - 8)) + 'px'
   popup.style.top = Math.max(6, Math.min(p.y - rect.top, rect.height - 400)) + 'px'
   popup.querySelector('button').onclick = closePicker
-  let items = palette(s, tail)
-  if (variableId) items = items.filter((o) => o.variableId === variableId)
+  let items = palette(s, tail, variableId)
+  const open = defaultGroups()
+  if (variableId) open.add('var:' + variableId)
   if (tail) {
-    const nodes = items.map((o, i) => ({ id: String(i), kind: o.kind, config: o.config, at: [0, 0] }))
+    popup.querySelector('.pick-list').innerHTML = '<small>正在加载…</small>'
+    // 执行线的方向由节点种类决定，不必把纯数据节点和常量内容发给后端。
+    if (tail.pin.kind === 'exec')
+      items = items.filter((item) => nodeDefinition(item.kind).ports.some((pin) => compatible(tail.pin, pin)))
+    const nodes = items.map((o, i) => newNode(o, String(i), [0, 0]))
     const graph = { ...blankGraph(), nodes, variables: s.g.variables }
     const layout = await post(projectPath('ports'), { graph })
-    items = items.flatMap((o, i) =>
-      cardLayout(layout[i])
-        .pins.filter(({ pin }) => compatible(tail.pin, pin))
-        .map(({ pin, x, y }) => ({ ...o, join: pin, offset: [x, y] }))
-    )
+    items = items.flatMap((item, i) => connectionOptions(item, layout[i], tail.pin))
+    for (const item of items) open.add(item.group)
   }
   if (!popup.isConnected) return
-  popup.querySelector('.pick-list').innerHTML = library(items)
-  bindSearch(popup, items, (item) => {
+  bindPalette(popup, items, open, (item) => {
     closePicker()
     addNode(s, item, pos, tail)
   })
@@ -303,7 +383,7 @@ export async function addNode(s, item, pos, tail) {
   const [x, y] = pos || s.canvas.freeSpot()
   // 从任意方向拉线时，都让选中的引脚落在松手位置。
   const at = s.canvas.toDocument(tail ? [x - item.offset[0], y - item.offset[1]] : [x, y])
-  const node = { id, kind: item.kind, at, config: structuredClone(item.config) }
+  const node = structuredClone(newNode(item, id, at))
   try {
     await s.change(
       (g) => {

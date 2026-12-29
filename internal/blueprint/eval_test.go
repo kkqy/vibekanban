@@ -69,7 +69,7 @@ func TestWireDoesNotReplaceFalsyValuesWithDefaults(t *testing.T) {
 				}
 			}
 			if c.CheckRule(tc.typ, Values{"optional": true, "default": tc.got}) == nil || c.CheckRule(tc.typ, Values{}) == nil {
-				t.Fatal("允许省略与默认值需要二选一")
+				t.Fatal("设置默认值与不设置默认值需要二选一")
 			}
 		})
 	}
@@ -140,5 +140,116 @@ func TestFunctionCycleShowsDependencyPath(t *testing.T) {
 	_, issues := Compile(g, Catalog{})
 	if len(issues) != 1 || !strings.Contains(issues[0].Message, "a → b → a") {
 		t.Fatal(issues)
+	}
+}
+
+func TestLogicalInputsShortCircuit(t *testing.T) {
+	for _, kind := range []string{"and", "or"} {
+		t.Run(kind, func(t *testing.T) {
+			g := Graph{Format: 1, Nodes: []Node{
+				{ID: "left", Kind: "ui.confirm"},
+				{ID: "right", Kind: "file.exists"},
+				{ID: "op", Kind: kind},
+				{ID: "test", Kind: "branch"},
+			}, Edges: []Edge{
+				{"data", Endpoint{"left", "confirmed"}, Endpoint{"op", "left"}},
+				{"data", Endpoint{"right", "value"}, Endpoint{"op", "right"}},
+				{"data", Endpoint{"op", "value"}, Endpoint{"test", "condition"}},
+			}}
+			plan, issues := Compile(g, Catalog{})
+			if len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			stop := kind == "or"
+			var left any = stop
+			reads := Reads{
+				Output: func(string, string) (any, error) { return left, nil },
+				Read:   func(Node, Values) (any, error) { return nil, errors.New("读取失败") },
+			}
+			v, d := plan.ResolveInputs("test", reads)
+			if d != nil || v.Values["condition"] != stop || v.Functions["right"] != nil {
+				t.Fatal("左值已确定结果时仍读取了右值", v, d)
+			}
+			left = !stop
+			if _, d := plan.ResolveInputs("test", reads); d == nil || d.NodeID != "right" {
+				t.Fatal("仍需右值时应保留读取错误", d)
+			}
+			left = nil
+			if _, d := plan.ResolveInputs("test", reads); d == nil || d.NodeID != "op" || !strings.Contains(d.Message, "左值") {
+				t.Fatal("缺少左值应报告输入错误", d)
+			}
+		})
+	}
+}
+
+func TestTemplateReadsOnlyUsedArguments(t *testing.T) {
+	for _, kind := range []string{"agent.call", "session.continue", "text.format"} {
+		t.Run(kind, func(t *testing.T) {
+			n := Node{ID: "render", Kind: kind, Config: Values{
+				"args": []Field{
+					{ID: "used", Name: "正文", Type: "text", Rule: Values{"optional": true}},
+					{ID: "unused", Name: "备注", Type: "text", Rule: Values{"optional": true}},
+				},
+				"template": []Values{{"input": "used"}},
+			}}
+			g := Graph{Format: 1, Nodes: []Node{
+				n, {ID: "source", Kind: "file.read"}, {ID: "absent", Kind: "file.read"},
+			}, Edges: []Edge{
+				{"data", Endpoint{"source", "value"}, Endpoint{n.ID, "used"}},
+				{"data", Endpoint{"absent", "value"}, Endpoint{n.ID, "unused"}},
+			}}
+			if n.IsAgentCall() {
+				g.Nodes[0].Inputs = map[string]Values{"timeout": {"default": float64(30)}}
+				g.Nodes = append(g.Nodes, Node{ID: "input", Kind: "task.note"})
+				g.Edges = append(g.Edges, Edge{"data", Endpoint{"input", "text"}, Endpoint{n.ID, "prompt"}})
+			}
+			plan, issues := Compile(g, Catalog{})
+			if len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			reads := Reads{
+				Output: func(string, string) (any, error) { return nil, nil },
+				Read: func(src Node, _ Values) (any, error) {
+					if src.ID != "source" {
+						t.Fatal("读取了未引用的文件")
+					}
+					return "模板内容", nil
+				},
+				Default: func(typ string, value any) (any, error) {
+					if typ == "agent" {
+						return Values{"provider": "codex", "model": "", "instructions": "", "skillIds": []any{}, "mcpIds": []any{}}, nil
+					}
+					return value, nil
+				},
+			}
+			v, d := plan.ResolveInputs(n.ID, reads)
+			if d != nil || plan.Prompt(n, v.Values) != "模板内容" || v.Functions["source"] == nil || v.Functions["absent"] != nil {
+				t.Fatal("未提供完整提示词时应按模板引用求值", v, d)
+			}
+			if kind == "text.format" {
+				g.Edges[1].From = Endpoint{n.ID, "value"}
+				if _, issues := Compile(g, Catalog{}); len(issues) != 1 || !strings.Contains(issues[0].Message, "循环引用") {
+					t.Fatal("未引用的模板参数仍需检查循环依赖", issues)
+				}
+				return
+			}
+			g.Nodes[0].Inputs["prompt"] = Values{"default": "默认提示词"}
+			plan, issues = Compile(g, Catalog{})
+			if len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			v, d = plan.ResolveInputs(n.ID, reads)
+			if d != nil || plan.Prompt(n, v.Values) != "默认提示词" || len(v.Functions) != 0 || v.Wired["prompt"] {
+				t.Fatal("连线没有值时应使用默认提示词并跳过模板参数", v, d)
+			}
+			for _, prompt := range []string{"", "整段提示词"} {
+				reads.Output = func(string, string) (any, error) { return prompt, nil }
+				v, d = plan.ResolveInputs(n.ID, reads)
+				if d != nil || plan.Prompt(n, v.Values) != prompt || len(v.Functions) != 0 ||
+					v.Values["used"] != nil || !v.Wired["prompt"] || v.Values["timeout"] != float64(30) {
+					t.Fatal("完整提示词应跳过模板参数并保留固定参数", v, d)
+				}
+			}
+		})
 	}
 }

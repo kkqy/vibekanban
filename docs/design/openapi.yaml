@@ -2143,6 +2143,7 @@ components:
         outputSchema: {"type": "object", "additionalProperties": {}}
       additionalProperties: false
     Rule:
+      description: 只有连线未提供值时才应用默认值。optional 为 true 表示未设置默认值，实际取用时是否需要值由 Port.required 标识。
       oneOf:
         -
           type: object
@@ -2271,6 +2272,8 @@ components:
         kind: {"type": "string", "enum": ["exec", "data"]}
         type: {"type": "string"}
         rule: {"$ref": "#/components/schemas/Rule"}
+        required: {"type": "boolean", "default": false, "description": "执行到此输入并取值时需要有值，可通过连线或默认值提供。与是否设置默认值相互独立。"}
+        advanced: {"type": "boolean", "default": false, "description": "未连接且未设置默认值时，卡片可折叠此输入。"}
       additionalProperties: false
     NodeHelp:
       type: object
@@ -2318,6 +2321,8 @@ components:
             order: {"type": "integer", "minimum": 0}
             open: {"type": "boolean", "default": false, "description": "初次显示时展开此组"}
             preset: {"type": "object", "additionalProperties": {}}
+            expand: {"$ref": "#/components/schemas/Node/properties/expand", "description": "创建节点时默认展开的输出字段。"}
+            keywords: {"type": "array", "items": {"type": "string"}, "description": "与节点手册共用的搜索词。"}
           additionalProperties: false
       additionalProperties: false
     Variable:
@@ -2634,6 +2639,8 @@ components:
         hidden: {"type": "boolean"}
         rule: {"$ref": "#/components/schemas/Rule"}
         type: {"type": "string"}
+        required: {"type": "boolean", "default": false, "description": "组合内有任一目标需要值时标记。"}
+        advanced: {"type": "boolean", "default": false, "description": "组合内所有目标均为高级输入时标记。"}
       additionalProperties: false
     Composite:
       type: object

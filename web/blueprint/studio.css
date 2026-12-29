@@ -309,13 +309,28 @@ aside:not(.docked) .panel-grip:active {
   min-height: 36px;
   font-weight: 650;
   border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.palette-group .palette-group {
+  margin: 4px 0 0;
+  padding-left: 8px;
+  border-left: 1px solid var(--edge);
+}
+.palette-group .palette-group summary {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--second);
+  min-height: 32px;
+}
+.palette-group summary:hover {
+  background: var(--hover);
 }
 .palette-group summary svg:last-child {
   color: var(--muted);
   margin-left: auto;
   transform: rotate(-90deg);
 }
-.palette-group[open] summary svg:last-child {
+.palette-group[open] > summary svg:last-child {
   transform: none;
 }
 .palette-options {

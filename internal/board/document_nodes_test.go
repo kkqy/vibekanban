@@ -29,7 +29,6 @@ func TestDocumentReadSnapshotAndEditConflict(t *testing.T) {
 	{"kind":"data","from":["read","document"],"to":["append","document"]},
 	{"kind":"exec","from":["append","next"],"to":["edit","in"]},
 	{"kind":"data","from":["read","document"],"to":["edit","document"]},
-	{"kind":"data","from":["read","version"],"to":["edit","baseVersion"]},
 	{"kind":"exec","from":["edit","conflict"],"to":["previous","in"]},
 	{"kind":"data","from":["read","content"],"to":["previous","text"]},
 	{"kind":"exec","from":["auto","next"],"to":["emit","in"]},
@@ -140,29 +139,32 @@ func TestInventoryUsesDocumentWithoutFileAndLinksBothTaskLists(t *testing.T) {
 	}
 }
 
-func TestDocumentEditRequiresOriginalVersionAndPreservesOmittedContent(t *testing.T) {
+func TestDocumentEditUsesSnapshotVersionUnlessOverridden(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "修改标题", `{"format":1,"nodes":[
 	{"id":"start","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
-	{"id":"create","kind":"document.create","inputs":{"title":{"default":"原题"},"content":{"default":"不变"}},"expand":[{"id":"version","port":"document","path":["version"]}]},
-	{"id":"invalid","kind":"document.edit","inputs":{"content":{"default":"缺少版本"}}},
-	{"id":"rename","kind":"document.edit","inputs":{"title":{"default":"新题"}}}],
+	{"id":"create","kind":"document.create","inputs":{"title":{"default":"原题"},"content":{"default":"不变"}}},
+	{"id":"invalid","kind":"document.edit","inputs":{"baseVersion":{"default":0},"content":{"default":"版本无效"}}},
+	{"id":"rename","kind":"document.edit","inputs":{"title":{"default":"新题"}},"expand":[{"id":"version","port":"document","path":["version"]}]},
+	{"id":"override","kind":"document.edit","inputs":{"title":{"default":"定稿"}}}],
 	"edges":[
 	{"kind":"exec","from":["start","next"],"to":["create","in"]},
 	{"kind":"exec","from":["create","next"],"to":["invalid","in"]},
 	{"kind":"data","from":["create","document"],"to":["invalid","document"]},
 	{"kind":"exec","from":["invalid","fail"],"to":["rename","in"]},
 	{"kind":"data","from":["create","document"],"to":["rename","document"]},
-	{"kind":"data","from":["create","version"],"to":["rename","baseVersion"]}]}`)
+	{"kind":"exec","from":["rename","next"],"to":["override","in"]},
+	{"kind":"data","from":["create","document"],"to":["override","document"]},
+	{"kind":"data","from":["rename","version"],"to":["override","baseVersion"]}]}`)
 	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, id, "completed")
 	steps := must(b.RunDetail(id))["steps"].([]Step)
-	if len(steps) != 4 || steps[2].ExitPort != "fail" || steps[3].ExitPort != "next" {
-		t.Fatal("原版本缺失应走失败出口，补齐后可编辑", steps)
+	if len(steps) != 5 || steps[2].ExitPort != "fail" || steps[3].ExitPort != "next" || steps[4].ExitPort != "next" {
+		t.Fatal("显式零版本应失败，省略时沿用文档版本，明确指定的版本优先", steps)
 	}
 	doc := must(b.Document(p.ID, must(b.Documents(p.ID, DocumentFilter{}))[0].ID))
-	if doc.Title != "新题" || doc.Content != "不变" || doc.Version != 2 {
+	if doc.Title != "定稿" || doc.Content != "不变" || doc.Version != 3 {
 		t.Fatal("只更新标题时应保留正文", doc)
 	}
 }

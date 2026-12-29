@@ -20,6 +20,8 @@ for (const path of [
   '/blueprint/node-config.js',
   '/blueprint/call-config.js',
   '/blueprint/versions.js',
+  '/node-help.js',
+  '/node-search.js',
   '/detail.js',
   '/output.js',
   '/files.js',
@@ -55,10 +57,12 @@ const { id } = await api('projects', { name: '发行检查', mode: 'blank' })
 const project = 'projects/' + id + '/'
 const templates = await api(project + 'blueprints')
 assert.deepEqual(templates.map((t) => t.name).sort(), ['默认开发', '项目盘点'].sort())
-// 已完成的卡片应命中开发入口并跳过调用，不要求构建机有代理或凭据。
+const info = (await api('nodes')).find(n => n.kind === 'project.info')
+assert.deepEqual(info.menu.expand.map(p => p.id), ['name', 'path', 'description'])
+// 已完成的卡片保留添加事件，默认开发入口不会为它启动执行。
 const change = await api(project + 'tasks', { title: '验证看板', status: 'done' })
 assert.equal(change.events.length, 1)
-assert.equal(change.events[0].runIds.length, 1)
+assert.equal(change.events[0].runIds.length, 0)
 const doc = await api(project + 'documents', { title: '验收清单', content: '检查项目文档', taskIds: [change.task.id] })
 assert.equal((await api('tasks/' + change.task.id)).documents[0].id, doc.id)
 const op = await api(project + 'operations', {
@@ -77,35 +81,32 @@ await api(project + 'blueprints', {
     composites: [],
     nodes: [
       { id: 'entry', kind: 'event.operation.project', at: [0, 0], config: { operationId: op.id } },
-      { id: 'name', kind: 'project.name', at: [0, 160] },
+      { id: 'info', kind: 'project.info', at: [0, 160], expand: info.menu.expand },
       { id: 'show', kind: 'ui.show', at: [300, 0] },
     ],
     edges: [
       { kind: 'exec', from: ['entry', 'next'], to: ['show', 'in'] },
-      { kind: 'data', from: ['name', 'value'], to: ['show', 'text'] },
+      { kind: 'data', from: ['info', 'name'], to: ['show', 'text'] },
     ],
   },
 })
 const dispatch = await api('operations/' + op.id + '/trigger', { args: {} })
 assert.equal(dispatch.runIds.length, 1)
-for (const rid of [...change.events[0].runIds, ...dispatch.runIds]) {
-  let detail
-  for (let i = 0; i < 100; i++) {
-    detail = await api('runs/' + rid)
-    if (detail.run.finishedAt) break
-    await wait(50)
-  }
-  assert.equal(detail.run.status, 'completed')
-  if (rid === dispatch.runIds[0]) {
-    const step = detail.steps.at(-1)
-    const summary = await api('runs/' + rid + '?summary=true')
-    assert.equal(summary.stepCount, detail.steps.length)
-    assert.equal(summary.canvasSteps.at(-1).id, step.id)
-    assert.deepEqual((await api('runs/' + rid + '/steps?around=' + step.id)).items, detail.steps)
-    const result = await api('runs/' + rid + '/steps/' + step.id)
-    assert.equal(result.outputs.text, '发行检查')
-  }
+const rid = dispatch.runIds[0]
+let detail
+for (let i = 0; i < 100; i++) {
+  detail = await api('runs/' + rid)
+  if (detail.run.finishedAt) break
+  await wait(50)
 }
+assert.equal(detail.run.status, 'completed')
+const step = detail.steps.at(-1)
+const summary = await api('runs/' + rid + '?summary=true')
+assert.equal(summary.stepCount, detail.steps.length)
+assert.equal(summary.canvasSteps.at(-1).id, step.id)
+assert.deepEqual((await api('runs/' + rid + '/steps?around=' + step.id)).items, detail.steps)
+const result = await api('runs/' + rid + '/steps/' + step.id)
+assert.equal(result.outputs.text, '发行检查')
 const view = await api(project + 'board')
 assert.equal(view.cards[0].task.status, 'done')
 assert.equal(view.activeAgents, 0)

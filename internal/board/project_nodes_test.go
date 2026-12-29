@@ -215,7 +215,8 @@ func TestTaskFilterDispatchAndScopedResults(t *testing.T) {
 func TestUpgradeFromVersionOneKeepsSavedGraphsAndCards(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	pr := sampleProject(t, b)
-	task := must(b.ChangeTask(pr.ID, 0, object{"title": "旧卡片", "status": "done"}, false))
+	task := must(b.ChangeTask(pr.ID, 0, object{"title": "旧卡片"}, false))
+	runner.next(t).outputs(`{"complete":true,"report":"已实现"}`)
 	waitRun(t, b, task.Events[0].RunIDs[0], "completed")
 	graphs := must(b.Blueprints(pr.ID))
 	// 还原 v1 结构，保留真实任务、图和已完成的执行。

@@ -444,13 +444,17 @@ func TestCopiedOperationUsesTargetProjectAndCreatesIndependentRun(t *testing.T) 
 			{ID: "ok", Name: "确认", Type: "bool", Rule: bp.Values{"default": true}},
 		}}}}, link("e", "q"), bp.Edge{Kind: "data", From: bp.Endpoint{"e", "info"}, To: bp.Endpoint{"q", "prompt"}})
 	c.addGraph(path, "盘点", true, []bp.Node{entry("e", parent),
-		{ID: "name", Kind: "project.name"}, {ID: "path", Kind: "project.path"}, {ID: "desc", Kind: "project.description"},
+		{ID: "project", Kind: "project.info", Expand: []bp.Projection{
+			{ID: "name", Port: "value", Path: []string{"name"}},
+			{ID: "path", Port: "value", Path: []string{"path"}},
+			{ID: "desc", Port: "value", Path: []string{"description"}},
+		}},
 		{ID: "emit", Kind: "operation.emit.project", Config: bp.Values{"operationId": copied.ID}},
 		{ID: "first", Kind: "ui.show"}, {ID: "last", Kind: "ui.show"}},
 		link("e", "emit"), link("emit", "first"), link("first", "last"),
-		bp.Edge{Kind: "data", From: bp.Endpoint{"desc", "value"}, To: bp.Endpoint{"emit", "info"}},
-		bp.Edge{Kind: "data", From: bp.Endpoint{"name", "value"}, To: bp.Endpoint{"first", "text"}},
-		bp.Edge{Kind: "data", From: bp.Endpoint{"path", "value"}, To: bp.Endpoint{"last", "text"}})
+		bp.Edge{Kind: "data", From: bp.Endpoint{"project", "desc"}, To: bp.Endpoint{"emit", "info"}},
+		bp.Edge{Kind: "data", From: bp.Endpoint{"project", "name"}, To: bp.Endpoint{"first", "text"}},
+		bp.Edge{Kind: "data", From: bp.Endpoint{"project", "path"}, To: bp.Endpoint{"last", "text"}})
 	d := request[board.Dispatch](c, "POST", "operations/"+parent.ID+"/trigger", bp.Values{}, 202)
 	view := c.wait(d.RunIDs[0], "completed")
 	if len(view.ChildEventIDs) != 1 || len(view.Steps) != 4 {

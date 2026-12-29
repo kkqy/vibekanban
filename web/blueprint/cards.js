@@ -185,6 +185,14 @@ function nodeState(s, n, singleExit) {
 
 function caption(s, n) {
   const conf = n.config || {}
+  function fieldName() {
+    const field = properties(conf.of || conf.itemType, false, s.catalog).find(
+      (p) => JSON.stringify(p.path) === JSON.stringify(conf.path)
+    )
+    return field?.name || '整个值'
+  }
+  const original = n.label && ['action', 'function'].includes(n.category) && nodeDefinition(n.kind)?.name
+  if (original && !n.kind.startsWith('array.')) return original
   const event = changeEventDefinition(n.kind)
   if (event) {
     const parts = []
@@ -202,12 +210,8 @@ function caption(s, n) {
   switch (n.kind) {
     case 'constant':
       return (n.label ? '常量 ' : '') + summary(conf.type, conf.value, s.catalog)
-    case 'project.name':
-      return s.readonly ? '项目属性' : S.project.name
-    case 'project.description':
-      return s.readonly ? '项目属性' : S.project.description || '未填写项目说明'
-    case 'project.path':
-      return '项目属性'
+    case 'project.info':
+      return s.readonly ? '项目属性' : S.project?.name || '当前项目'
     case 'variable.get':
     case 'variable.getField': {
       const v = byID(s.g.variables, conf.variableId)
@@ -220,16 +224,26 @@ function caption(s, n) {
       return (live ? '当前值' : '初始值') + ' ' + summary(type, value, s.catalog)
     }
     case 'field':
+      return typeName(conf.of, s.catalog) + ' ' + fieldName()
     case 'array.find':
     case 'array.findIndex':
     case 'array.filter': {
-      const field = properties(conf.of || conf.itemType, false, s.catalog).find(
-        (p) => JSON.stringify(p.path) === JSON.stringify(conf.path)
-      )
-      if (n.kind === 'field') return [typeName(conf.of, s.catalog), field?.name].filter(Boolean).join(' ')
       const op = nodeDefinition(n.kind).configSchema.op.find((o) => o.value === conf.op)
-      return [field?.name || '整个值', op?.label, '比较值'].join('')
+      return [fieldName(), op?.label, '比较值'].join('')
     }
+    case 'array.project':
+      return '提取' + fieldName()
+    case 'array.sort':
+      return '按' + fieldName() + (conf.descending ? '降序' : '升序')
+    case 'array.unique':
+      return '按' + fieldName() + '去重'
+    case 'array.intersect':
+      return '按' + fieldName() + '求交集'
+    case 'array.diff':
+      return '按' + fieldName() + '求差集'
+    case 'array.remove':
+    case 'array.contains':
+      return '按' + fieldName() + '匹配'
     case 'and':
     case 'or':
     case 'not':
@@ -256,12 +270,9 @@ function caption(s, n) {
       return conf.open ? '初始打开' : '初始关闭'
     case 'ui.show':
       return conf.format === 'plain' ? '纯文本' : 'Markdown'
-    case 'array.sort':
-      return conf.descending ? '降序' : '升序'
     case 'agent.call': {
-      const src = source(s.g, [n.id, 'agent'])
-      const agent = src ? s.layout[src[0]]?.name : summary('agent', portAt(n, 'in:agent')?.rule?.default)
-      return '新对话 ' + agent
+      const agent = portAt(n, 'in:agent')?.rule?.default
+      return !agent || source(s.g, [n.id, 'agent']) ? '新对话' : '新对话 ' + summary('agent', agent)
     }
     case 'session.continue':
       return '沿用原会话的上下文'
@@ -284,7 +295,7 @@ function caption(s, n) {
       if (controls.includes(n.kind)) return '流程控制'
       return (
         {
-          array: '数组',
+          array: original || '数组',
           text: '文本',
           time: '时间',
           git: 'Git 查询',
@@ -296,24 +307,49 @@ function caption(s, n) {
   }
 }
 
+// 连线没有传来值时，部分输入会沿用节点自身的配置或文档快照。
+export function inputFallback(n, pin, layout) {
+  if (pin.targets && layout) {
+    const labels = pin.targets.map(([node, id]) => inputFallback(layout[node], { id }))
+    if (labels.every((label) => label === labels[0])) return labels[0]
+    return pin.required ? undefined : '沿用各自规则'
+  }
+  if (n.kind === 'agent.call' && ['model', 'mcpIds', 'skillIds'].includes(pin.id)) return '继承代理'
+  if (n.kind === 'document.edit' && pin.id === 'baseVersion') return '用文档版本'
+  if (['agent.call', 'session.continue'].includes(n.kind) && pin.id === 'prompt') return '用提示词模板'
+}
+
+export function defaultText(s, n, pin) {
+  const value = pin.rule.default
+  if (n.kind.startsWith('document.') && pin.id === 'folderId')
+    return value === '' ? '根目录' : byID(S.documentFolders, value)?.name || '目录已删除'
+  if (n.kind === 'document.move' && pin.id === 'beforeId' && value)
+    return byID(S.documents, value)?.title || '文档不可用'
+  return summary(pin.type, value, s.catalog)
+}
+
 function chip(s, n, pin) {
   const wiredOnly = hasSession(pin.type, s.catalog)
-  const inherit = n.kind === 'agent.call' && ['model', 'mcpIds', 'skillIds'].includes(pin.id)
-  const showPlus = !wiredOnly && pin.rule?.optional && !inherit
-  let value
-  if (wiredOnly) value = s.readonly ? '未连接' : '连接'
-  else if (showPlus) value = s.readonly ? '可选，未设置默认值' : '可选，点击设置默认值'
-  else if (pin.rule?.optional && inherit) value = '继承代理'
-  else if (n.kind.startsWith('document.') && pin.id === 'folderId' && pin.rule?.default != null)
-    value = pin.rule.default === '' ? '根目录' : byID(S.documentFolders, pin.rule.default)?.name || '目录已删除'
-  else if (n.kind === 'document.move' && pin.id === 'beforeId' && pin.rule?.default)
-    value = byID(S.documents, pin.rule.default)?.title || '文档不可用'
-  else value = summary(pin.type, pin.rule?.default, s.catalog)
-  const title = esc(pin.name + ' ' + typeName(pin.type, s.catalog) + '，' + value)
+  const hasDefault = pin.rule?.default !== undefined
+  const fallback = inputFallback(n, pin, s.layout)
+  const showPlus = !wiredOnly && !hasDefault && !fallback
+  const missing = !hasDefault && pin.required
+  const need = missing ? '运行时需要值' : '可选'
+  let value, hint
+  if (wiredOnly) {
+    value = s.readonly ? '未连接' : '连接'
+    hint = need + '，由连线提供'
+  } else if (showPlus) {
+    hint = need + (s.readonly ? '，未设置默认值' : '，点击设置默认值')
+  } else {
+    value = hasDefault ? defaultText(s, n, pin) : fallback
+    hint = (hasDefault ? '默认值 ' : '未收到值时') + value
+  }
+  const title = esc(pin.name + ' ' + typeName(pin.type, s.catalog) + '，' + hint)
   const action = s.readonly
     ? 'disabled'
     : `data-do="${wiredOnly ? 'link' : 'rule'}"${showPlus ? ' data-mode="default"' : ''} data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
-  return `<button type="button" class="bp-chip${showPlus ? ' optional' : ''}" title="${title}" aria-label="${title}" ${action}>${showPlus ? icon('plus', 15) : esc(value)}</button>`
+  return `<button type="button" class="bp-chip${showPlus ? ' unset' : ''}${missing ? ' required' : ''}" title="${title}" aria-label="${title}" ${action}>${showPlus ? icon('plus', 15) : esc(value)}</button>`
 }
 
 function socket(s, pin, x, y, connected) {
@@ -354,7 +390,7 @@ function socket(s, pin, x, y, connected) {
 
 // 执行引脚在标题两侧各自居中，分支文字和拖线落点共用相同的行距。
 const branchStep = 28
-export function cardLayout(n) {
+export function cardLayout(n, { expanded = false, connected = () => false } = {}) {
   const compact =
     n.category !== 'composite' &&
     n.ports.length === 1 &&
@@ -372,7 +408,12 @@ export function cardLayout(n) {
           : 342
   const exec = { in: [], out: [] }
   const data = { in: [], out: [] }
+  let canToggle = false
   for (const pin of n.ports) {
+    if (pin.advanced && pin.rule?.default === undefined && !connected(pin)) {
+      canToggle = true
+      if (!expanded) continue
+    }
     const group = pin.kind === 'exec' ? exec : data
     group[pin.direction].push(pin)
   }
@@ -385,8 +426,8 @@ export function cardLayout(n) {
     data[dir].forEach((pin, i) => pins.push({ pin, x, y: compact ? 39 : headHeight + 26 + i * 32 }))
   }
   const rows = Math.max(data.in.length, data.out.length)
-  const height = compact ? 78 : headHeight + (rows ? 20 + rows * 32 : 0)
-  return { compact, start, width, height, headHeight, exec, pins }
+  const height = compact ? 78 : headHeight + (rows ? 20 + rows * 32 : 0) + (canToggle ? 28 : 0)
+  return { compact, start, width, height, headHeight, exec, pins, canToggle }
 }
 
 function branchLabels(ports) {
@@ -395,14 +436,23 @@ function branchLabels(ports) {
 }
 
 export function nodeShape(s, n) {
-  const { compact, start, width, height, headHeight, exec, pins } = cardLayout(n)
+  const expanded = s.expandedPins?.has(n.id) || false
+  function origin(pin) {
+    const link = s.view.links.get(n.id)?.get(keyOf(pin))
+    if (link) return link.from
+    if (s.inside && pin.direction === 'in' && pin.kind === 'data') {
+      const src = source(s.g, pair(n.id, pin)[0])
+      if (src) return [src[0], 'out:' + src[1]]
+    }
+  }
+  const { compact, start, width, height, headHeight, exec, pins, canToggle } =
+    cardLayout(n, { expanded, connected: origin })
   const rows = { in: [], out: [] }
   const items = []
   const [state, label] = nodeState(s, n, exec.out.length === 1)
   const status = label ? `<span class="bp-status">${esc(label)}</span>` : ''
   const title = `<b title="${esc(n.name)}">${esc(n.name || n.kind)}</b>`
-  const original = n.label && ['action', 'function'].includes(n.category) && nodeDefinition(n.kind)?.name
-  const sub = esc(original || caption(s, n))
+  const sub = esc(caption(s, n))
   let kind = n.category
   let html
   if (start) {
@@ -428,13 +478,8 @@ export function nodeShape(s, n) {
   for (const { pin, x, y } of pins) {
     const dir = pin.direction
     const right = dir === 'out'
-    const link = s.view.links.get(n.id)?.get(keyOf(pin))
-    let from = link?.from
-    if (s.inside && !right && pin.kind === 'data' && !from) {
-      const src = source(s.g, pair(n.id, pin)[0])
-      if (src) from = [src[0], 'out:' + src[1]]
-    }
-    items.push(socket(s, pin, x, y, !!(link || from)))
+    const from = origin(pin)
+    items.push(socket(s, pin, x, y, !!from))
     if (pin.kind === 'exec' || compact) continue
     const type = typeName(pin.type, s.catalog)
     const stacked =
@@ -464,6 +509,8 @@ export function nodeShape(s, n) {
   }
   if (rows.in.length || rows.out.length)
     html += `<div class="bp-ports"><div>${rows.in.join('')}</div><div>${rows.out.join('')}</div></div>`
+  if (canToggle)
+    html += `<button type="button" class="bp-more" data-do="toggle-pins" data-id="${esc(n.id)}" aria-expanded="${expanded}">${icon(expanded ? 'up' : 'down', 15)}${expanded ? '收起' : '更多参数'}</button>`
   return {
     id: n.id,
     x: n.at[0],

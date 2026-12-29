@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { state } = await import('../../web/ui.js')
-const { palette } = await import('../../web/blueprint/palette.js')
+const { palette, paletteGroups, paletteIndex, connectionOptions, addNode } = await import('../../web/blueprint/palette.js')
+const { findNodes } = await import('../../web/node-search.js')
 const { operationChanges, disconnectMissing, properties } = await import('../../web/blueprint/document.js')
-const { stepLabel, nodeShape } = await import('../../web/blueprint/cards.js')
-const { fixedOptions } = await import('../../web/blueprint/options.js')
+const { stepLabel, nodeShape, cardLayout } = await import('../../web/blueprint/cards.js')
+const { fixedOptions, routeEditor } = await import('../../web/blueprint/options.js')
 const { nodeConfig } = await import('../../web/blueprint/node-config.js')
 
 const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }))
@@ -90,6 +91,100 @@ test('目录决定菜单顺序和初值，事件各自独立，变量和项目�
   assert.equal(items.find((o) => o.kind === 'agent.profile').config.profileId, 'reviewer')
 })
 
+test('节点库按类型和变量折叠，搜索跨过折叠层直接定位可创建的选项', () => {
+  state.project = {}
+  state.catalog = { operations: [], types: [] }
+  state.builtins = [{ kind: 'struct', id: 'task', fields: [
+    { id: 'id', name: '编号', type: 'int' },
+    { id: 'title', name: '标题', type: 'text' },
+  ] }]
+  state.nodes = library(
+    ['constant'], ['field'], ['variable.get'], ['variable.set'], ['variable.getField'], ['variable.setField'],
+    ['join'], ['wait'], ['not'], ['array.filter', { itemType: 'task' }]
+  )
+  const groups = { constant: '常量', field: '读取属性', variable: '变量' }
+  const keywords = { join: ['合流', '等待全部'], wait: ['等待'], not: ['取非'], 'array.filter': ['过滤'] }
+  for (const node of state.nodes) {
+    node.menu.group = groups[node.kind.split('.')[0]] || '其他'
+    node.menu.keywords = keywords[node.kind]
+  }
+  const g = { variables: [
+    { id: 'a', name: '待审核', type: 'task' }, { id: 'b', name: '负责人', type: 'text' },
+  ] }
+  const items = palette({ g })
+  const tree = paletteGroups(items)
+  for (const suffix of ['', '[]']) {
+    const group = tree.get(suffix ? '数组常量' : '常量')
+    assert.deepEqual(group.indices.map(i => items[i].config.type), ['text', 'int', 'bool', 'decimal'].map(t => t + suffix))
+    assert.equal([...group.children.values()][0].name, '更多类型')
+  }
+  const variables = tree.get('变量').children
+  assert.equal(variables.size, 2)
+  assert.equal(variables.get('var:a').indices.length, 2)
+  assert.deepEqual([...variables.get('var:a').children.values()].map(v => v.name), ['读取属性', '设置属性'])
+  assert.equal(tree.get('读取属性').children.get('field:task').indices.length, 2)
+  assert.deepEqual(palette({ g }, null, 'b').map(o => o.name), ['读取负责人', '设置负责人'])
+  const index = paletteIndex(items)
+  const first = term => items[findNodes(index, term)[0].i]
+  for (const [term, kind] of Object.entries({ 合流: 'join', 等待: 'wait', 取非: 'not', 过滤: 'array.filter' }))
+    assert.equal(first(term).kind, kind)
+  for (const term of ['任务.标题', '任务标题', ' 标题   任务 '])
+    assert.deepEqual(first(term).config, { of: 'task', path: ['title'] })
+  assert.deepEqual(first('设置 待审核 标题').config, { variableId: 'a', path: ['title'] })
+  assert.equal(first('任务数组常量').config.type, 'task[]')
+})
+
+test('任务数组保留目录的编号和标题预设，反向连线按结果类型选择属性', () => {
+  state.catalog = { operations: [], types: [] }
+  state.builtins = [{ kind: 'struct', id: 'task', fields: [
+    { id: 'id', name: '编号', type: 'int' },
+    { id: 'projectId', name: '项目编号', type: 'text' },
+    { id: 'title', name: '标题', type: 'text' },
+    { id: 'status', name: '状态', type: 'enum:status' },
+  ] }]
+  state.nodes = library(
+    ['array.sort', { itemType: 'task', path: ['id'] }],
+    ['array.project', { itemType: 'task', path: ['title'] }]
+  )
+  const paths = (type, direction) => palette({}, type && { pin: { type, direction } }).map(o => o.config.path)
+  assert.deepEqual(paths(), [['id'], ['title']])
+  assert.deepEqual(paths('task[]', 'out'), [['id'], ['title']])
+  assert.deepEqual(paths('text[]', 'in'), [[], ['title']])
+  assert.deepEqual(paths('int[]', 'in'), [[], ['id']])
+  assert.deepEqual(paths('enum:status[]', 'in'), [[], ['status']])
+})
+
+test('项目信息从文本输入反向搜索时命中对应引脚，新建后保留展开及连线', async () => {
+  state.nodes = library(['project.info'])
+  state.nodes[0].menu.keywords = ['获取项目名称', '获取项目路径', '获取项目说明']
+  state.nodes[0].menu.expand = ['name', 'path', 'description'].map(id => ({ id, port: 'value', path: [id] }))
+  const g = { nodes: [], edges: [], composites: [] }
+  const editor = {
+    g, canvas: { toDocument: p => p }, change: fn => fn(g), added() {},
+  }
+  const tail = { id: 'dest', pin: { kind: 'data', id: 'text', type: 'text', direction: 'in' } }
+  const [item] = palette(editor, tail)
+  const names = ['项目名称', '项目路径', '项目说明']
+  const ports = [{ id: 'value', kind: 'data', type: 'struct:projectInfo', direction: 'out' }]
+  item.expand.forEach(({ id }, i) => ports.push({ id, kind: 'data', type: 'text', name: names[i], direction: 'out' }))
+  const options = connectionOptions(item, { category: 'function', ports }, tail.pin)
+  const [match] = findNodes(paletteIndex(options), '获取项目路径')
+  await addNode(editor, options[match.i], [400, 200], tail)
+  assert.deepEqual(g.nodes[0].expand, state.nodes[0].menu.expand)
+  assert.deepEqual(g.edges[0].from, [g.nodes[0].id, 'path'])
+})
+
+test('拖线可以命中折叠的高级参数，其他未接线的参数不占落点高度', () => {
+  const source = { kind: 'data', direction: 'out', type: 'int' }
+  const timeout = { id: 'timeout', kind: 'data', type: 'int', direction: 'in', advanced: true }
+  const node = { category: 'action', ports: [{ ...timeout, id: 'limit' }, timeout] }
+  assert.equal(cardLayout(node).pins.length, 0)
+  const options = connectionOptions({}, node, source)
+  assert.deepEqual(options.map(o => o.join.id), ['limit', 'timeout'])
+  const [{ x, y }] = cardLayout(node, { connected: pin => pin === timeout }).pins
+  assert.deepEqual(options[1].offset, [x, y])
+})
+
 test('新建节点使用目录预设，拖线只改兼容的数值类型和对应的转换端', () => {
   const type = choices({ int: '整数', decimal: '小数' })
   state.nodes = library(
@@ -126,6 +221,20 @@ test('从数组拖线保留对应类型，单个元素连到比较值，下标�
   const [,, find, index] = configs('int', 'in')
   assert.deepEqual(find, { itemType: 'int', path: [], op: 'eq' })
   assert.deepEqual(index, preset)
+})
+
+test('枚举配置只列出成员，多路分支额外显示未提供出口', () => {
+  state.catalog = { types: [] }
+  state.builtins = [{ kind: 'enum', id: 'status', name: '任务状态', members: [{ name: '未完成' }, { name: '已完成' }] }]
+  const rows = { replaceChildren() {} }
+  const fields = {
+    '.route-rows': rows, '.route-hint': {}, '[name=keyType]': { value: 'enum:status' }, '[data-do=add-route]': {},
+  }
+  for (const kind of ['pick', 'switch']) {
+    routeEditor({ querySelector: (key) => fields[key] }, kind, { keyType: 'enum:status', type: 'text' })
+    const names = [...rows.innerHTML.matchAll(/class="choice">([^<]+)</g)].map(m => m[1])
+    assert.deepEqual(names, kind === 'pick' ? ['未完成', '已完成'] : ['未完成', '已完成', '未提供'])
+  }
 })
 
 test('数组比较方式来自当前节点，随比较字段和元素类型更新', (t) => {

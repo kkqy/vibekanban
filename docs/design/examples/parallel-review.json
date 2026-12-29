@@ -107,11 +107,12 @@
       "config": {"itemType":"struct:suggestion","min":0,"max":3},
       "inputs": {"prompt":{"default":"选出要创建的后续任务，最多三项。"}}
     },
-    {"id":"each","kind":"foreach","at":[3030,240],"config":{"itemType":"struct:suggestion"}},
+    {
+      "id":"each","kind":"foreach","at":[3030,240],"config":{"itemType":"struct:suggestion"},
+      "expand":[{"id":"title","port":"item","path":["title"]},{"id":"content","port":"item","path":["content"]}]
+    },
     {"id":"cancel","kind":"ui.show","at":[3030,680],"inputs":{"text":{"default":"已取消选择，未创建任务。"}}},
-    {"id":"title","kind":"field","at":[3340,460],"config":{"of":"struct:suggestion","path":["title"]}},
-    {"id":"content","kind":"field","at":[3340,720],"config":{"of":"struct:suggestion","path":["content"]}},
-    {"id":"create","kind":"task.create","at":[3700,240],"inputs":{"status":{"default":"todo"}}}
+    {"id":"create","kind":"task.create","at":[3340,240],"inputs":{"status":{"default":"todo"}}}
   ],
   "edges": [
     {"kind":"exec","from":["event","next"],"to":["plan","in"]},
@@ -148,10 +149,8 @@
     {"kind":"data","from":["summary","report"],"to":["show","text"]},
     {"kind":"data","from":["summary","followUps"],"to":["select","items"]},
     {"kind":"data","from":["select","selected"],"to":["each","items"]},
-    {"kind":"data","from":["each","item"],"to":["title","value"]},
-    {"kind":"data","from":["each","item"],"to":["content","value"]},
-    {"kind":"data","from":["title","value"],"to":["create","title"]},
-    {"kind":"data","from":["content","value"],"to":["create","content"]}
+    {"kind":"data","from":["each","title"],"to":["create","title"]},
+    {"kind":"data","from":["each","content"],"to":["create","content"]}
   ],
   "groups": [],
   "composites": []

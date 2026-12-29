@@ -13,7 +13,7 @@ func (p *portBuilder) object(g Graph, c Catalog) error {
 		if c.HasSession(typ) || c.HasSession(n.Str("of")) {
 			return fmt.Errorf("会话只能通过连线传递，请使用「获取会话代理」读取代理")
 		}
-		p.input("value", "输入", n.Str("of"))
+		p.input("value", "输入", n.Str("of")).Required = true
 		p.value(typ)
 	case "constant":
 		p.Category = "constant"
@@ -71,7 +71,7 @@ func (p *portBuilder) object(g Graph, c Catalog) error {
 			return fmt.Errorf("请选择结构体")
 		}
 		for _, f := range def.Fields {
-			p.input(f.ID, f.Name, f.Type)
+			p.input(f.ID, f.Name, f.Type).Required = true
 		}
 		p.value(typ)
 	}
@@ -102,7 +102,7 @@ func (p *portBuilder) array(c Catalog) error {
 	case "array.merge":
 		return p.repeatedInputs(item+"[]", item+"[]")
 	}
-	p.input("items", "数组", item+"[]")
+	p.input("items", "数组", item+"[]").Required = true
 	var path []string
 	t := item
 	switch n.Kind {
@@ -120,26 +120,26 @@ func (p *portBuilder) array(c Catalog) error {
 	case "array.count":
 		result = "int"
 	case "array.at":
-		p.inputDefault("index", "下标", "int", float64(0))
+		p.inputDefault("index", "下标", "int", float64(0)).Required = true
 		result = item
 	case "array.filter", "array.find", "array.findIndex":
 		if !validComparison(t, n.Str("op")) {
 			return fmt.Errorf("请选择与字段类型匹配的比较方式")
 		}
-		p.input("value", "比较值", t)
+		p.input("value", "比较值", t).Required = true
 		if n.Kind == "array.find" {
 			result = item
 		} else if n.Kind == "array.findIndex" {
 			result = "int"
 		}
 	case "array.append":
-		p.input("value", "元素", item)
+		p.input("value", "元素", item).Required = true
 	case "array.remove":
-		p.input("value", "移除值", t)
+		p.input("value", "移除值", t).Required = true
 	case "array.removeAt":
-		p.inputDefault("index", "下标", "int", float64(0))
+		p.inputDefault("index", "下标", "int", float64(0)).Required = true
 	case "array.contains":
-		p.input("value", "查找值", t)
+		p.input("value", "查找值", t).Required = true
 		result = "bool"
 	case "array.sort":
 		def, _ := c.Type(t)
@@ -147,7 +147,7 @@ func (p *portBuilder) array(c Catalog) error {
 			return fmt.Errorf("请选择可排序的字段")
 		}
 	case "array.slice":
-		p.inputDefault("start", "起始下标", "int", float64(0))
+		p.inputDefault("start", "起始下标", "int", float64(0)).Required = true
 		p.input("length", "长度", "int")
 	case "array.project":
 		if len(path) == 0 {
@@ -155,7 +155,7 @@ func (p *portBuilder) array(c Catalog) error {
 		}
 		result = t + "[]"
 	case "array.diff", "array.intersect":
-		p.input("other", "对照数组", item+"[]")
+		p.input("other", "对照数组", item+"[]").Required = true
 	}
 	p.value(result)
 	return nil

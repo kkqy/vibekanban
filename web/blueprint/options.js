@@ -98,8 +98,10 @@ export function routeEditor(el, kind, c) {
       rows.innerHTML =
         '<div class="row wrap">' +
         members.map((m) => `<span class="choice">${esc(m.name)}</span>`).join('') +
-        '<span class="choice">其他</span></div>'
-      hint.textContent = '按枚举成员生成分支，新增成员会随定义更新。'
+        (kind === 'switch' ? '<span class="choice">未提供</span>' : '') + '</div>'
+      hint.textContent = kind === 'switch'
+        ? '每个枚举成员对应一个出口。缺少匹配值时走「未提供」。'
+        : '每个枚举成员对应一个输入。运行时需要提供匹配值。'
       return
     }
     if (fork) {

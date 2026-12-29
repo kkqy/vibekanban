@@ -15,10 +15,16 @@ type Plan struct {
 	Entries map[string][]string
 	Next    map[Endpoint]Endpoint
 	Sources map[Endpoint]Endpoint
+	// 只收录模板具名参数，值表示模板是否引用了它。
+	templateArgs map[Endpoint]bool
 }
 
 func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
-	p := &Plan{Graph: g, Catalog: c, Nodes: map[string]Node{}, Layout: map[string]Descriptor{}, Entries: map[string][]string{}, Next: map[Endpoint]Endpoint{}, Sources: map[Endpoint]Endpoint{}}
+	p := &Plan{
+		Graph: g, Catalog: c, Nodes: map[string]Node{}, Layout: map[string]Descriptor{},
+		Entries: map[string][]string{}, Next: map[Endpoint]Endpoint{}, Sources: map[Endpoint]Endpoint{},
+		templateArgs: map[Endpoint]bool{},
+	}
 	issues := []Diagnostic{}
 	issue := func(id, pin, msg string) {
 		issues = append(issues, Diagnostic{Code: "invalid_graph", NodeID: id, PortID: pin, Message: msg})
@@ -87,6 +93,9 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			if err := c.CheckFields(n.Fields("outputs"), false); err != nil {
 				issue(n.ID, "", err.Error())
 			}
+			for _, f := range args {
+				p.templateArgs[Endpoint{n.ID, f.ID}] = false
+			}
 			for _, part := range Decode[[]Values](n.Config["template"]) {
 				if _, ok := part["text"].(string); ok {
 					continue
@@ -97,6 +106,7 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 					issue(n.ID, "prompt", "模板引用了未声明的输入 "+name)
 					continue
 				}
+				p.templateArgs[Endpoint{n.ID, name}] = true
 				if _, err := c.FieldType(args[idx].Type, Decode[[]string](part["path"]), false); err != nil {
 					issue(n.ID, "prompt", err.Error())
 				}

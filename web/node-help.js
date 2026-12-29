@@ -1,14 +1,13 @@
 import { $, state as S, esc, option, projectPath, request, showModal, targetNames } from './ui.js'
 import { icon } from './icons.js'
 import { typeName, summary, hasSession, builtinShapes } from './fields.js'
-import { nodeIcon } from './blueprint/cards.js'
+import { inputFallback, nodeIcon } from './blueprint/cards.js'
 import { properties } from './blueprint/document.js'
+import { compact, findNodes } from './node-search.js'
 
 const categoryNames = {
   event: '事件', action: '动作', function: '函数', variable: '变量', constant: '常量', composite: '组合',
 }
-
-const compact = text => text.toLowerCase().replace(/\s+/g, '')
 
 // 用当前画布补全动态名称和引脚，不把输入值、任务内容或执行结果写进搜索文本。
 export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes = [], current } = {}) {
@@ -47,7 +46,9 @@ export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes 
     const { kind, name, keywords, group, summary, usage, example, notes = [] } = entry
     const node = current?.kind === kind ? current : null
     const ports = node?.ports || entry.ports
-    const names = [name, kind, ...new Set([...(aliases[kind] || []), ...keywords])]
+    const dynamic = aliases[kind] || []
+    const names = [name, kind, ...new Set([...dynamic, ...keywords])]
+    if (kind === 'field' || kind.endsWith('Field')) names.push(...dynamic.map(n => n.replaceAll('.', '')))
     const keys = names.map(compact)
     const pins = ports.flatMap(p => [p.name, p.id, p.type, typeName(p.type, catalog)]).join(' ').toLowerCase()
     const text = [group, categoryNames[entry.category], ...keys, pins, summary, ...usage, example, ...notes]
@@ -55,33 +56,14 @@ export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes 
   })
 }
 
-export function findNodes(index, query, group = '') {
-  const terms = query.toLowerCase().trim().split(/\s+/)
-  const q = terms.join('')
-  const matches = index.filter(e => (!group || e.group === group) && terms.every(t => e.search.includes(t)))
-  if (!q) return matches
-  // 优先展示名称、标识和别名命中，再列出正文中提到该词的节点。
-  const rank = ({ keys, pins }) => {
-    if (keys[0] === q || keys[1] === q) return 0
-    if (keys.includes(q)) return 1
-    if (keys.some(n => n.includes(q))) return 2
-    if (terms.every(t => keys.some(n => n.includes(t)))) return 3
-    if (pins.includes(q)) return 4
-    return 5
-  }
-  return matches.sort((a, b) => rank(a) - rank(b))
-}
-
 function symbol(entry) {
   return `<span class="guide-symbol" data-category="${entry.category}" aria-hidden="true">${nodeIcon(entry.kind)}</span>`
 }
 
-function unconnected(entry, p, catalog) {
-  if (hasSession(p.type, catalog)) return '需连线'
-  if (entry.node?.config?.inputSchema?.required?.includes(p.id) && p.rule?.optional) return '必填'
-  if (p.rule?.optional && entry.kind === 'agent.call' && ['model', 'mcpIds', 'skillIds'].includes(p.id))
-    return '继承代理'
-  if (p.rule?.default === undefined) return '无默认值'
+function inputHint(entry, p, catalog) {
+  if (hasSession(p.type, catalog)) return p.required ? '需连线' : '可不连接'
+  if (p.rule?.default === undefined)
+    return inputFallback(entry, p) || (p.required ? '运行时需要值' : '可省略')
   if (entry.node?.inputs?.[p.id]) return '已设默认值'
   return p.rule.default === '\n' ? '换行符' : summary(p.type, p.rule.default, catalog)
 }
@@ -97,8 +79,8 @@ function ports(entry, catalog) {
       `<span>${esc(p.name)}</span>`).join('')}</dd></div>`)
     const data = pins.filter(p => p.kind === 'data')
     if (data.length) tables.push(`<table aria-label="数据${input ? '输入' : '输出'}">
-      <thead><tr><th scope="col">数据${input ? '输入' : '输出'}</th><th scope="col">类型</th>${input ? '<th scope="col">未连线时</th>' : ''}</tr></thead>
-      <tbody>${data.map(p => `<tr><th scope="row">${esc(p.name)}</th><td>${esc(typeName(p.type, catalog))}</td>${input ? `<td>${esc(unconnected(entry, p, catalog))}</td>` : ''}</tr>`).join('')}</tbody>
+      <thead><tr><th scope="col">数据${input ? '输入' : '输出'}</th><th scope="col">类型</th>${input ? '<th scope="col">未收到值时</th>' : ''}</tr></thead>
+      <tbody>${data.map(p => `<tr><th scope="row">${esc(p.name)}${p.advanced ? '（更多参数）' : ''}</th><td>${esc(typeName(p.type, catalog))}</td>${input ? `<td>${esc(inputHint(entry, p, catalog))}</td>` : ''}</tr>`).join('')}</tbody>
     </table>`)
   }
   return `<section class="guide-ports"><h4>${entry.node ? '当前节点引脚' : '示例引脚'}</h4>
