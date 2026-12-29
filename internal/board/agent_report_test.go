@@ -12,7 +12,7 @@ func TestCorrectionFailureKeepsSessionAndUsage(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "补问", `{"format":1,
-	"nodes":[{"id":"event","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	"nodes":[{"id":"event","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	{"id":"start","kind":"agent.call"},
 	{"id":"ask","kind":"session.continue","inputs":{"prompt":{"default":"继续"}}}],
 	"edges":[{"kind":"exec","from":["event","next"],"to":["start","in"]},

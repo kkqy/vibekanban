@@ -10,7 +10,7 @@ func TestReplayKeepsActiveArrivalsAndErrorSources(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, h := operationGraph(t, b, p.ID, "并行核对", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"fork","kind":"fork","config":{"outputs":["one","two","three"]}},
  {"id":"ask","kind":"ui.confirm"},{"id":"delay","kind":"delay","inputs":{"seconds":{"default":3600}}},
  {"id":"a","kind":"ui.show"},{"id":"b","kind":"ui.show"},{"id":"x","kind":"ui.show"},{"id":"y","kind":"ui.show"}],

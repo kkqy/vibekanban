@@ -2,6 +2,7 @@ package blueprint
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -35,15 +36,78 @@ func TestLibraryPresetsOnlyApplyToNewNodes(t *testing.T) {
 	}
 }
 
-func TestMathDraftDoesNotInheritMenuOptions(t *testing.T) {
-	nodes := Library()
-	i := slices.IndexFunc(nodes, func(n Descriptor) bool { return n.Kind == "math" })
-	if i < 0 || nodes[i].Menu.Preset["op"] != "add" || len(nodes[i].Config["op"]) == 0 {
-		t.Fatal("算术节点需要提供运算选项并预选加法")
+func TestEventLibraryMatchesCompiledEntries(t *testing.T) {
+	g := Graph{Format: 1}
+	for _, d := range Library() {
+		if d.Category != "event" || strings.HasPrefix(d.Kind, "event.operation.") {
+			continue
+		}
+		if d.Config["event"] != nil || !hasOption(d.Config["source"], "user") {
+			t.Fatal("事件节点仅提供筛选项", d)
+		}
+		task := strings.HasPrefix(d.Kind, "event.task.")
+		if hasOption(d.Config["beforeStatus"], "todo") != (task && d.Kind != "event.task.added") ||
+			hasOption(d.Config["status"], "done") != (task && d.Kind != "event.task.deleted") {
+			t.Fatal("状态筛选应与任务快照一致", d)
+		}
+		g.Nodes = append(g.Nodes, Node{ID: d.Kind, Kind: d.Kind})
 	}
-	// 未填完的节点须保留左值引脚，不能因为新建时预选加法就生成右值和结果。
-	d, err := Describe(Node{Kind: "math", Config: Values{"type": "int"}}, Graph{}, Catalog{})
-	if err == nil || len(d.Ports) != 1 || d.Ports[0].ID != "left" || d.Config == nil || len(d.Config) != 0 {
-		t.Fatal("草稿应返回部分引脚和空选项", d, err)
+	plan, issues := Compile(g, Catalog{})
+	if len(issues) != 0 || len(plan.Entries) != 11 {
+		t.Fatal("每个任务和文档事件都应有独立入口", plan.Entries, issues)
+	}
+	for _, n := range g.Nodes {
+		key := strings.TrimPrefix(n.Kind, "event.")
+		if !slices.Equal(plan.Entries[key], []string{n.ID}) {
+			t.Fatal("事件分发应使用业务事件名称", key, plan.Entries)
+		}
+	}
+}
+
+func TestDataNodePresetsAndPins(t *testing.T) {
+	nodes := Library()
+	for _, tc := range []struct {
+		kind, inputs, output string
+	}{
+		{"math.pow", "left right", "decimal"},
+		{"math.abs", "value", "decimal"},
+		{"math.round", "value", "int"},
+		{"compare.le", "left right", "bool"},
+		{"text.starts", "text part", "bool"},
+		{"array.find", "items match.right", "task"},
+		{"array.findIndex", "items match.right", "int"},
+		{"array.filter", "items match.right", "task[]"},
+		{"array.remove", "items value", "task[]"},
+		{"array.removeAt", "items index", "task[]"},
+	} {
+		i := slices.IndexFunc(nodes, func(n Descriptor) bool { return n.Kind == tc.kind })
+		if i < 0 {
+			t.Fatal("缺少节点", tc.kind)
+		}
+		node := nodes[i]
+		for _, key := range []string{"op", "by", "result"} {
+			if node.Menu.Preset[key] != nil || node.Config[key] != nil {
+				t.Fatal("操作由节点种类决定", tc.kind, key)
+			}
+		}
+		d, err := Describe(Node{Kind: tc.kind, Config: node.Menu.Preset}, Graph{}, Catalog{})
+		var inputs []string
+		for _, pin := range d.Ports {
+			if pin.Direction == "in" {
+				inputs = append(inputs, pin.ID)
+			}
+		}
+		if err != nil || strings.Join(inputs, " ") != tc.inputs || d.ValueType() != tc.output {
+			t.Fatal("预设引脚与节点用途不符", tc.kind, d.Ports, err)
+		}
+	}
+	for _, n := range []Node{
+		{Kind: "math.add"},
+		{Kind: "compare.lt", Config: Values{"type": "bool"}},
+		{Kind: "array.find", Config: Values{"itemType": "text"}},
+	} {
+		if _, err := Describe(n, Graph{}, Catalog{}); err == nil {
+			t.Fatal("无效配置不应继承菜单预设", n)
+		}
 	}
 }

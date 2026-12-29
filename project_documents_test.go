@@ -85,7 +85,7 @@ func TestDocumentOperationAndTaskLinkAPI(t *testing.T) {
 	card := request[board.Mutation](c, "POST", path+"tasks", bp.Values{"title": "整理", "status": "done"}, 201).Task
 	doc := request[board.DocumentDetail](c, "POST", path+"documents", bp.Values{"title": "摘要", "taskIds": []int64{card.ID}}, 201)
 	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "写入摘要", Target: "document"}, 201)
-	c.addGraph(path, "汇总", true, []bp.Node{entry("start", op.ID), {ID: "append", Kind: "document.append", Inputs: map[string]bp.Values{"content": {"default": "蓝图的执行结果"}}}},
+	c.addGraph(path, "汇总", true, []bp.Node{entry("start", op), {ID: "append", Kind: "document.append", Inputs: map[string]bp.Values{"content": {"default": "蓝图的执行结果"}}}},
 		link("start", "append"), bp.Edge{Kind: "data", From: bp.Endpoint{"start", "document"}, To: bp.Endpoint{"append", "document"}})
 	event := request[board.Dispatch](c, "POST", "operations/"+op.ID+"/trigger", bp.Values{"documentId": doc.ID}, 202)
 	c.wait(event.RunIDs[0], "completed")

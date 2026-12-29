@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-func (p *portBuilder) agent(g Graph, c Catalog) error {
+func (p *portBuilder) agent(c Catalog) error {
 	n := p.node
 	switch n.Kind {
 	case "agent.default", "agent.profile":
@@ -29,28 +29,6 @@ func (p *portBuilder) agent(g Graph, c Catalog) error {
 			p.input("mcpIds", "MCP 服务", "text[]")
 			p.input("skillIds", "技能", "text[]")
 			p.input("directory", "工作目录", "text")
-			// 旧版本的文本引脚从未产生会话。只保留已被旧图引用的端点，历史版本仍可编译。
-			legacy := Endpoint{n.ID, "sessionId"}
-			_, oldInput := n.Inputs["sessionId"]
-			oldOutput := false
-			for _, edge := range g.Edges {
-				oldInput = oldInput || edge.To == legacy
-				oldOutput = oldOutput || edge.From == legacy
-			}
-			for _, group := range g.Composites {
-				for _, port := range group.Ports {
-					if slices.Contains(port.Targets, legacy) {
-						oldInput = oldInput || port.Direction == "in"
-						oldOutput = oldOutput || port.Direction == "out"
-					}
-				}
-			}
-			if oldInput {
-				p.input("sessionId", "旧会话标识", "text")
-			}
-			if oldOutput {
-				p.output("sessionId", "旧会话标识", "text")
-			}
 		}
 		p.input("timeout", "超时秒数", "int")
 		for _, f := range n.Fields("args") {
@@ -138,10 +116,10 @@ func (p *portBuilder) interaction() error {
 			p.output("selected", "所选按钮", "text")
 		}
 		p.exec("out", "cancel", "取消")
-	case "ui.diff":
+	case "ui.diff.text", "ui.diff.patch":
 		p.standardAction()
 		p.inputDefault("title", "标题", "text", "变更对比")
-		if n.Str("mode") == "patch" {
+		if n.Kind == "ui.diff.patch" {
 			p.input("diff", "差异", "text")
 		} else {
 			p.inputDefault("before", "修改前", "text", "")
@@ -158,7 +136,7 @@ func (p *portBuilder) interaction() error {
 	case "ui.show":
 		p.standardAction()
 		p.inputDefault("text", "内容", "text", "")
-	case "ui.input", "ui.choose":
+	case "ui.input", "ui.choose.single", "ui.choose.multiple":
 		p.standardAction()
 		p.exec("out", "cancel", "取消")
 		p.inputDefault("prompt", "提示语", "text", "")
@@ -168,7 +146,7 @@ func (p *portBuilder) interaction() error {
 			}
 		} else {
 			p.input("items", "候选项", item+"[]")
-			if n.Config["multiple"] == true {
+			if n.Kind == "ui.choose.multiple" {
 				item += "[]"
 			}
 			p.output("selected", "所选内容", item)

@@ -14,7 +14,7 @@ import (
 )
 
 const simpleAgentGraph = `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"call","kind":"agent.call"}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["call","in"]}]}`
 
@@ -51,7 +51,7 @@ func TestBreakpointHoldsQueuedSessionAndChangingDirectoryInvalidatesIt(t *testin
 	p := sampleProject(t, b)
 	card := must(b.ChangeTask(p.ID, 0, object{"title": "讨论", "status": "done"}, false)).Task
 	op, _ := operationGraph(t, b, p.ID, "并行续接", strings.ReplaceAll(`{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"start","kind":"agent.call"},
  {"id":"link","kind":"task.session.set","inputs":{"task":{"default":{"resolve":"task","taskId":CARD}},"name":{"default":"讨论"}}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b","c"]}},
@@ -133,7 +133,7 @@ func TestRetryFailedBranchRejectsTimer(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "等待延时", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b"]}},
  {"id":"work","kind":"agent.call"},
  {"id":"delay","kind":"delay","inputs":{"seconds":{"default":60}}}],

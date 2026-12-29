@@ -131,7 +131,7 @@ function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = 
 function results(data) {
   const entries = data.results.map((item) => {
     const r = byID(data.runs, item.runId)
-    const { raw, session, sessionId, ...out } = item.outputs || {}
+    const { raw, session, ...out } = item.outputs || {}
     const { comparison: pair, noteTaskId, files, format, ...fields } = raw === undefined ? out : {}
     const named = raw === undefined ? fields : out
     const display = named.text ?? named.report ?? raw
@@ -140,7 +140,7 @@ function results(data) {
   ${noteTaskId ? '<b>任务记录</b>' : ''}${pair ? comparison(pair) : display ? (format === 'plain' ? `<pre class="path">${esc(display)}</pre>` : markdown(display)) : ''}
   ${fields.code != null && fields.stdout != null ? commandOutput(fields) : ''}
   ${Array.isArray(files) ? files.map((path) => `<div class="row">${icon('file', 15)}<span>${esc(path)}</span></div>`).join('') : ''}${Object.keys(named).some((k) => k !== 'text') ? jsonPanel('具名输出', named) : ''}
-  ${raw && raw !== display ? jsonPanel('原始回复', raw) : ''}${session?.id ? `<small>会话 ${esc(session.id.slice(0, 8))}</small>` : sessionId ? jsonPanel('会话标识', sessionId) : ''}</section>`
+  ${raw && raw !== display ? jsonPanel('原始回复', raw) : ''}${session?.id ? `<small>会话 ${esc(session.id.slice(0, 8))}</small>` : ''}</section>`
   })
   return entries.length
     ? `<div class="stack">${entries.join('')}</div>`

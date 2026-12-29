@@ -1,5 +1,5 @@
 import {
-  state as S, $, jsonPanel, uid, modalForm, byID, option, input, select, check, button,
+  state as S, $, esc, jsonPanel, uid, modalForm, byID, option, input, select, check, button,
   post, patch, documentRoute, toast, actionLink, changed,
 } from '../ui.js'
 import {
@@ -7,7 +7,7 @@ import {
   summary, agentSelection, modelSuggestions,
 } from '../fields.js'
 import { properties, source, pair, setRule, mergeInputs, realIDs, same, portAt } from './document.js'
-import { options } from './options.js'
+import { changeEventDefinition, options } from './options.js'
 import { nodeConfig } from './node-config.js'
 
 const place = (form, sel, node) => form.querySelector(sel).replaceChildren(node)
@@ -16,8 +16,8 @@ export function configureNode(s, id) {
   const node = byID(s.g.nodes, id)
   if (!node) return
   const form = modalForm(
-    '配置 ' + s.layout[id].name,
-    (node.kind === 'event.operation'
+    '配置 ' + (changeEventDefinition(node.kind)?.name || s.layout[id].name),
+    (node.kind.startsWith('event.operation.')
       ? ''
       : input('label', '显示名称', node.label, 'placeholder="留空使用默认名称"')) +
       '<div class="node-config"></div>',
@@ -36,7 +36,7 @@ export function configureNode(s, id) {
   )
   const config = nodeConfig(node)
   let prompt
-  if (['ui.input', 'ui.choose', 'ui.confirm', 'ui.buttons', 'debug.break'].includes(node.kind)) {
+  if (['ui.input', 'ui.choose.single', 'ui.choose.multiple', 'ui.confirm', 'ui.buttons', 'debug.break'].includes(node.kind)) {
     prompt = ruleEditor('text', portAt(s.layout[id], 'in:prompt').rule, '提示语', { multiline: true })
     config.prepend(prompt)
   }
@@ -51,8 +51,10 @@ export function callAgent(s, id) {
   if (origin?.kind === 'constant') v = origin.config.value
   if (origin?.kind === 'agent.default') v = { resolve: 'projectAgent' }
   if (origin?.kind === 'agent.profile') v = { resolve: 'profile', profileId: origin.config.profileId }
-  if (origin?.kind === 'variable.get')
+  if (origin?.kind === 'variable.get' || origin?.kind === 'variable.getField') {
     v = s.live.find((r) => r.variableId === origin.config.variableId)?.value
+    if (origin.kind === 'variable.getField') v = origin.config.path.reduce((value, key) => value?.[key], v)
+  }
   if (v?.resolve)
     v = byID(S.profiles, v.resolve === 'profile' ? v.profileId : S.project.defaultProfileId)?.value
   return v
@@ -61,7 +63,7 @@ export function callAgent(s, id) {
 export function ruleForm(s, id, port, mode) {
   const node = byID(s.g.nodes, id)
   const path = node?.config?.path
-  const target = node?.kind === 'variable.set' && port.id === 'value' ? path?.at(-1) : port.id
+  const target = node?.kind === 'variable.setField' && port.id === 'value' ? path.at(-1) : port.id
   const ext = ['mcpIds', 'skillIds'].includes(target) && port.type === 'text[]' ? target.slice(0, -3) : ''
   const inherit = ext && node?.kind === 'agent.call'
   const form = modalForm(

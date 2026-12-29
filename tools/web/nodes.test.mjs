@@ -2,11 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
-const { state, taskEvents, documentEvents } = await import('../../web/ui.js')
+const { state } = await import('../../web/ui.js')
 const { palette } = await import('../../web/blueprint/palette.js')
 const { operationChanges, disconnectMissing, properties } = await import('../../web/blueprint/document.js')
 const { stepLabel, nodeShape } = await import('../../web/blueprint/cards.js')
 const { operators, fixedOptions } = await import('../../web/blueprint/options.js')
+const { nodeConfig } = await import('../../web/blueprint/node-config.js')
 
 const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }))
 
@@ -25,7 +26,7 @@ test('从枚举、对象数组拖线时生成对应的分支、模板参数和�
     ['switch', { keyType: 'enum:status' }],
     ['array.sort', { itemType: 'task' }],
     ['text.format', { args: [], template: [] }],
-    ['operation.emit'],
+    ['operation.emit.task'],
     ['constant']
   )
   state.builtins = [
@@ -53,32 +54,37 @@ test('从枚举、对象数组拖线时生成对应的分支、模板参数和�
   assert.deepEqual(fromList.find((o) => o.kind === 'array.sort').config.path, ['order'])
   assert.equal(fromList.find((o) => o.kind === 'text.format').config.args[0].type, 'struct:batch[]')
   const all = list()
-  assert.ok(all.some((o) => o.kind === 'operation.emit' && o.config.operationId === 'schedule'))
+  assert.ok(all.some((o) => o.kind === 'operation.emit.task' && o.config.operationId === 'schedule'))
   assert.ok(all.some((o) => o.kind === 'constant' && o.config.type === 'struct:batch[]'))
   assert.deepEqual(state.nodes.find((o) => o.kind === 'array.sort').menu.preset, { itemType: 'task' })
   assert.deepEqual(all.find((o) => o.kind === 'text.format').config.args, [])
 })
 
-test('目录决定静态菜单顺序和初值，同种节点仍可按事件、变量和项目展开', () => {
+test('目录决定菜单顺序和初值，事件各自独立，变量和项目内容按需展开', () => {
   state.project = { commands: [{ id: 'build' }], defaultProfileId: 'reviewer' }
   state.catalog = { operations: [], types: [] }
   state.builtins = []
   state.nodes = library(
     ['example', { count: 3 }],
-    ['event.task', {}, { event: choices({ ...taskEvents, 'task.status': '改动任务状态' }) }],
+    ['event.task.added'],
+    ['event.task.status'],
+    ['event.document.created'],
     ['variable.get'],
     ['variable.set'],
     ['project.command'],
     ['agent.profile']
   ).reverse()
   const variables = [{ id: 'a', name: '甲', type: 'text' }, { id: 'b', name: '乙', type: 'bool' }]
-  const items = palette({ g: { variables } })
+  const editor = { g: { variables } }
+  const items = palette(editor)
   assert.deepEqual(items[0], {
     kind: 'example', name: '节点 example', group: '示例', style: 'function', config: { count: 3 },
   })
-  const events = items.filter((o) => o.kind === 'event.task')
-  assert.equal(new Set(events.map((e) => e.config.event)).size, 6)
-  assert.equal(events.find((e) => e.config.event === 'task.status').name, '改动任务状态')
+  const events = (list) => list.filter((o) => o.kind.startsWith('event.'))
+  assert.deepEqual(events(items).map((o) => [o.kind, o.config]), [
+    ['event.task.added', {}], ['event.task.status', {}], ['event.document.created', {}],
+  ])
+  assert.deepEqual(events(palette(editor, { pin: { type: 'task', direction: 'in' } })), events(items))
   assert.deepEqual(items.filter((o) => o.variableId).map((o) => o.name), ['读取甲', '设置甲', '读取乙', '设置乙'])
   assert.equal(items.find((o) => o.kind === 'project.command').config.commandId, 'build')
   assert.equal(items.find((o) => o.kind === 'agent.profile').config.profileId, 'reviewer')
@@ -87,50 +93,93 @@ test('目录决定静态菜单顺序和初值，同种节点仍可按事件、�
 test('新建节点使用目录预设，拖线只改兼容的数值类型和对应的转换端', () => {
   const type = choices({ int: '整数', decimal: '小数' })
   state.nodes = library(
-    ['math', { type: 'int', op: 'abs' }, { type }],
+    ['math.abs', { type: 'int' }, { type }],
     ['empty', { type: 'text' }],
     ['convert', { of: 'bool', type: 'text' }]
   )
   const configs = (type, direction = 'out') =>
     palette({}, type && { pin: { type, direction } }).map((o) => o.config)
   assert.deepEqual(configs('decimal'), [
-    { type: 'decimal', op: 'abs' }, { type: 'text' }, { of: 'decimal', type: 'text' },
+    { type: 'decimal' }, { type: 'text' }, { of: 'decimal', type: 'text' },
   ])
   assert.deepEqual(configs('text[]', 'in'), [
-    { type: 'int', op: 'abs' }, { type: 'text[]' }, { of: 'bool', type: 'text[]' },
+    { type: 'int' }, { type: 'text[]' }, { of: 'bool', type: 'text[]' },
   ])
   assert.deepEqual(configs(), state.nodes.map((n) => n.menu.preset))
 })
 
-test('旧图不套用新建预设，运算名称与比较条件从同一目录按类型取值', () => {
+test('数组拖线保持单选、多选、查找元素和查找下标各自的用途', () => {
+  const predicate = { itemType: 'task', conditions: [{ id: 'match', path: ['status'], op: 'eq' }] }
   state.nodes = library(
-    ['ui.show', { format: 'plain' }, { format: choices({ markdown: 'Markdown', plain: '纯文本' }) }],
-    ['math', { op: 'add' }, { op: choices({ add: '相加', abs: '取绝对值' }) }],
-    ['compare', {}, { op: choices({ eq: '等于', lt: '小于', starts: '以此开头' }) }]
+    ['ui.choose.single', { itemType: 'task' }],
+    ['ui.choose.multiple', { itemType: 'task' }],
+    ['array.find', predicate],
+    ['array.findIndex', predicate]
   )
-  const card = (kind, config) => nodeShape(
-    { issues: [] }, { id: 'n', kind, name: kind, config, at: [0, 0], ports: [] }
-  ).attrs.content.html
-  assert.match(card('ui.show', {}), /Markdown/)
-  assert.doesNotMatch(fixedOptions('ui.show', 'format'), /selected/)
-  assert.match(card('math', { op: 'abs' }), /取绝对值/)
-  assert.match(fixedOptions('math', 'op', 'abs'), /相加.*selected[^>]*>取绝对值/)
+  const items = palette({}, { pin: { type: 'text[]', direction: 'out' } })
+  assert.deepEqual(items.slice(0, 2).map(o => o.config), [{ itemType: 'text' }, { itemType: 'text' }])
+  assert.deepEqual(items.slice(2).map(o => o.config.conditions[0].path), [[], []])
+  assert.deepEqual(predicate.conditions[0].path, ['status'])
+  const [,, find, index] = palette({}, { pin: { type: 'int', direction: 'in' } })
+  assert.equal(find.config.itemType, 'int')
+  assert.equal(index.config.itemType, 'task')
+})
+
+test('比较选项来自条件判断，算术节点只提供适用的数值类型', () => {
+  state.nodes = library(
+    ['math.abs', { type: 'decimal' }, { type: choices({ int: '整数', decimal: '小数' }) }],
+    ['branch', {}, { op: choices({ eq: '等于', lt: '小于', starts: '以此开头' }) }]
+  )
+  assert.match(fixedOptions('math.abs', 'type', 'decimal'), /整数.*selected[^>]*>小数/)
   assert.match(operators('text', 'starts'), /selected[^>]*>以此开头/)
   assert.doesNotMatch(operators('int', 'starts'), /以此开头/)
   assert.doesNotMatch(operators('bool', 'lt'), /小于|以此开头/)
 })
 
-test('文档可用作引用和事件目标，读取属性时不提供构造或逐字段赋值', () => {
+test('独立事件只显示目录提供的筛选项，改名后卡片仍标明事件', (t) => {
+  globalThis.document = { createElement: () => ({ querySelectorAll: () => [] }) }
+  t.after(() => delete globalThis.document)
+  const source = choices({ '': '不限', user: '用户操作' })
+  const status = choices({ '': '不限', todo: '未完成', done: '已完成' })
   state.nodes = library(
-    ['event.document', {}, { event: choices(documentEvents) }],
-    ['event.operation'], ['operation.emit'], ['constant'], ['field'], ['struct.make']
+    ['event.task.added', {}, { source, status }],
+    ['event.task.deleted', {}, { source, beforeStatus: status }],
+    ['event.task.status', {}, { source, beforeStatus: status, status }],
+    ['event.document.created', {}, { source }]
+  )
+  state.nodes[0].name = '任务添加'
+  const fields = (kind) => [...nodeConfig({ kind }).innerHTML.matchAll(/<label [^>]*>([^<]+)</g)].map(m => m[1])
+  assert.deepEqual(fields('event.task.added'), ['来源', '初始状态'])
+  assert.deepEqual(fields('event.task.deleted'), ['来源', '删除前状态'])
+  assert.deepEqual(fields('event.task.status'), ['来源', '变更前状态', '变更后状态'])
+  assert.deepEqual(fields('event.document.created'), ['来源'])
+  state.builtins = [
+    { kind: 'enum', id: 'status', members: [{ value: 'todo', name: '未完成' }, { value: 'done', name: '已完成' }] },
+  ]
+  const card = (kind, config, label) => nodeShape(
+    { issues: [] }, { id: 'n', category: 'event', kind, config, name: label, label, at: [0, 0], ports: [] }
+  ).attrs.content.html
+  assert.match(card('event.task.added', { status: 'todo' }, '接收需求'), />接收需求<.*>任务添加 初始状态 未完成</s)
+  assert.match(card('event.task.deleted', { beforeStatus: 'done' }), />删除前状态 已完成</)
+  assert.match(card('event.task.status', { beforeStatus: 'done', status: 'todo' }), />从已完成 至未完成</)
+})
+
+test('文档操作只出现在文档入口，文档变量可直接读属性但不能写属性', () => {
+  state.nodes = library(
+    ['event.operation.project'], ['operation.emit.task'], ['event.operation.document'], ['operation.emit.document'],
+    ['variable.get'], ['variable.getField'], ['variable.set'], ['variable.setField'],
+    ['constant'], ['field'], ['struct.make']
   )
   state.builtins = [{ kind: 'struct', id: 'document', fields: [{ id: 'title', type: 'text', name: '标题' }] }]
   state.catalog = { operations: [{ id: 'edit', name: '修订', target: 'document' }], types: [] }
   state.documents = [{ id: 'doc', title: '需求' }]
-  const list = palette({ g: { variables: [] } })
-  assert.equal(list.filter(o => o.kind === 'event.document').length, 5)
-  assert.ok(list.some(o => o.kind === 'operation.emit' && o.name === '触发文档操作 修订'))
+  const list = palette({ g: { variables: [{ id: 'doc', name: '当前文档', type: 'document' }] } })
+  assert.deepEqual(list.filter(o => o.config.operationId).map(o => [o.kind, o.name]), [
+    ['event.operation.document', '修订'], ['operation.emit.document', '触发文档操作 修订'],
+  ])
+  assert.deepEqual(list.filter(o => o.variableId).map(o => [o.kind, o.config.path]), [
+    ['variable.get', undefined], ['variable.set', undefined], ['variable.getField', ['title']],
+  ])
   assert.deepEqual(list.find(o => o.kind === 'constant' && o.config.type === 'document').config.value, state.documents[0])
   assert.ok(list.some(o => o.kind === 'field' && o.config.of === 'document' && o.name === '文档.标题'))
   assert.ok(!list.some(o => o.config.type === 'struct:document' || o.kind === 'struct.make' && o.config.type === 'document'))
@@ -148,13 +197,13 @@ test('删除复合操作参数时一起移除展开引脚、连线和原有默�
     nodes: [
       {
         id: 'event',
-        kind: 'event.operation',
+        kind: 'event.operation.project',
         config: { operationId: 'op' },
         expand: [{ id: 'title', port: 'card', path: ['title'] }],
       },
       {
         id: 'emit',
-        kind: 'operation.emit',
+        kind: 'operation.emit.project',
         config: { operationId: 'op' },
         inputs: { card: { default: { resolve: 'task', taskId: 1 } } },
       },

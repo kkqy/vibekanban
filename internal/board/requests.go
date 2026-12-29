@@ -45,27 +45,18 @@ func createRequest(tx *sql.Tx, w *work) error {
 			}
 		}
 		data["fields"] = fields
-	case "ui.choose":
+	case "ui.choose.single", "ui.choose.multiple":
 		items, ok := in["items"].([]any)
 		if !ok {
 			return errors.New("未提供候选项")
 		}
-		multi := n.Config["multiple"] == true
-		lo, hi := 1, 1
-		if multi {
-			if _, ok := n.Config["min"]; ok {
-				lo = bp.Decode[int](n.Config["min"])
-			}
-			hi = len(items)
-			if _, ok := n.Config["max"]; ok {
-				hi = min(hi, bp.Decode[int](n.Config["max"]))
-			}
-		}
-		if lo > hi || lo > len(items) {
+		lo, hi := n.ChoiceLimits()
+		hi = min(hi, len(items))
+		if lo > hi {
 			return errors.New("候选项不足，无法满足最少选择数量")
 		}
 		data["kind"], data["itemType"], data["items"] = "choice", n.Str("itemType"), items
-		data["multiple"], data["min"], data["max"] = multi, lo, hi
+		data["multiple"], data["min"], data["max"] = n.Kind == "ui.choose.multiple", lo, hi
 	}
 	if _, err := tx.Exec("INSERT INTO interactions(id,step_id,state,prompt_json,created_at) VALUES(?,?,'pending',?,?)", uid(), w.step.ID, encode(data), now()); err != nil {
 		return err

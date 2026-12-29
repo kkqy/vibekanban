@@ -2,23 +2,31 @@ import { state as S, uid, esc, input, select, option, button, iconButton } from 
 import { definition, typeChoices, typeName, builtinShapes } from '../fields.js'
 import { properties } from './document.js'
 
-// 画布按节点反复读取名称和运算符，目录更换时才重建索引。
+// 画布按节点反复读取名称和配置，目录更换时才重建索引。
 let library, byKind
 export function nodeDefinition(kind) {
   if (library !== S.nodes) {
     library = S.nodes
-    byKind = new Map()
-    for (const { kind, name, configSchema } of library) {
-      const opNames = configSchema.op && Object.fromEntries(configSchema.op.map((o) => [o.value, o.label]))
-      byKind.set(kind, { name, configSchema, opNames })
-    }
+    byKind = new Map(library.map(node => [node.kind, node]))
   }
   return byKind.get(kind)
 }
 
-// 旧图未填写可省略字段时，下拉框沿用原来的首项。
 export const fixedOptions = (kind, key, current) =>
   nodeDefinition(kind).configSchema[key].map((o) => option(o.value, o.label, current)).join('')
+
+export function changeEventDefinition(kind) {
+  if (!kind.startsWith('event.task.') && !kind.startsWith('event.document.')) return
+  const { name, configSchema } = nodeDefinition(kind)
+  const { beforeStatus, status } = configSchema
+  const filters = []
+  if (beforeStatus && status) {
+    filters.push({ key: 'beforeStatus', label: '变更前状态', prefix: '从' })
+    filters.push({ key: 'status', label: '变更后状态', prefix: '至' })
+  } else if (beforeStatus) filters.push({ key: 'beforeStatus', label: '删除前状态' })
+  else if (status) filters.push({ key: 'status', label: '初始状态' })
+  return { name, filters }
+}
 
 export const list = (items, current) => items.map((x) => option(x.id, x.name, current)).join('')
 export const typed = (arr, current) => arr.map((t) => option(t, typeName(t), current)).join('')
@@ -37,7 +45,7 @@ export const options = (names, current) =>
     .map(([v, l]) => option(v, l, current))
     .join('')
 export function operators(type, current) {
-  return nodeDefinition('compare').configSchema.op
+  return nodeDefinition('branch').configSchema.op
     .filter(({ value: v }) => {
       if (type === 'text' || v === 'eq' || v === 'ne') return true
       return ['int', 'decimal'].includes(type) && ['lt', 'le', 'gt', 'ge'].includes(v)
@@ -156,13 +164,15 @@ function fieldOptions(type, current, mode) {
 }
 
 // 判断使用每行的左值输入，筛选和查找使用当前元素。右侧比较值都可以再连线。
-function conditionsEditor(host, kind, c, element) {
-  const branch = !element
+export function predicateEditor(host, kind, c) {
+  const branch = kind === 'branch'
   host.innerHTML =
+    (branch ? '' : select('itemType', '元素类型', typeChoices(c.itemType, false))) +
     select('logic', '组合条件', fixedOptions(kind, 'logic', c.logic)) +
     '<div class="condition-rows stack"></div>' +
     button('add-condition', '添加条件', 'plus', 'btn compact') +
     '<small>在节点上填写比较值或连接数据。判断范围时可以组合上下限两个条件。</small>'
+  const element = host.querySelector('[name=itemType]')
   const rows = host.querySelector('.condition-rows')
   function append(test = {}) {
     const row = document.createElement('div')
@@ -192,14 +202,14 @@ function conditionsEditor(host, kind, c, element) {
     row.refresh()
   }
   host.querySelector('[data-do=add-condition]').onclick = () => append()
-  if (c.conditions?.length) c.conditions.forEach(append)
-  else append({ path: c.path })
-  host.refresh = () => {
+  c.conditions.forEach(append)
+  if (element) element.onchange = () => {
     for (const row of rows.children) row.refresh()
   }
   host.read = () => {
     if (!rows.childElementCount) throw Error('请添加条件')
     return {
+      ...(element ? { itemType: element.value } : {}),
       logic: host.querySelector('[name=logic]').value,
       conditions: [...rows.children].map((row) => ({
         id: row.dataset.id,
@@ -211,61 +221,16 @@ function conditionsEditor(host, kind, c, element) {
   }
 }
 
-export function predicateEditor(el, kind, c) {
-  const branch = kind === 'branch'
-  el.innerHTML =
-    (branch ? '' : select('itemType', '元素类型', typeChoices(c.itemType, false))) +
-    select(
-      'mode',
-      '判断方式',
-      options(
-        { simple: branch ? '使用逻辑输入' : '字段或元素相等', advanced: '组合条件' },
-        c.conditions?.length ? 'advanced' : 'simple'
-      )
-    ) +
-    (branch ? '' : select('field', '比较字段', '')) +
-    '<div class="conditions stack"></div>' +
-    (kind === 'array.find'
-      ? select('result', '查找结果', fixedOptions(kind, 'result', c.result))
-      : '')
-  const item = el.querySelector('[name=itemType]')
-  const mode = el.querySelector('[name=mode]')
-  const field = el.querySelector('[name=field]')
-  const tests = el.querySelector('.conditions')
-  conditionsEditor(tests, kind, c, item)
-  mode.onchange = () => {
-    tests.hidden = mode.value === 'simple'
-    if (field) field.closest('.field').hidden = !tests.hidden
-  }
-  if (item) {
-    item.onchange = () => {
-      field.innerHTML = fieldOptions(item.value, c.path)
-      tests.refresh()
-    }
-    item.onchange()
-  }
-  mode.onchange()
-  el.read = () => ({
-    ...(item ? { itemType: item.value } : {}),
-    ...(mode.value === 'advanced' ? tests.read() : field ? { path: JSON.parse(field.value) } : {}),
-    ...(kind === 'array.find' ? { result: el.querySelector('[name=result]').value } : {}),
-  })
-}
-
 export function arrayPropertyEditor(el, kind, c) {
   const mode = kind.slice(6)
   el.innerHTML =
     select('itemType', '元素类型', typeChoices(c.itemType, false)) +
-    (mode === 'remove'
-      ? select('by', '移除方式', fixedOptions(kind, 'by', c.by))
-      : '') +
     select('path', mode === 'project' ? '提取属性' : mode === 'sort' ? '排序依据' : '比较依据', '') +
     (mode === 'sort'
       ? select('order', '顺序', options({ asc: '升序', desc: '降序' }, c.descending ? 'desc' : 'asc'))
       : '')
   const type = el.querySelector('[name=itemType]')
   const path = el.querySelector('[name=path]')
-  const by = el.querySelector('[name=by]')
   type.onchange = () => {
     path.innerHTML = fieldOptions(type.value, c.path, mode)
   }
@@ -273,18 +238,11 @@ export function arrayPropertyEditor(el, kind, c) {
     for (const opt of [...type.options]) if (!properties(opt.value).length) opt.remove()
   }
   type.onchange()
-  if (by) {
-    by.onchange = () => {
-      path.closest('.field').hidden = by.value === 'index'
-    }
-    by.onchange()
-  }
   el.read = () => {
     if (!path.value) throw Error('请选择有效的属性')
     return {
       itemType: type.value,
-      path: by?.value === 'index' ? [] : JSON.parse(path.value),
-      ...(by ? { by: by.value } : {}),
+      path: JSON.parse(path.value),
       ...(mode === 'sort' ? { descending: el.querySelector('[name=order]').value === 'desc' } : {}),
     }
   }

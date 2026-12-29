@@ -1,4 +1,4 @@
-import { $, state as S, esc, option, projectPath, request, showModal, taskEvents, documentEvents, targetNames } from './ui.js'
+import { $, state as S, esc, option, projectPath, request, showModal, targetNames } from './ui.js'
 import { icon } from './icons.js'
 import { typeName, summary, hasSession, builtinShapes } from './fields.js'
 import { nodeIcon } from './blueprint/cards.js'
@@ -13,18 +13,22 @@ const compact = text => text.toLowerCase().replace(/\s+/g, '')
 // 用当前画布补全动态名称和引脚，不把输入值、任务内容或执行结果写进搜索文本。
 export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes = [], current } = {}) {
   const aliases = {
-    'event.task': [...Object.values(taskEvents), ...Object.keys(taskEvents)],
-    'event.document': [...Object.values(documentEvents), ...Object.keys(documentEvents)],
-    'event.operation': catalog.operations.map(o => o.name),
-    'operation.emit': catalog.operations.map(o => '触发' + targetNames[o.target] + '操作 ' + o.name),
     'project.command': (S.project?.commands || []).map(c => c.name),
     'agent.profile': S.profiles.map(p => p.name),
-    'variable.get': [], 'variable.set': [], field: [], constant: [], 'struct.make': [],
+    'variable.get': [], 'variable.set': [], 'variable.getField': [], 'variable.setField': [],
+    field: [], constant: [], 'struct.make': [],
+  }
+  for (const { target, name } of catalog.operations) {
+    const events = aliases['event.operation.' + target] ||= []
+    const triggers = aliases['operation.emit.' + target] ||= []
+    events.push(name)
+    triggers.push('触发' + targetNames[target] + '操作 ' + name)
   }
   for (const v of variables) {
     aliases['variable.get'].push('读取' + v.name)
-    aliases['variable.set'].push('设置' + v.name, ...properties(v.type, true, catalog).map(f => '设置' + v.name + '.' + f.name))
-    aliases.field.push(...properties(v.type, false, catalog).map(f => '读取' + v.name + '.' + f.name))
+    aliases['variable.set'].push('设置' + v.name)
+    aliases['variable.setField'].push(...properties(v.type, true, catalog).map(f => '设置' + v.name + '.' + f.name))
+    aliases['variable.getField'].push(...properties(v.type, false, catalog).map(f => '读取' + v.name + '.' + f.name))
   }
   const types = ['text', 'int', 'decimal', 'bool']
   for (const t of [...S.builtins, ...catalog.types]) {

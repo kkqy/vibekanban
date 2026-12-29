@@ -40,9 +40,19 @@ func TestTemplates(t *testing.T) {
 	}
 }
 
+func TestOperationTargets(t *testing.T) {
+	c := Catalog{Operations: []Operation{{ID: "review", Target: "task", Name: "评审"}}}
+	for _, kind := range []string{"event.operation.project", "operation.emit.document"} {
+		n := Node{ID: "review", Kind: kind, Config: Values{"operationId": "review"}}
+		if _, issues := Compile(Graph{Format: 1, Nodes: []Node{n}}, c); len(issues) == 0 {
+			t.Fatal("节点不能跨目标绑定任务操作", kind)
+		}
+	}
+}
+
 func TestDraftLayoutMatchesCompile(t *testing.T) {
 	g := Graph{Format: 1, Nodes: []Node{
-		{ID: "start", Kind: "event.operation"},
+		{ID: "start", Kind: "event.operation.project"},
 		{ID: "start", Kind: "ui.show"},
 		{Kind: "ui.show"},
 		{ID: "next", Kind: "ui.show"},
@@ -51,6 +61,93 @@ func TestDraftLayoutMatchesCompile(t *testing.T) {
 	got := Layout(g, Catalog{})
 	if !reflect.DeepEqual(got, plan.Layout) || len(got) != 2 || len(got["start"].Ports) != 1 {
 		t.Fatal("草稿应保留未选择操作的入口引脚，忽略重复和空标识", got)
+	}
+}
+
+func TestEventSnapshotPorts(t *testing.T) {
+	for _, tc := range []struct{ target, event, pin, name string }{
+		{"task", "task.added", "after", "新任务"},
+		{"task", "task.deleted", "before", "删除前任务"},
+		{"document", "document.created", "after", "新文档"},
+	} {
+		n := Node{Kind: "event." + tc.event,
+			Expand: []Projection{{ID: "title", Port: tc.pin, Path: []string{"title"}}}}
+		d, err := Describe(n, Graph{}, Catalog{})
+		want := []Port{
+			{ID: "next", Direction: "out", Kind: "exec", Name: "继续"},
+			{ID: "source", Direction: "out", Kind: "data", Name: "来源", Type: "enum:source"},
+			{ID: tc.pin, Direction: "out", Kind: "data", Name: tc.name, Type: tc.target},
+			{ID: "title", Direction: "out", Kind: "data", Name: tc.name + ".标题", Type: "text"},
+		}
+		if err != nil || !reflect.DeepEqual(d.Ports, want) {
+			t.Fatal(tc.event, d.Ports, err)
+		}
+	}
+
+	n := Node{Kind: "event.document.deleted"}
+	d, err := Describe(n, Graph{}, Catalog{})
+	if err != nil || len(d.Ports) != 4 || d.Ports[2].ID != "before" || d.Ports[3].ID != "after" {
+		t.Fatal("文档删除仍需保留变更前后的文档", d.Ports, err)
+	}
+}
+
+func TestCompileRejectsMissingEventSnapshot(t *testing.T) {
+	g := Graph{Format: 1, Nodes: []Node{
+		{ID: "start", Kind: "event.task.added"},
+		{ID: "edit", Kind: "task.edit"},
+	}, Edges: []Edge{{"data", Endpoint{"start", "before"}, Endpoint{"edit", "task"}}}}
+	if _, issues := Compile(g, Catalog{}); len(issues) != 1 || issues[0].PortID != "task" {
+		t.Fatal("任务添加不能连接变更前的任务", issues)
+	}
+	g.Nodes[0].Expand = []Projection{{ID: "oldTitle", Port: "before", Path: []string{"title"}}}
+	g.Edges[0] = Edge{"data", Endpoint{"start", "oldTitle"}, Endpoint{"edit", "title"}}
+	if _, issues := Compile(g, Catalog{}); len(issues) == 0 || issues[0].NodeID != "start" {
+		t.Fatal("任务添加不能展开变更前的标题", issues)
+	}
+}
+
+func TestCompileEventFilters(t *testing.T) {
+	for _, n := range []Node{
+		{Kind: "event.task.added", Config: Values{"beforeStatus": "todo"}},
+		{Kind: "event.task.deleted", Config: Values{"status": "done"}},
+		{Kind: "event.document.edited", Config: Values{"source": "unknown"}},
+		{Kind: "event.document.created", Config: Values{"event": "document.edited"}},
+	} {
+		n.ID = "start"
+		if _, issues := Compile(Graph{Format: 1, Nodes: []Node{n}}, Catalog{}); len(issues) == 0 {
+			t.Fatal("不应接受与事件不符的筛选条件或事件类型", n)
+		}
+	}
+}
+
+func TestMultipleChoiceMinimum(t *testing.T) {
+	config := Values{"itemType": "text", "max": 0}
+	g := Graph{Format: 1, Nodes: []Node{{ID: "pick", Kind: "ui.choose.multiple", Config: config}}}
+	if _, issues := Compile(g, Catalog{}); len(issues) == 0 {
+		t.Fatal("多选默认至少一项，不能把上限设为零")
+	}
+	config["min"] = 0
+	if _, issues := Compile(g, Catalog{}); len(issues) != 0 {
+		t.Fatal("显式设置零项时应允许提交空数组", issues)
+	}
+}
+
+func TestActionNodesRejectUnrelatedInputs(t *testing.T) {
+	for _, tc := range []struct{ kind, input string }{
+		{"ui.diff.text", "diff"},
+		{"ui.diff.patch", "before"},
+		{"git.diff.working", "staged"},
+		{"git.diff.staged", "to"},
+		{"git.diff.versions", "staged"},
+		{"branch.bool", "first.left"},
+	} {
+		n := Node{ID: "action", Kind: tc.kind, Inputs: map[string]Values{tc.input: {"optional": true}}}
+		if _, issues := Compile(Graph{Format: 1, Nodes: []Node{n}}, Catalog{}); len(issues) != 1 || issues[0].PortID != tc.input {
+			t.Fatal("不适用的输入应定位到对应引脚", tc, issues)
+		}
+	}
+	if _, err := Describe(Node{Kind: "branch"}, Graph{}, Catalog{}); err == nil {
+		t.Fatal("条件判断缺少条件时不能变成布尔判断")
 	}
 }
 
@@ -67,7 +164,7 @@ func TestSessionPinsAreExplicitReferences(t *testing.T) {
 	}
 	for id, layout := range plan.Layout {
 		for _, p := range layout.Ports {
-			if p.ID == "sessionId" || p.Direction == "in" && (id == "call" && p.ID == "session" ||
+			if p.Direction == "in" && (id == "call" && p.ID == "session" ||
 				id == "continue" && p.Kind == "data" && p.ID != "session" && p.ID != "prompt" && p.ID != "timeout") {
 				t.Fatal("两种调用的固定参数不应混用", p)
 			}
@@ -117,12 +214,18 @@ func TestDocumentReferencesExposeOnlyReadOnlyMetadata(t *testing.T) {
 	if issue != nil || in.Values["value"].([]any)[0] != float64(3) {
 		t.Fatal("数组应能提取文档版本", in, issue)
 	}
+	get := Node{Kind: "variable.getField", Config: Values{"variableId": "item", "path": []string{"doc", "title"}}}
+	if d, err := Describe(get, g, c); err != nil || len(d.Ports) != 1 || d.ValueType() != "text" || d.Name != "读取资料.文档.标题" {
+		t.Fatal("读取嵌套文档属性只需提供一个文本输出", d, err)
+	}
 	for _, n := range []Node{
-		{Kind: "variable.set", Config: Values{"variableId": "item", "path": []string{"doc", "title"}}},
+		{Kind: "variable.getField", Config: Values{"variableId": "item", "path": []string{}}},
+		{Kind: "variable.setField", Config: Values{"variableId": "item"}},
+		{Kind: "variable.set", Config: Values{"variableId": "item", "path": []string{"doc"}}},
+		{Kind: "variable.setField", Config: Values{"variableId": "item", "path": []string{"doc", "title"}}},
 		{Kind: "struct.make", Config: Values{"type": "document"}},
+		{Kind: "struct.make", Config: Values{"type": "task"}},
 		{Kind: "field", Config: Values{"of": "document", "path": []string{"content"}}},
-		{Kind: "event.task", Config: Values{"event": "document.created"}},
-		{Kind: "event.document", Config: Values{"event": "document.edited", "source": "unknown"}},
 	} {
 		if _, err := Describe(n, g, c); err == nil {
 			t.Fatal("不应接受此节点配置", n)

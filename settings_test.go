@@ -176,7 +176,7 @@ SCRIPT
 	// 进程 PATH 中没有 codex。验证已安装程序能被新项目的调用立即使用。
 	path := c.project("安装后的项目")
 	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "调用", Target: "project"}, 201)
-	c.addGraph(path, "验证调用", true, []bp.Node{entry("start", op.ID), {ID: "call", Kind: "agent.call", Inputs: map[string]bp.Values{"prompt": {"default": "验证"}}}}, link("start", "call"))
+	c.addGraph(path, "验证调用", true, []bp.Node{entry("start", op), {ID: "call", Kind: "agent.call", Inputs: map[string]bp.Values{"prompt": {"default": "验证"}}}}, link("start", "call"))
 	dispatch := request[board.Dispatch](c, "POST", "operations/"+op.ID+"/trigger", bp.Values{"args": bp.Values{}}, 202)
 	c.wait(dispatch.RunIDs[0], "completed")
 	script("codex", "echo 9.0.0")

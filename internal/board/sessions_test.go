@@ -120,7 +120,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	waitRun(t, b, queued, "stopped")
 	// 移除关联后，已有会话引用仍然有效，原任务再次进入示例图时则创建新会话。
 	unlink, _ := operationGraph(t, b, p.ID, "结束讨论", strings.ReplaceAll(`{"format":1,"nodes":[
-	 {"id":"event","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	 {"id":"event","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	 {"id":"remove","kind":"task.session.remove","inputs":{"task":{"default":{"resolve":"task","taskId":CARD}},"name":{"default":"需求讨论"}}}],
 	 "edges":[{"kind":"exec","from":["event","next"],"to":["remove","in"]}]}`, "CARD", encode(first)))
 	waitRun(t, b, must(b.Trigger(unlink.ID, TriggerInput{})).RunIDs[0], "completed")
@@ -143,7 +143,7 @@ func TestSessionSurvivesOutputFailureAndVariableReset(t *testing.T) {
 	op, graph := operationGraph(t, b, p.ID, "补问", `{"format":1,
 	 "variables":[{"id":"s","name":"待补问","type":"session","initial":null}],
 	 "nodes":[
-	 {"id":"event","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	 {"id":"event","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	 {"id":"start","kind":"agent.call","config":{"outputs":[{"id":"ok","name":"通过","type":"bool"}]}},
 	 {"id":"save","kind":"variable.set","config":{"variableId":"s"}},
 	 {"id":"load","kind":"variable.get","config":{"variableId":"s"}},
@@ -187,36 +187,5 @@ func TestSessionSurvivesOutputFailureAndVariableReset(t *testing.T) {
 	waitRun(t, b, id, "completed")
 	if must(readSession(b.db, p.ID, object{"session": ref})).NativeID != ask.SessionID {
 		t.Fatal("重置变量不应删除原会话")
-	}
-}
-
-func TestUpgradeV4KeepsLegacyTextPinsInactive(t *testing.T) {
-	b, runner := openBoard(t, 1)
-	p := sampleProject(t, b)
-	op, _ := operationGraph(t, b, p.ID, "旧接入", `{"format":1,"nodes":[
-	 {"id":"event","kind":"event.operation","config":{"operationId":"OPERATION"}},
-	 {"id":"a","kind":"agent.call"},
-	 {"id":"b","kind":"agent.call"},
-	 {"id":"c","kind":"agent.call","inputs":{"sessionId":{"default":"旧会话"}}}],
-	 "edges":[{"kind":"exec","from":["event","next"],"to":["a","in"]},
-	 {"kind":"exec","from":["a","next"],"to":["b","in"]},
-	 {"kind":"exec","from":["b","next"],"to":["c","in"]},
-	 {"kind":"data","from":["a","sessionId"],"to":["b","sessionId"]}]}`)
-	downgradeTestBoard(t, b, "DROP TABLE task_sessions; DROP TABLE sessions; PRAGMA user_version=4;")
-	current := must(Open(t.Context(), b.dataDir, runner))
-	defer current.Close()
-	id := must(current.Trigger(op.ID, TriggerInput{})).RunIDs[0]
-	for range 2 {
-		c := runner.next(t)
-		if c.SessionID != "" {
-			t.Fatal("旧连线不能自动续接")
-		}
-		c.summary("回复")
-	}
-	waitRun(t, current, id, "failed")
-	steps := must(current.RunDetail(id))["steps"].([]Step)
-	last := steps[len(steps)-1]
-	if last.NodeID != "c" || last.Error == nil || !strings.Contains(last.Error.Message, "旧版文本标识") || len(runner) > 0 {
-		t.Fatal("旧版显式标识不可回退到新会话", last)
 	}
 }

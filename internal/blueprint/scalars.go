@@ -30,39 +30,41 @@ func numbers(n Node, in Values) (any, error) {
 		r := rand.Float64()
 		return lo*(1-r) + hi*r, nil
 	}
+	if v, ok := in["value"].(float64); ok {
+		switch n.Kind {
+		case "math.abs":
+			return math.Abs(v), nil
+		case "math.round":
+			return math.Round(v), nil
+		case "math.floor":
+			return math.Floor(v), nil
+		case "math.ceil":
+			return math.Ceil(v), nil
+		case "math.trunc":
+			return math.Trunc(v), nil
+		}
+	}
 	a, ok := in["left"].(float64)
 	if !ok {
 		return nil, fmt.Errorf("未提供数值")
-	}
-	switch n.Str("op") {
-	case "abs":
-		return math.Abs(a), nil
-	case "round":
-		return math.Round(a), nil
-	case "floor":
-		return math.Floor(a), nil
-	case "ceil":
-		return math.Ceil(a), nil
-	case "trunc":
-		return math.Trunc(a), nil
 	}
 	b, ok := in["right"].(float64)
 	if !ok {
 		return nil, fmt.Errorf("未提供右值")
 	}
 	var result float64
-	switch n.Str("op") {
-	case "add":
+	switch n.Kind {
+	case "math.add":
 		result = a + b
-	case "sub":
+	case "math.sub":
 		result = a - b
-	case "mul":
+	case "math.mul":
 		result = a * b
-	case "div", "mod":
+	case "math.div", "math.mod":
 		if b == 0 {
 			return nil, fmt.Errorf("除数不能为零")
 		}
-		if n.Str("op") == "mod" {
+		if n.Kind == "math.mod" {
 			result = math.Mod(a, b)
 		} else {
 			result = a / b
@@ -70,11 +72,11 @@ func numbers(n Node, in Values) (any, error) {
 				result = math.Trunc(result)
 			}
 		}
-	case "pow":
+	case "math.pow":
 		result = math.Pow(a, b)
-	case "min":
+	case "math.min":
 		result = min(a, b)
-	case "max":
+	case "math.max":
 		result = max(a, b)
 	default:
 		return nil, fmt.Errorf("未知算术运算")
@@ -138,11 +140,11 @@ func texts(n Node, in Values) (any, error) {
 			return nil, err
 		}
 		return string(r[a:b]), nil
-	case "text.contains":
+	case "text.contains", "text.starts", "text.ends":
 		if in["part"] == nil {
 			return nil, fmt.Errorf("未提供查找内容")
 		}
-		return strings.Contains(s, Text(in["part"])), nil
+		return matches(strings.TrimPrefix(n.Kind, "text."), s, in["part"]), nil
 	case "text.replace":
 		if in["old"] == nil {
 			return nil, fmt.Errorf("未提供查找内容")

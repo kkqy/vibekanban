@@ -367,7 +367,7 @@ async function stepDetails(s, holder, offset, open) {
  ${step.error ? errMsg(step.error, s) : ''}
  ${step.requestId && waiting ? requestButton(step.requestId, kind === 'debug.break' ? '查看断点' : '回答请求') : ''}
  ${step.wakeAt ? `<small>${stamp(step.wakeAt)}${kind === 'delay' ? ' 继续' : ' 再次检查'}</small>` : ''}
- ${kind === 'ui.diff' && outputs?.comparison ? comparison(outputs.comparison) : text ? (outputs.format === 'plain' ? `<pre class="path">${esc(text)}</pre>` : markdown(text)) : ''}
+ ${kind.startsWith('ui.diff.') && outputs?.comparison ? comparison(outputs.comparison) : text ? (outputs.format === 'plain' ? `<pre class="path">${esc(text)}</pre>` : markdown(text)) : ''}
  ${call?.reported?.summary ? `<details class="values" open><summary>执行说明</summary><pre class="path">${esc(call.reported.summary)}</pre></details>` : ''}
  ${call?.requested?.command ? commandOutput(outputs) : ''}${raw ? `<details class="values" open><summary>原始回复</summary><pre class="path">${esc(raw)}</pre></details>` : ''}
  ${callInfo(call)}${jsonPanel('本次输入', inputs)}${jsonPanel('本次输出', outputs)}

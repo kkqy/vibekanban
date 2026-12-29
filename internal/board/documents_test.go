@@ -87,7 +87,7 @@ func TestDocumentEditConflictAndHistory(t *testing.T) {
 func TestDocumentHistorySurvivesRunCleanup(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	pid := sampleProject(t, b).ID
-	op, _ := operationGraph(t, b, pid, "记录结果", `{"format":1,"nodes":[{"id":"start","kind":"event.operation","config":{"operationId":"OPERATION"}}]}`)
+	op, _ := operationGraph(t, b, pid, "记录结果", `{"format":1,"nodes":[{"id":"start","kind":"event.operation.project","config":{"operationId":"OPERATION"}}]}`)
 	runID := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, runID, "completed")
 	var d DocumentDetail

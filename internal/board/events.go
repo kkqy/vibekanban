@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
@@ -143,21 +144,14 @@ func (b *Board) dispatchEvent(tx *sql.Tx, pid, kind, opID string, tid int64, pay
 	for _, l := range plans {
 		for _, entry := range l.plan.Entries[key] {
 			n := l.plan.Nodes[entry]
-			if n.Kind == "event.task" || n.Kind == "event.document" {
-				if src := n.Str("source"); src != "" && src != source {
-					continue
-				}
+			if src := n.Str("source"); opID == "" && src != "" && src != source {
+				continue
 			}
-			if n.Kind == "event.task" {
+			if strings.HasPrefix(kind, "task.") {
 				before, _ := payload["before"].(Task)
 				after, _ := payload["after"].(Task)
-				if kind == "task.deleted" {
-					after = before
-				}
-				if state := n.Str("status"); state != "" && state != after.Status {
-					continue
-				}
-				if prev := n.Str("beforeStatus"); prev != "" && prev != before.Status {
+				prev, next := n.Str("beforeStatus"), n.Str("status")
+				if (prev != "" && prev != before.Status) || (next != "" && next != after.Status) {
 					continue
 				}
 			}

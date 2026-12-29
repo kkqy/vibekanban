@@ -128,6 +128,21 @@ func (n Node) Str(key string) string { return Text(n.Config[key]) }
 
 func (n Node) IsAgentCall() bool { return n.Kind == "agent.call" || n.Kind == "session.continue" }
 
+// ChoiceLimits 让蓝图检查和请求表单沿用相同的数量规则。多选默认至少一项，显式填写 0 时可不选。
+func (n Node) ChoiceLimits() (int, int) {
+	if n.Kind == "ui.choose.single" {
+		return 1, 1
+	}
+	lo, hi := 1, math.MaxInt
+	if value, ok := n.Config["min"]; ok {
+		lo = Decode[int](value)
+	}
+	if value, ok := n.Config["max"]; ok {
+		hi = Decode[int](value)
+	}
+	return lo, hi
+}
+
 // 图配置和运行值使用同一种 JSON 表示，只在需要具名字段时解码。
 func Decode[T any](v any) T {
 	var out T
@@ -278,23 +293,31 @@ func (c Catalog) contains(typ, target string) bool {
 	return slices.ContainsFunc(def.Fields, func(f Field) bool { return c.contains(f.Type, target) })
 }
 
+func (c Catalog) field(typ, key string, write bool) (Field, error) {
+	if typ == "session" {
+		return Field{}, fmt.Errorf("会话引用没有可编辑字段，请使用「获取会话代理」读取代理")
+	}
+	if write && typ == "document" {
+		return Field{}, fmt.Errorf("文档属性只读，请使用文档节点修改")
+	}
+	if write && typ == "task" && !slices.Contains([]string{"title", "content", "status"}, key) {
+		return Field{}, fmt.Errorf("任务字段 %s 只读", key)
+	}
+	def, _ := c.Type(typ)
+	idx := slices.IndexFunc(def.Fields, func(f Field) bool { return f.ID == key })
+	if idx < 0 {
+		return Field{}, fmt.Errorf("%s 中没有属性 %s", typ, key)
+	}
+	return def.Fields[idx], nil
+}
+
 func (c Catalog) FieldType(typ string, path []string, write bool) (string, error) {
 	for _, key := range path {
-		if typ == "session" {
-			return "", fmt.Errorf("会话引用没有可编辑字段，请使用「获取会话代理」读取代理")
+		field, err := c.field(typ, key, write)
+		if err != nil {
+			return "", err
 		}
-		if write && typ == "document" {
-			return "", fmt.Errorf("文档属性只读，请使用文档节点修改")
-		}
-		if write && typ == "task" && !slices.Contains([]string{"title", "content", "status"}, key) {
-			return "", fmt.Errorf("任务字段 %s 只读", key)
-		}
-		def, _ := c.Type(typ)
-		idx := slices.IndexFunc(def.Fields, func(f Field) bool { return f.ID == key })
-		if idx < 0 {
-			return "", fmt.Errorf("%s 中没有属性 %s", typ, key)
-		}
-		typ = def.Fields[idx].Type
+		typ = field.Type
 	}
 	return typ, nil
 }

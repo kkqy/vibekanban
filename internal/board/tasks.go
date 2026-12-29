@@ -73,7 +73,7 @@ func (b *Board) ChangeTask(pid string, id int64, patch object, remove bool) (Mut
 	return out, err
 }
 
-// 手动和蓝图写入共用此入口。每个事件带完整变更前后值，分发和卡片一起提交。
+// 手动和蓝图写入共用此入口。添加只带新任务，删除只带删除前任务，其余事件带前后快照。
 func (b *Board) changeTask(tx *sql.Tx, pid string, id int64, patch object, remove bool, origin Origin) (Mutation, error) {
 	out := Mutation{Events: []Dispatch{}}
 	payload := object{}

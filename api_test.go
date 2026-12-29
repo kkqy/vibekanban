@@ -140,8 +140,8 @@ func (c apiClient) addGraph(path, name string, enabled bool, nodes []bp.Node, ed
 	return request[board.Blueprint](c, "POST", path+"blueprints", bp.Values{"name": name, "enabled": enabled, "graph": graph}, 201)
 }
 
-func entry(id, op string) bp.Node {
-	return bp.Node{ID: id, Kind: "event.operation", Config: bp.Values{"operationId": op}}
+func entry(id string, op bp.Operation) bp.Node {
+	return bp.Node{ID: id, Kind: "event.operation." + op.Target, Config: bp.Values{"operationId": op.ID}}
 }
 
 func link(a, b string) bp.Edge {
@@ -213,7 +213,7 @@ func TestOperationEventAndListeners(t *testing.T) {
 	if d := trigger(); len(d.RunIDs) != 0 || d.EventID == "" {
 		t.Fatal("未关联蓝图也应保留空事件", d)
 	}
-	nodes := []bp.Node{entry("a", op.ID), entry("b", op.ID), {ID: "display", Kind: "ui.show"}}
+	nodes := []bp.Node{entry("a", op), entry("b", op), {ID: "display", Kind: "ui.show"}}
 	a := c.addGraph(path, "甲", true, nodes, link("a", "display"), bp.Edge{Kind: "data", From: bp.Endpoint{"a", "scope"}, To: bp.Endpoint{"display", "text"}})
 	b := c.addGraph(path, "乙", true, nodes[:1])
 	c.addGraph(path, "丙", false, nodes[:1])
@@ -266,7 +266,7 @@ func TestActiveStepsAcrossHistoryPages(t *testing.T) {
 	// 同一状态的执行超过历史列表默认的 50 条。每个入口只留一个等待步骤。
 	for i := range 51 {
 		id := fmt.Sprintf("entry%d", i)
-		nodes = append(nodes, entry(id, op.ID))
+		nodes = append(nodes, entry(id, op))
 		edges = append(edges, link(id, "wait"))
 	}
 	h := c.addGraph(path, "批量核对", true, nodes, edges...)
@@ -293,7 +293,7 @@ func TestRunReplayAcrossStepPages(t *testing.T) {
 	path := c.project("执行回放")
 	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "批量展示", Target: "project"}, 201)
 	c.addGraph(path, "核对并展示", true, []bp.Node{
-		entry("start", op.ID), {ID: "wait", Kind: "ui.confirm"},
+		entry("start", op), {ID: "wait", Kind: "ui.confirm"},
 		{ID: "loop", Kind: "for", Inputs: map[string]bp.Values{"start": {"default": 1}, "end": {"default": 26}, "step": {"default": 1}}},
 		{ID: "show", Kind: "ui.show", Inputs: map[string]bp.Values{"text": {"default": "已核对"}}},
 	}, link("start", "wait"),
@@ -355,8 +355,8 @@ func TestTaskRequestsKeepSeparateTargetsAndAnswers(t *testing.T) {
 	c := newAPIClient(t)
 	path := c.project("任务交互")
 	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "拆分子任务", Target: "task"}, 201)
-	c.addGraph(path, "选择子任务", true, []bp.Node{entry("e", op.ID),
-		{ID: "q", Kind: "ui.choose", Config: bp.Values{"itemType": "text", "multiple": true, "min": 0}, Inputs: map[string]bp.Values{"items": {"default": []string{"开发", "测试"}}}},
+	c.addGraph(path, "选择子任务", true, []bp.Node{entry("e", op),
+		{ID: "q", Kind: "ui.choose.multiple", Config: bp.Values{"itemType": "text", "min": 0}, Inputs: map[string]bp.Values{"items": {"default": []string{"开发", "测试"}}}},
 		{ID: "show", Kind: "ui.show", Inputs: map[string]bp.Values{"text": {"default": "已选择"}}}}, link("e", "q"), link("q", "show"))
 	type target struct {
 		task          board.Task
@@ -437,15 +437,15 @@ func TestCopiedOperationUsesTargetProjectAndCreatesIndependentRun(t *testing.T) 
 		t.Fatalf("应创建独立操作 %+v", copied)
 	}
 	parent := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Target: "project", Name: "开始盘点"}, 201)
-	c.addGraph(path, "请求确认", true, []bp.Node{entry("e", copied.ID),
+	c.addGraph(path, "请求确认", true, []bp.Node{entry("e", copied),
 		{ID: "q", Kind: "ui.input", Config: bp.Values{"fields": []bp.Field{
 			{ID: "name", Name: "名称", Type: "text", Rule: bp.Values{"optional": true}},
 			{ID: "status", Name: "状态", Type: "enum:status", Rule: bp.Values{"default": "todo"}},
 			{ID: "ok", Name: "确认", Type: "bool", Rule: bp.Values{"default": true}},
 		}}}}, link("e", "q"), bp.Edge{Kind: "data", From: bp.Endpoint{"e", "info"}, To: bp.Endpoint{"q", "prompt"}})
-	c.addGraph(path, "盘点", true, []bp.Node{entry("e", parent.ID),
+	c.addGraph(path, "盘点", true, []bp.Node{entry("e", parent),
 		{ID: "name", Kind: "project.name"}, {ID: "path", Kind: "project.path"}, {ID: "desc", Kind: "project.description"},
-		{ID: "emit", Kind: "operation.emit", Config: bp.Values{"operationId": copied.ID}},
+		{ID: "emit", Kind: "operation.emit.project", Config: bp.Values{"operationId": copied.ID}},
 		{ID: "first", Kind: "ui.show"}, {ID: "last", Kind: "ui.show"}},
 		link("e", "emit"), link("emit", "first"), link("first", "last"),
 		bp.Edge{Kind: "data", From: bp.Endpoint{"desc", "value"}, To: bp.Endpoint{"emit", "info"}},

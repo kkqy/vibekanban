@@ -2345,12 +2345,21 @@ components:
         path: {"type": "array", "items": {"type": "string"}}
         value: {"type": ["string", "number", "boolean", "object", "array"]}
       additionalProperties: false
+    NodeCondition:
+      type: object
+      required: ["id", "op"]
+      properties:
+        id: {"type": "string", "minLength": 1}
+        type: {"type": "string", "description": "条件判断的左值类型。数组条件直接使用元素类型。"}
+        path: {"type": "array", "items": {"type": "string"}, "description": "留空时比较整个值。"}
+        op: {"enum": ["eq", "ne", "lt", "le", "gt", "ge", "contains", "starts", "ends"]}
+      additionalProperties: false
     Node:
       type: object
       required: ["id", "kind", "at"]
       properties:
         id: {"type": "string"}
-        kind: {"type": "string"}
+        kind: {"type": "string", "description": "从 GET /nodes 获取。节点类型决定用途和引脚，配置只填写该种节点的参数。"}
         at: {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
         label: {"type": "string"}
         expand:
@@ -2368,33 +2377,47 @@ components:
       additionalProperties: false
       allOf:
         -
-          if: {"properties": {"kind": {"type": "string", "enum": ["event.task"]}}}
+          if: {"properties": {"kind": {"const": "event.task.added"}}}
           then:
-            required: ["config"]
             properties:
               config:
                 type: object
-                required: ["event"]
                 properties:
                   source: {"type": "string", "enum": ["", "user", "blueprint"]}
-                  status: {"type": "string", "enum": ["", "todo", "doing", "done"]}
-                  beforeStatus: {"type": "string", "enum": ["", "todo", "doing", "done"]}
-                  event: {"type": "string", "enum": ["task.added", "task.edited", "task.status", "task.archived", "task.restored", "task.deleted"]}
+                  status: {"type": "string", "enum": ["", "todo", "doing", "done"], "description": "初始状态"}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"const": "event.document"}}}
+          if: {"properties": {"kind": {"const": "event.task.deleted"}}}
           then:
-            required: ["config"]
             properties:
               config:
                 type: object
-                required: ["event"]
                 properties:
                   source: {"type": "string", "enum": ["", "user", "blueprint"]}
-                  event: {"type": "string", "enum": ["document.created", "document.edited", "document.moved", "document.deleted", "document.restored"]}
+                  beforeStatus: {"type": "string", "enum": ["", "todo", "doing", "done"], "description": "删除前状态"}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"type": "string", "enum": ["event.operation", "operation.emit"]}}}
+          if: {"properties": {"kind": {"enum": ["event.task.edited", "event.task.status", "event.task.archived", "event.task.restored"]}}}
+          then:
+            properties:
+              config:
+                type: object
+                properties:
+                  source: {"type": "string", "enum": ["", "user", "blueprint"]}
+                  beforeStatus: {"type": "string", "enum": ["", "todo", "doing", "done"], "description": "变更前状态"}
+                  status: {"type": "string", "enum": ["", "todo", "doing", "done"], "description": "变更后状态"}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"enum": ["event.document.created", "event.document.edited", "event.document.moved", "event.document.deleted", "event.document.restored"]}}}
+          then:
+            properties:
+              config:
+                type: object
+                properties:
+                  source: {"type": "string", "enum": ["", "user", "blueprint"]}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"enum": ["event.operation.project", "event.operation.task", "event.operation.document", "operation.emit.project", "operation.emit.task", "operation.emit.document"]}}}
           then:
             required: ["config"]
             properties:
@@ -2402,10 +2425,10 @@ components:
                 type: object
                 required: ["operationId"]
                 properties:
-                  operationId: {"type": "string"}
+                  operationId: {"type": "string", "description": "操作目标与节点类型末尾的 project、task 或 document 一致。"}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"type": "string", "enum": ["variable.get"]}}}
+          if: {"properties": {"kind": {"enum": ["variable.get", "variable.set"]}}}
           then:
             required: ["config"]
             properties:
@@ -2416,7 +2439,7 @@ components:
                   variableId: {"type": "string"}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"type": "string", "enum": ["variable.set"]}}}
+          if: {"properties": {"kind": {"enum": ["variable.getField", "variable.setField"]}}}
           then:
             required: ["config"]
             properties:
@@ -2425,7 +2448,7 @@ components:
                 required: ["variableId", "path"]
                 properties:
                   variableId: {"type": "string"}
-                  path: {"type": "array", "items": {"type": "string"}}
+                  path: {"type": "array", "minItems": 1, "items": {"type": "string"}}
                 additionalProperties: false
         -
           if: {"properties": {"kind": {"type": "string", "enum": ["constant"]}}}
@@ -2494,7 +2517,65 @@ components:
                   count: {"type": "integer", "minimum": 1}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"type": "string", "enum": ["foreach"]}}}
+          if: {"properties": {"kind": {"enum": ["branch.bool", "end", "ui.diff.text", "ui.diff.patch", "file.search.name", "file.search.content", "git.diff.working", "git.diff.staged", "git.diff.versions", "math.round", "math.floor", "math.ceil", "math.trunc", "text.starts", "text.ends"]}}}
+          then: {"properties": {"config": {"type": "object", "maxProperties": 0}}}
+        -
+          if: {"properties": {"kind": {"enum": ["math.add", "math.sub", "math.mul", "math.div", "math.mod", "math.pow", "math.min", "math.max", "math.abs", "random", "between"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config: {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["int", "decimal"]}}, "additionalProperties": false}
+        -
+          if: {"properties": {"kind": {"enum": ["compare.lt", "compare.le", "compare.gt", "compare.ge"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config: {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["text", "int", "decimal"]}}, "additionalProperties": false}
+        -
+          if: {"properties": {"kind": {"enum": ["equals", "compare.ne"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config: {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}}, "additionalProperties": false}
+        -
+          if: {"properties": {"kind": {"const": "branch"}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["conditions"]
+                properties:
+                  logic: {"enum": ["all", "any"], "default": "all"}
+                  conditions: {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/NodeCondition", "required": ["type"]}}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"enum": ["array.filter", "array.find", "array.findIndex"]}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["itemType", "conditions"]
+                properties:
+                  itemType: {"type": "string"}
+                  logic: {"enum": ["all", "any"], "default": "all"}
+                  conditions: {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/NodeCondition"}}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"const": "array.remove"}}}
+          then:
+            required: ["config"]
+            properties:
+              config:
+                type: object
+                required: ["itemType"]
+                properties:
+                  itemType: {"type": "string"}
+                  path: {"type": "array", "items": {"type": "string"}}
+                additionalProperties: false
+        -
+          if: {"properties": {"kind": {"enum": ["foreach", "ui.choose.single", "array.removeAt"]}}}
           then:
             required: ["config"]
             properties:
@@ -2511,17 +2592,16 @@ components:
                   fields: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}, "minItems": 1}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"type": "string", "enum": ["ui.choose"]}}}
+          if: {"properties": {"kind": {"const": "ui.choose.multiple"}}}
           then:
             required: ["config"]
             properties:
               config:
                 type: object
-                required: ["itemType", "multiple"]
+                required: ["itemType"]
                 properties:
                   itemType: {"type": "string"}
-                  multiple: {"type": "boolean"}
-                  min: {"type": "integer", "minimum": 0}
+                  min: {"type": "integer", "minimum": 0, "default": 1}
                   max: {"type": "integer", "minimum": 0}
                 additionalProperties: false
         -

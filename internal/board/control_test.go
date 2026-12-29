@@ -15,15 +15,15 @@ func TestNestedLoopsEvaluateWhileAgainAndBreakOnlyInner(t *testing.T) {
 	p := sampleProject(t, b)
 	op, head := operationGraph(t, b, p.ID, "循环控制", `{"format":1,"variables":[
  {"id":"round","name":"轮次","type":"int","scope":"run","initial":0}],"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"round","kind":"variable.get","config":{"variableId":"round"}},
- {"id":"test","kind":"compare","config":{"type":"int","op":"lt"},"inputs":{"right":{"default":2}}},
+ {"id":"test","kind":"compare.lt","config":{"type":"int"},"inputs":{"right":{"default":2}}},
  {"id":"outer","kind":"while"},
  {"id":"inner","kind":"for","inputs":{"start":{"default":5},"end":{"default":-1},"step":{"default":-2}}},
  {"id":"choose","kind":"switch","config":{"keyType":"int","cases":[{"id":"skip","name":"跳过","value":5},{"id":"exit","name":"结束","value":1}]}},
  {"id":"skip","kind":"continue"},{"id":"exit","kind":"break"},
  {"id":"log","kind":"debug.log","config":{"type":"int"}},
- {"id":"inc","kind":"math","config":{"op":"add","type":"int"},"inputs":{"right":{"default":1}}},
+ {"id":"inc","kind":"math.add","config":{"type":"int"},"inputs":{"right":{"default":1}}},
  {"id":"save","kind":"variable.set","config":{"variableId":"round"}}],
  "edges":[
  {"kind":"exec","from":["e","next"],"to":["outer","in"]},
@@ -54,7 +54,7 @@ func TestDurableWaitRechecksVariableAndKeepsActiveVersion(t *testing.T) {
 	p := sampleProject(t, b)
 	op, h := operationGraph(t, b, p.ID, "等到许可", `{"format":1,"variables":[
  {"id":"go","name":"许可","type":"bool","initial":false}],"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"go","kind":"variable.get","config":{"variableId":"go"}},
  {"id":"wait","kind":"wait","inputs":{"interval":{"default":0.04}}},
  {"id":"delay","kind":"delay","inputs":{"seconds":{"default":0.05}}},
@@ -111,11 +111,11 @@ func TestBreakpointAndButtonsFollowRecordedChoice(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "逐步检查", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"pause","kind":"debug.break","config":{"type":"bool"},"inputs":{"value":{"default":false}}},
  {"id":"confirm","kind":"ui.confirm"},
  {"id":"options","kind":"ui.buttons","config":{"buttons":[{"id":"a","name":"重做"},{"id":"b","name":"查看差异"}]}},
- {"id":"diff","kind":"ui.diff","inputs":{"after":{"default":"完成"}}}],
+ {"id":"diff","kind":"ui.diff.text","inputs":{"after":{"default":"完成"}}}],
  "edges":[
  {"kind":"exec","from":["e","next"],"to":["pause","in"]},
  {"kind":"exec","from":["pause","next"],"to":["confirm","in"]},
@@ -151,7 +151,7 @@ func TestForkCopiesBranchValuesWithoutSharingUpdates(t *testing.T) {
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "分支隔离", `{"format":1,"variables":[
  {"id":"v","name":"标记","scope":"branch","type":"text","initial":"初始"}],"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"seed","kind":"variable.set","config":{"variableId":"v"},"inputs":{"value":{"default":"继承"}}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b"],"names":{"a":"分析","b":"测试"}}},
  {"id":"update","kind":"variable.set","config":{"variableId":"v"},"inputs":{"value":{"default":"改动"}}},
@@ -191,7 +191,7 @@ func TestRetryWhileConditionDoesNotRepeatCompletedBody(t *testing.T) {
 	}
 	set("true")
 	op, _ := operationGraph(t, b, pr.ID, "重试循环条件", `{"format":1,"nodes":[
-	{"id":"entry","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"entry","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	{"id":"read","kind":"file.read","inputs":{"path":{"default":"开关.txt"}}},
 	{"id":"convert","kind":"convert","config":{"of":"text","type":"bool"}},
 	{"id":"loop","kind":"while"},
@@ -221,7 +221,7 @@ func TestOnceResetAndGateToggleWithinOneExecution(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	pr := sampleProject(t, b)
 	op, _ := operationGraph(t, b, pr.ID, "重置再执行", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"loop","kind":"for","inputs":{"end":{"default":3}}},
  {"id":"case","kind":"switch","config":{"keyType":"int","cases":[{"id":"reset","name":"重置","value":2}]}},
  {"id":"once","kind":"once"},

@@ -63,13 +63,14 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			issue(n.ID, "", err.Error())
 			continue
 		}
-		switch n.Kind {
-		case "event.task", "event.document", "event.operation":
-			key := n.Str("event")
-			if n.Kind == "event.operation" {
+		if d.Category == "event" {
+			key := strings.TrimPrefix(n.Kind, "event.")
+			if strings.HasPrefix(key, "operation.") {
 				key = "operation:" + n.Str("operationId")
 			}
 			p.Entries[key] = append(p.Entries[key], n.ID)
+		}
+		switch n.Kind {
 		case "constant":
 			if c.HasSession(n.Str("type")) {
 				issue(n.ID, "value", "会话来自运行中的代理，不能创建会话常量")
@@ -103,7 +104,7 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 		case "ui.input":
 			fields := n.Fields("fields")
 			if slices.ContainsFunc(fields, func(f Field) bool { return c.HasSession(f.Type) }) {
-				issue(n.ID, "", "会话不能手工输入，可通过「请求选择」选择已有会话")
+				issue(n.ID, "", "会话不能手工输入，可通过「请求单选」或「请求多选」选择已有会话")
 			}
 			if len(fields) == 0 {
 				issue(n.ID, "", "至少需要一个输入字段")
@@ -111,9 +112,8 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			if err := c.CheckFields(fields, true); err != nil {
 				issue(n.ID, "", err.Error())
 			}
-		case "ui.choose":
-			lo, hi := Decode[int](n.Config["min"]), Decode[int](n.Config["max"])
-			if _, set := n.Config["max"]; lo < 0 || set && hi < lo {
+		case "ui.choose.multiple":
+			if lo, hi := n.ChoiceLimits(); lo < 0 || hi < lo {
 				issue(n.ID, "items", "请检查最少和最多选择数量")
 			}
 		case "mcp.call":

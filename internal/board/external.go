@@ -36,9 +36,6 @@ func (b *Board) newSession(w *work, requested object) (session, error) {
 	value, _ := in["agent"].(object)
 	id := bp.Text(value["provider"])
 	s := session{ID: uid()}
-	if bp.Text(in["sessionId"]) != "" {
-		return s, errors.New("旧版文本标识不能续接对话，请用「继续会话」连接会话输出")
-	}
 	if id == "" {
 		return s, errors.New("请为调用选择代理")
 	}

@@ -5,62 +5,74 @@ import (
 	"strings"
 )
 
+// eventSnapshots 返回事件对象类型及前后快照的引脚名，空名称表示没有该快照。
+func eventSnapshots(kind string) (target, before, after string) {
+	switch kind {
+	case "event.task.added":
+		return "task", "", "新任务"
+	case "event.task.deleted":
+		return "task", "删除前任务", ""
+	case "event.document.created":
+		return "document", "", "新文档"
+	}
+	if strings.HasPrefix(kind, "event.task.") {
+		return "task", "变更前", "变更后"
+	}
+	if strings.HasPrefix(kind, "event.document.") {
+		return "document", "变更前", "变更后"
+	}
+	return "", "", ""
+}
+
 func (p *portBuilder) event(c Catalog) error {
 	n := p.node
-	switch n.Kind {
-	case "event.task", "event.document":
+	if target, before, after := eventSnapshots(n.Kind); target != "" {
 		p.Category = "event"
 		p.exec("out", "next", "继续")
-		target := strings.TrimPrefix(n.Kind, "event.")
-		event := n.Str("event")
-		if Events[event] == "" || !strings.HasPrefix(event, target+".") {
-			return fmt.Errorf("请选择%s", p.Name)
-		}
-		p.Name = Events[event]
-		if src := n.Str("source"); src != "" && c.Check("enum:source", src) != nil {
-			return fmt.Errorf("请检查事件来源")
-		}
-		if target == "task" {
-			for _, field := range []string{"status", "beforeStatus"} {
-				if filter := n.Str(field); filter != "" && c.Check("enum:status", filter) != nil {
-					return fmt.Errorf("请检查任务事件过滤条件")
-				}
+		for field, value := range n.Config {
+			if !hasOption(nodeOptions[n.Kind][field], Text(value)) {
+				return fmt.Errorf("请检查%s的筛选条件", p.Name)
 			}
 		}
 		p.output("source", "来源", "enum:source")
-		p.output("before", "变更前", target)
-		p.output("after", "变更后", target)
-	case "event.operation", "operation.emit":
-		emit := n.Kind == "operation.emit"
+		if before != "" {
+			p.output("before", before, target)
+		}
+		if after != "" {
+			p.output("after", after, target)
+		}
+		return nil
+	}
+	family, target, _ := strings.CutLast(n.Kind, ".")
+	emit := family == "operation.emit"
+	if emit {
+		p.standardAction()
+	} else {
+		p.Category = "event"
+		p.exec("out", "next", "继续")
+	}
+	op, ok := c.Operation(n.Str("operationId"))
+	if !ok || op.Target != target {
+		return fmt.Errorf("请为「%s」选择对应的操作", p.Name)
+	}
+	p.Name = op.Name
+	if emit {
+		p.Name = "触发「" + op.Name + "」"
+		p.output("eventId", "事件标识", "text")
+	}
+	if target != "project" {
+		def, _ := c.Type(target)
 		if emit {
-			p.standardAction()
+			p.input(target, "目标"+def.Name, target)
 		} else {
-			p.Category = "event"
-			p.exec("out", "next", "继续")
+			p.output(target, "目标"+def.Name, target)
 		}
-		op, ok := c.Operation(n.Str("operationId"))
-		if !ok {
-			return fmt.Errorf("请选择当前项目的操作")
-		}
-		p.Name = op.Name
+	}
+	for _, f := range op.Params {
 		if emit {
-			p.Name = "触发「" + op.Name + "」"
-			p.output("eventId", "事件标识", "text")
-		}
-		if op.Target == "task" || op.Target == "document" {
-			target, _ := c.Type(op.Target)
-			if emit {
-				p.input(op.Target, "目标"+target.Name, op.Target)
-			} else {
-				p.output(op.Target, "目标"+target.Name, op.Target)
-			}
-		}
-		for _, f := range op.Params {
-			if emit {
-				p.param(f)
-			} else {
-				p.output(f.ID, f.Name, f.Type)
-			}
+			p.param(f)
+		} else {
+			p.output(f.ID, f.Name, f.Type)
 		}
 	}
 	return nil
@@ -78,22 +90,27 @@ func (p *portBuilder) board() {
 	case "task.get":
 		p.input("id", "任务编号", "int")
 		p.value("task")
-	case "task.create", "task.edit", "task.archive", "task.restore", "task.delete":
+	case "task.create", "task.edit", "task.status", "task.archive", "task.restore", "task.delete":
 		p.standardAction()
 		if n.Kind != "task.create" {
 			p.input("task", "目标任务", "task")
 		}
-		if n.Kind == "task.create" || n.Kind == "task.edit" {
+		output := "任务"
+		switch n.Kind {
+		case "task.create":
+			output = "新任务"
 			p.input("title", "标题", "text")
-			if n.Kind == "task.create" {
-				p.inputDefault("content", "内容", "text", "")
-				p.inputDefault("status", "状态", "enum:status", "todo")
-			} else {
-				p.input("content", "内容", "text")
-				p.input("status", "状态", "enum:status")
-			}
+			p.inputDefault("content", "内容", "text", "")
+			p.inputDefault("status", "初始状态", "enum:status", "todo")
+		case "task.edit":
+			p.input("title", "标题", "text")
+			p.input("content", "内容", "text")
+		case "task.status":
+			p.input("status", "状态", "enum:status")
+		case "task.delete":
+			output = "删除前任务"
 		}
-		p.output("task", "任务", "task")
+		p.output("task", output, "task")
 	case "task.session.get", "task.session.set", "task.session.remove":
 		if n.Kind != "task.session.get" {
 			p.standardAction()
@@ -143,7 +160,14 @@ func (p *portBuilder) document() {
 		if n.Kind != "document.create" {
 			p.input("document", "目标文档", "document")
 		}
-		p.output("document", "文档", "document")
+		output := "文档"
+		switch n.Kind {
+		case "document.create":
+			output = "新文档"
+		case "document.delete":
+			output = "已删除文档"
+		}
+		p.output("document", output, "document")
 		switch n.Kind {
 		case "document.read":
 			p.output("content", "正文", "text")
@@ -175,11 +199,11 @@ func (p *portBuilder) project() {
 		p.value("text")
 	case "run.info":
 		p.value("struct:runInfo")
-	case "file.list", "file.search":
+	case "file.list", "file.search.name", "file.search.content":
 		p.inputDefault("directory", "目录", "text", ".")
 		p.inputDefault("pattern", "文件名模式", "text", "*")
 		p.inputDefault("recursive", "包含子目录", "bool", true)
-		if n.Kind == "file.search" {
+		if n.Kind != "file.list" {
 			p.input("query", "搜索文本", "text")
 			p.inputDefault("caseSensitive", "区分大小写", "bool", true)
 		}
@@ -201,11 +225,14 @@ func (p *portBuilder) project() {
 		p.output("staged", "已暂存", "text[]")
 		p.output("unstaged", "未暂存", "text[]")
 		p.output("untracked", "未跟踪", "text[]")
-	case "git.diff":
+	case "git.diff.working", "git.diff.staged", "git.diff.versions":
 		p.standardAction()
-		p.input("from", "起始版本", "text")
-		p.input("to", "结束版本", "text")
-		p.inputDefault("staged", "仅暂存区", "bool", false)
+		if n.Kind == "git.diff.versions" {
+			p.input("from", "起始版本", "text")
+			p.input("to", "结束版本", "text")
+		} else {
+			p.input("from", "基准版本", "text")
+		}
 		p.input("path", "文件路径", "text")
 		p.output("diff", "差异", "text")
 	case "git.log":

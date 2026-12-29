@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"reflect"
 	"strconv"
 	"strings"
 )
@@ -159,20 +158,20 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 		return ReadPath(in["value"], n.Path()), nil
 	case "struct.make":
 		return in, nil
-	case "equals", "compare", "and", "or":
+	case "equals", "compare.ne", "compare.lt", "compare.le", "compare.gt", "compare.ge", "and", "or":
 		if err := required("left", "right"); err != nil {
 			return nil, err
 		}
 		l, r := in["left"], in["right"]
 		switch n.Kind {
 		case "equals":
-			return reflect.DeepEqual(l, r), nil
-		case "compare":
-			return matches(n.Str("op"), l, r), nil
+			return matches("eq", l, r), nil
 		case "and":
 			return l == true && r == true, nil
-		default:
+		case "or":
 			return l == true || r == true, nil
+		default:
+			return matches(strings.TrimPrefix(n.Kind, "compare."), l, r), nil
 		}
 	case "provided":
 		return in["value"] != nil, nil
@@ -202,8 +201,6 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 			return v, nil
 		}
 		return nil, nil
-	case "math", "between", "random":
-		return numbers(n, in)
 	case "not":
 		if err := required("value"); err != nil {
 			return nil, err
@@ -241,6 +238,9 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 	case "text.format":
 		return renderTemplate(n, in), nil
 	default:
+		if n.Kind == "between" || n.Kind == "random" || strings.HasPrefix(n.Kind, "math.") {
+			return numbers(n, in)
+		}
 		if strings.HasPrefix(n.Kind, "array.") {
 			return arrays(n, in)
 		}

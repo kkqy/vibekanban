@@ -68,10 +68,10 @@ test('蓝图对比按标识跟踪改名和属性，连线使用两端名称', ()
 test('只有同时监听和触发同一操作才显示一次循环提醒', () => {
   const catalog = { operations: [{ id: 'a', name: '开始' }, { id: 'b', name: '结束' }] }
   const g = { nodes: [
-    { kind: 'event.operation', config: { operationId: 'a' } },
-    { kind: 'operation.emit', config: { operationId: 'b' } },
+    { kind: 'event.operation.project', config: { operationId: 'a' } },
+    { kind: 'operation.emit.project', config: { operationId: 'b' } },
   ] }
   assert.deepEqual(repeatedOperations(g, catalog), [])
-  g.nodes.push(...Array(2).fill({ kind: 'operation.emit', config: { operationId: 'a' } }))
+  g.nodes.push(...Array(2).fill({ kind: 'operation.emit.project', config: { operationId: 'a' } }))
   assert.deepEqual(repeatedOperations(g, catalog), ['开始'])
 })

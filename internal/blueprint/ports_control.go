@@ -7,6 +7,9 @@ import (
 )
 
 func (p *portBuilder) conditionPins(c Catalog, conditions []Condition) error {
+	if len(conditions) == 0 {
+		return fmt.Errorf("请至少添加一个条件")
+	}
 	n := p.node
 	item := n.Str("itemType")
 	for i, test := range conditions {
@@ -31,12 +34,12 @@ func (p *portBuilder) control(c Catalog) error {
 	n := p.node
 	typ := n.Str("type")
 	switch n.Kind {
-	case "equals", "compare", "and", "or":
+	case "equals", "compare.ne", "compare.lt", "compare.le", "compare.gt", "compare.ge", "and", "or":
 		if n.Kind == "and" || n.Kind == "or" {
 			typ = "bool"
 		}
-		if n.Kind == "compare" && !validComparison(typ, n.Str("op")) {
-			return fmt.Errorf("该类型不支持所选比较方式")
+		if op, ok := strings.CutPrefix(n.Kind, "compare."); ok && !validComparison(typ, op) {
+			return fmt.Errorf("请选择文本、整数或小数")
 		}
 		p.input("left", "左值", typ)
 		p.input("right", "右值", typ)
@@ -81,12 +84,12 @@ func (p *portBuilder) control(c Catalog) error {
 			p.input("other", "其他", typ)
 			p.value(typ)
 		}
-	case "branch":
+	case "branch.bool", "branch":
 		p.action()
 		p.failure = "失败"
-		if conditions := Decode[[]Condition](n.Config["conditions"]); len(conditions) == 0 {
+		if n.Kind == "branch.bool" {
 			p.input("condition", "条件", "bool")
-		} else if err := p.conditionPins(c, conditions); err != nil {
+		} else if err := p.conditionPins(c, Decode[[]Condition](n.Config["conditions"])); err != nil {
 			return err
 		}
 		p.exec("out", "yes", "真")

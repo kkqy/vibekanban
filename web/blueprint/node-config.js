@@ -1,9 +1,10 @@
 import { state as S, option, input, select, check, targetNames } from '../ui.js'
 import { valueEditor, fieldsEditor, typeChoices, typeName } from '../fields.js'
-import { properties } from './document.js'
+import { properties, operationTarget } from './document.js'
 import { commandEditor, templateEditor, toolEditor } from './call-config.js'
 import {
-  routeEditor, predicateEditor, arrayPropertyEditor, options, fixedOptions, operators, list, typed, shapeTypes,
+  routeEditor, predicateEditor, arrayPropertyEditor, fixedOptions, changeEventDefinition,
+  list, typed, shapeTypes, nodeDefinition,
 } from './options.js'
 
 // 已保存的节点只读自身配置。菜单预设仅在新建时使用。
@@ -17,55 +18,26 @@ export function nodeConfig({ kind, config }) {
     el.read = () => Object.fromEntries(fields.map((s) => [s.name, s.value]))
   }
   const choice = (key, label) => select(key, label, fixedOptions(kind, key, c[key]))
+  const event = changeEventDefinition(kind)
+  if (event) {
+    const statuses = event.filters.map(({ key, label }) => choice(key, label)).join('')
+    selectFields(
+      choice('source', '来源') +
+        (event.filters.length === 2 ? '<div class="two-col">' + statuses + '</div>' : statuses)
+    )
+    return el
+  }
+  const target = operationTarget(kind)
+  if (target) {
+    const operations = S.catalog.operations.filter(o => o.target === target)
+    selectFields(select('operationId', targetNames[target] + '操作', list(operations, c.operationId), 'required'))
+    return el
+  }
+  if (nodeDefinition(kind)?.configSchema.type) {
+    selectFields(choice('type', kind.startsWith('compare.') ? '比较值类型' : '数值类型'))
+    return el
+  }
   switch (kind) {
-    case 'event.document':
-      selectFields(
-        choice('event', '事件') +
-          choice('source', '来源') +
-          '<small>若流程会回写同一文档，可将来源选为用户操作。</small>'
-      )
-      break
-    case 'event.task': {
-      selectFields(
-        choice('event', '事件') +
-          choice('source', '来源') +
-          '<div class="two-col">' +
-          choice('beforeStatus', '变更前状态') +
-          choice('status', '变更后状态') +
-          '</div>' +
-          '<small>只在符合所有条件时触发。删除任务时按删除前的状态判断。</small>'
-      )
-      const event = el.querySelector('[name=event]')
-      const before = el.querySelector('[name=beforeStatus]')
-      const after = el.querySelector('[name=status]')
-      event.onchange = () => {
-        const added = event.value === 'task.added',
-          removed = event.value === 'task.deleted'
-        before.closest('.field').hidden = added
-        after.closest('.field').hidden = removed
-        if (added) before.value = ''
-        if (removed) {
-          before.value = before.value || after.value
-          after.value = ''
-        }
-        for (const field of [before, after]) field.dispatchEvent(new Event('input', { bubbles: true }))
-      }
-      event.onchange()
-      break
-    }
-    case 'event.operation':
-    case 'operation.emit':
-      selectFields(
-        select(
-          'operationId',
-          '操作',
-          S.catalog.operations
-            .map((o) => option(o.id, targetNames[o.target] + ' ' + o.name, c.operationId))
-            .join(''),
-          'required'
-        )
-      )
-      break
     case 'project.command':
       commandEditor(el, c)
       break
@@ -80,12 +52,6 @@ export function nodeConfig({ kind, config }) {
     case 'agent.profile':
       selectFields(select('profileId', '代理配置', list(S.profiles, c.profileId), 'required'))
       break
-    case 'file.search':
-      selectFields(choice('by', '搜索范围'))
-      break
-    case 'ui.diff':
-      selectFields(choice('mode', '对比方式'))
-      break
     case 'ui.show':
       selectFields(choice('format', '展示格式'))
       break
@@ -95,31 +61,26 @@ export function nodeConfig({ kind, config }) {
       el.read = () => ({ fields: fields.read() })
       break
     }
-    case 'ui.choose': {
+    case 'ui.choose.multiple': {
       el.innerHTML =
         select('itemType', '候选项类型', typeChoices(c.itemType, false)) +
-        check('multiple', '允许多选', c.multiple) +
         '<div class="two-col">' +
         input('min', '最少选择', c.min ?? 1, 'type="number" min="0" required') +
         input('max', '最多选择', c.max ?? '', 'type="number" min="0" placeholder="全部"') +
         '</div>'
       const type = el.querySelector('select'),
-        multi = el.querySelector('[name=multiple]'),
         min = el.querySelector('[name=min]'),
         max = el.querySelector('[name=max]')
-      multi.onchange = () => {
-        el.querySelector('.two-col').hidden = min.disabled = max.disabled = !multi.checked
-      }
-      multi.onchange()
       el.read = () => ({
         itemType: type.value,
-        multiple: multi.checked,
-        ...(multi.checked
-          ? { min: min.valueAsNumber, ...(max.value ? { max: max.valueAsNumber } : {}) }
-          : {}),
+        min: min.valueAsNumber,
+        ...(max.value ? { max: max.valueAsNumber } : {}),
       })
       break
     }
+    case 'ui.choose.single':
+      selectFields(select('itemType', '候选项类型', typeChoices(c.itemType, false)))
+      break
     case 'fork':
     case 'switch':
     case 'pick':
@@ -130,16 +91,9 @@ export function nodeConfig({ kind, config }) {
       el.innerHTML = check('open', '初始状态为打开', c.open)
       el.read = () => ({ open: el.querySelector('input').checked })
       break
-    case 'end':
-      el.innerHTML = select(
-        'endState',
-        '分支结果',
-        options({ success: '成功', failed: '失败' }, c.failed ? 'failed' : 'success')
-      )
-      el.read = () => ({ failed: el.querySelector('select').value === 'failed' })
-      break
     case 'branch':
     case 'array.find':
+    case 'array.findIndex':
     case 'array.filter':
       predicateEditor(el, kind, c)
       break
@@ -154,6 +108,7 @@ export function nodeConfig({ kind, config }) {
       break
     case 'foreach':
     case 'array.at':
+    case 'array.removeAt':
     case 'array.append':
     case 'array.slice':
     case 'array.count':
@@ -223,21 +178,13 @@ export function nodeConfig({ kind, config }) {
         )
       )
       break
-    case 'compare': {
-      selectFields(select('type', '比较值类型', typeChoices(c.type)) + select('op', '比较方式', ''))
-      const [type, op] = el.querySelectorAll('select')
-      type.onchange = () => {
-        op.innerHTML = operators(type.value, op.value || c.op)
-      }
-      type.onchange()
-      break
-    }
     case 'empty':
       selectFields(select('type', '检查类型', typeChoices(c.type)))
       for (const opt of [...el.querySelector('select').options])
         if (opt.value !== 'text' && !opt.value.endsWith('[]')) opt.remove()
       break
     case 'equals':
+    case 'compare.ne':
     case 'provided':
     case 'select':
     case 'debug.log':
@@ -250,11 +197,6 @@ export function nodeConfig({ kind, config }) {
           select('type', '目标类型', typeChoices(c.type, true, false)) +
           '<small>结构体和数组转为文本时生成 JSON。将 JSON 文本转入结构体时使用字段标识。</small>'
       )
-      break
-    case 'math':
-    case 'between':
-    case 'random':
-      selectFields(choice('type', '数值类型') + (kind === 'math' ? choice('op', '运算') : ''))
       break
     default:
       el.read = () => c

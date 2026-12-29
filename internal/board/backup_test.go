@@ -28,7 +28,7 @@ func TestProjectBackupRestoresWithLocalReferences(t *testing.T) {
 		{ID: "items", Name: "建议", Type: typ, Rule: object{"optional": true}},
 	}}, false))
 	g := bp.Graph{Format: 1, Nodes: []bp.Node{
-		{ID: "e", Kind: "event.operation", Config: object{"operationId": op.ID}},
+		{ID: "e", Kind: "event.operation.project", Config: object{"operationId": op.ID}},
 		{ID: "log", Kind: "debug.log", Config: object{"type": typ}},
 		{ID: "cmd", Kind: "project.command", Config: object{"commandId": "verify"}},
 		{ID: "read", Kind: "task.history", Inputs: map[string]object{"task": {"default": object{"resolve": "task", "taskId": float64(second.ID)}}}},
@@ -93,7 +93,7 @@ func TestProjectBackupRejectsMissingReferencesWithoutPartialProject(t *testing.T
 		t.Fatal("未提示代理缺失", err)
 	}
 	backup.Project.DefaultProfileID = p.DefaultProfileID
-	backup.Blueprints[0].Graph.Nodes = append(backup.Blueprints[0].Graph.Nodes, bp.Node{ID: "missing", Kind: "event.operation", Config: object{"operationId": "other"}})
+	backup.Blueprints[0].Graph.Nodes = append(backup.Blueprints[0].Graph.Nodes, bp.Node{ID: "missing", Kind: "event.operation.project", Config: object{"operationId": "other"}})
 	if _, err := b.RestoreProject(t.Context(), RestoreInput{Backup: backup, Name: "失败恢复"}); err == nil || !strings.Contains(err.Error(), "操作") {
 		t.Fatal("允许导入无效操作引用", err)
 	}

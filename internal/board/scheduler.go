@@ -215,7 +215,7 @@ func (b *Board) perform(w *work) {
 			if w.node.Kind == "project.command" && d == nil && out["code"] != 0 {
 				exit = "notPassed"
 			}
-		case "git.status", "git.diff", "git.log":
+		case "git.status", "git.diff.working", "git.diff.staged", "git.diff.versions", "git.log":
 			external = true
 			ctx, cancel := context.WithTimeout(w.ctx, b.settings.Load().limit)
 			var err error

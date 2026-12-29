@@ -76,7 +76,7 @@ await api(project + 'blueprints', {
     groups: [],
     composites: [],
     nodes: [
-      { id: 'entry', kind: 'event.operation', at: [0, 0], config: { operationId: op.id } },
+      { id: 'entry', kind: 'event.operation.project', at: [0, 0], config: { operationId: op.id } },
       { id: 'name', kind: 'project.name', at: [0, 160] },
       { id: 'show', kind: 'ui.show', at: [300, 0] },
     ],

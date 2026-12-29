@@ -6,7 +6,7 @@ func TestSettingsWakeQueueAndKeepActiveCall(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "并发调整", `{"format":1,"nodes":[
-      {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+      {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
       {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"验证"}}}],
       "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
 	must(b.SetKey("TEST_KEY", "first", false))

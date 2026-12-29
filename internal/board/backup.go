@@ -385,7 +385,8 @@ func (r backupRefs) graph(g bp.Graph) error {
 	}
 	for _, n := range g.Nodes {
 		switch n.Kind {
-		case "event.operation", "operation.emit":
+		case "event.operation.project", "event.operation.task", "event.operation.document",
+			"operation.emit.project", "operation.emit.task", "operation.emit.document":
 			if r.exportNames != nil {
 				break
 			}

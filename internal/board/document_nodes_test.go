@@ -14,14 +14,14 @@ func TestDocumentReadSnapshotAndEditConflict(t *testing.T) {
 	doc := must(b.ChangeDocument(p.ID, "", DocumentChange{Action: "create", Title: new("说明"), Content: new("旧正文")}))
 	op := must(b.SaveOperation(p.ID, "", bp.Operation{Name: "修订", Target: "document"}, false))
 	body := `{"format":1,"nodes":[
-	{"id":"start","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"start","kind":"event.operation.document","config":{"operationId":"OPERATION"}},
 	{"id":"read","kind":"document.read"},
 	{"id":"append","kind":"document.append","inputs":{"content":{"default":"＋追加"}}},
 	{"id":"edit","kind":"document.edit","inputs":{"content":{"default":"过期稿"}}},
 	{"id":"previous","kind":"ui.show"},
-	{"id":"user","kind":"event.document","config":{"event":"document.edited","source":"user"}},
-	{"id":"auto","kind":"event.document","config":{"event":"document.edited","source":"blueprint"}},
-	{"id":"emit","kind":"operation.emit","config":{"operationId":"NOTICE"}}],
+	{"id":"user","kind":"event.document.edited","config":{"source":"user"}},
+	{"id":"auto","kind":"event.document.edited","config":{"source":"blueprint"}},
+	{"id":"emit","kind":"operation.emit.document","config":{"operationId":"NOTICE"}}],
 	"edges":[
 	{"kind":"exec","from":["start","next"],"to":["read","in"]},
 	{"kind":"data","from":["start","document"],"to":["read","document"]},
@@ -113,26 +113,6 @@ func TestDocumentOperationRemapsNestedDefaults(t *testing.T) {
 	}
 }
 
-func TestRestoreInventoryKeepsLegacyFileInput(t *testing.T) {
-	b, _ := openBoard(t, 1)
-	p := sampleProject(t, b)
-	op := must(b.Catalog(p.ID)).Operations[0]
-	for _, h := range must(b.Blueprints(p.ID)) {
-		if h.Name != "项目盘点" {
-			continue
-		}
-		legacy := bp.Graph{Format: 1, Nodes: []bp.Node{
-			{ID: "start", Kind: "event.operation", Config: object{"operationId": op.ID}},
-			{ID: "file", Kind: "file.read"},
-		}, Edges: []bp.Edge{{Kind: "data", From: bp.Endpoint{"start", "path"}, To: bp.Endpoint{"file", "path"}}}}
-		must(b.SaveBlueprint(h.ID, h.SavedVersion, legacy))
-	}
-	reset := must(b.SaveOperation("", op.ID, bp.Operation{}, true))
-	if len(reset.Params) != 2 || reset.Params[0].ID != "path" || reset.Params[0].Rule["default"] != "docs/prd.md" {
-		t.Fatal("旧蓝图只读取文件路径，恢复操作不应提供无效的文档选项", reset.Params)
-	}
-}
-
 func TestInventoryUsesDocumentWithoutFileAndLinksBothTaskLists(t *testing.T) {
 	b, runner := openBoard(t, 2)
 	p := sampleProject(t, b)
@@ -164,7 +144,7 @@ func TestDocumentEditRequiresOriginalVersionAndPreservesOmittedContent(t *testin
 	b, _ := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "修改标题", `{"format":1,"nodes":[
-	{"id":"start","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"start","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	{"id":"create","kind":"document.create","inputs":{"title":{"default":"原题"},"content":{"default":"不变"}},"expand":[{"id":"version","port":"document","path":["version"]}]},
 	{"id":"invalid","kind":"document.edit","inputs":{"content":{"default":"缺少版本"}}},
 	{"id":"rename","kind":"document.edit","inputs":{"title":{"default":"新题"}}}],

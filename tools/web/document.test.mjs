@@ -125,10 +125,10 @@ test('操作改名保留边，更换参数类型只清理失效的输入和输�
   after.operations[0].name = '已改名'
   const g = normalize({
     nodes: [
-      { id: 'event', kind: 'event.operation', config: { operationId: 'op' } },
+      { id: 'event', kind: 'event.operation.project', config: { operationId: 'op' } },
       {
         id: 'emit',
-        kind: 'operation.emit',
+        kind: 'operation.emit.project',
         config: { operationId: 'op' },
         inputs: { old: { default: 'abc' } },
       },

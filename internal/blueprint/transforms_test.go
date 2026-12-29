@@ -91,13 +91,17 @@ func TestArrayConditionsAndStableResults(t *testing.T) {
 		}
 	}
 	eval("filter", config, []any{c})
-	config["result"] = "index"
-	eval("find", config, float64(2))
+	eval("find", config, c)
+	eval("findIndex", config, float64(2))
 	config["logic"] = "any"
 	eval("filter", config, items)
 	in["name.right"] = "不存在"
 	in["score.right"] = float64(3)
-	eval("find", config, float64(-1))
+	eval("find", config, nil)
+	eval("findIndex", config, float64(-1))
+	in["index"], in["value"] = float64(0), a
+	eval("removeAt", nil, []any{b, c, a})
+	eval("remove", nil, []any{b, c})
 	byScore := Values{"path": []string{"score"}, "descending": true}
 	eval("sort", byScore, []any{b, c, a, a})
 	eval("unique", byScore, []any{a, b})
@@ -107,6 +111,27 @@ func TestArrayConditionsAndStableResults(t *testing.T) {
 	eval("project", Values{"path": []string{"name"}}, []any{"订单一", "报告", "订单二", "订单一"})
 }
 
+func TestIndependentScalarNodes(t *testing.T) {
+	g := Graph{Format: 1, Nodes: []Node{
+		{ID: "floor", Kind: "math.floor", Inputs: map[string]Values{"value": {"default": -1.2}}},
+		{ID: "limit", Kind: "compare.le", Config: Values{"type": "int"}, Inputs: map[string]Values{"right": {"default": float64(-2)}}},
+		{ID: "suffix", Kind: "text.ends", Inputs: map[string]Values{"text": {"default": "修复文档"}, "part": {"default": "修复"}}},
+		{ID: "and", Kind: "and"},
+	}, Edges: []Edge{
+		{Kind: "data", From: Endpoint{"floor", "value"}, To: Endpoint{"limit", "left"}},
+		{Kind: "data", From: Endpoint{"limit", "value"}, To: Endpoint{"and", "left"}},
+		{Kind: "data", From: Endpoint{"suffix", "value"}, To: Endpoint{"and", "right"}},
+	}}
+	p, issues := Compile(g, Catalog{})
+	if len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	result, d := p.ResolveInputs("and", Reads{})
+	if d != nil || result.Values["left"] != true || result.Values["right"] != false {
+		t.Fatal("负数向下取整应命中边界，前缀不能当作后缀", result, d)
+	}
+}
+
 func TestNumericAndTimeBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		op   string
@@ -114,7 +139,7 @@ func TestNumericAndTimeBoundaries(t *testing.T) {
 	}{
 		{"mod", 1, 0}, {"pow", -1, 0.5}, {"pow", 10, 999},
 	} {
-		if _, err := numbers(Node{Kind: "math", Config: Values{"type": "decimal", "op": tc.op}}, Values{"left": tc.a, "right": tc.b}); err == nil {
+		if _, err := numbers(Node{Kind: "math." + tc.op, Config: Values{"type": "decimal"}}, Values{"left": tc.a, "right": tc.b}); err == nil {
 			t.Fatal(tc)
 		}
 	}

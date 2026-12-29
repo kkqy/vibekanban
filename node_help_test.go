@@ -44,11 +44,6 @@ func TestNodeHelpCoversLibrary(t *testing.T) {
 		if e.Kind != d.Kind || e.Group != d.Menu.Group || e.Name != d.Name || len(e.Ports) == 0 {
 			t.Errorf("%s 缺少对应的节点信息或示例引脚", d.Kind)
 		}
-		for _, op := range d.Config["op"] {
-			if !slices.Contains(e.Keywords, op.Label) {
-				t.Errorf("%s 无法按运算名称 %s 搜索", d.Kind, op.Label)
-			}
-		}
 	}
 	for _, e := range entries {
 		if e.Summary == "" || len(e.Usage) == 0 || e.Example == "" || len(e.Keywords) == 0 || len(e.Related) == 0 {

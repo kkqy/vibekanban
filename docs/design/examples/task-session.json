@@ -4,11 +4,11 @@
     {"id":"current","name":"本次讨论","type":"session","scope":"run","initial":null}
   ],
   "nodes": [
-    {"id":"event","kind":"event.operation","at":[0,0],"config":{"operationId":"discuss"}},
+    {"id":"event","kind":"event.operation.task","at":[0,0],"config":{"operationId":"discuss"}},
     {"id":"load","kind":"task.session.get","at":[310,300],"inputs":{"name":{"default":"需求讨论"}}},
     {"id":"remember","kind":"variable.set","at":[650,0],"config":{"variableId":"current"}},
     {"id":"exists","kind":"provided","at":[990,230],"config":{"type":"session"}},
-    {"id":"branch","kind":"branch","at":[1280,0]},
+    {"id":"branch","kind":"branch.bool","at":[1280,0]},
     {"id":"resume","kind":"session.continue","at":[1640,-160]},
     {
       "id":"start","kind":"agent.call","at":[1640,230],

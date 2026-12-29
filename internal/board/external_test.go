@@ -156,7 +156,7 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
 	pr.Value["skillIds"] = []any{"skill:first"}
 	must(b.SaveProfile(pr.ID, pr))
 	op, _ := operationGraph(t, b, p.ID, "会话", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"第一轮"},"model":{"default":"指定"}}},
  {"id":"b","kind":"agent.call","inputs":{"prompt":{"default":"第二轮"},"skillIds":{"default":[]}}},
  {"id":"c","kind":"agent.call","inputs":{"prompt":{"default":"第三轮"},"mcpIds":{"default":[]}}},
@@ -245,7 +245,7 @@ func TestSwitchLaunchDuringParallelCalls(t *testing.T) {
 	b, runner := openBoard(t, 2)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "检查", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"检查项目"}}}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
 	set := agent.LaunchSet{Items: []agent.Launch{
@@ -285,7 +285,7 @@ func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "汇报", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"汇报进度"}}}],
  "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
 	// 还原旧版本的配置和项目引用，升级时不能为用户擅自改选客户端。
@@ -355,7 +355,7 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 	tool := tools[0]
 	node := bp.Node{ID: "tool", Kind: "mcp.call", Config: object{"serverId": ext.ID, "tool": tool.Name, "inputSchema": tool.Input, "outputSchema": tool.Output},
 		Inputs: map[string]object{"filter": {"default": `{"tag":"已完成"}`}}}
-	graph := bp.Graph{Format: 1, Nodes: []bp.Node{{ID: "e", Kind: "event.operation", Config: object{"operationId": op.ID}}, node}, Edges: []bp.Edge{{Kind: "exec", From: bp.Endpoint{"e", "next"}, To: bp.Endpoint{"tool", "in"}}}}
+	graph := bp.Graph{Format: 1, Nodes: []bp.Node{{ID: "e", Kind: "event.operation.project", Config: object{"operationId": op.ID}}, node}, Edges: []bp.Edge{{Kind: "exec", From: bp.Endpoint{"e", "next"}, To: bp.Endpoint{"tool", "in"}}}}
 	h := must(b.CreateBlueprint(p.ID, "计数", true, graph))
 	invoke := func(status string) object {
 		id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
@@ -411,7 +411,7 @@ func TestParallelProfilesKeepSupplierAndExtensionChoices(t *testing.T) {
 		"mcpIds": []any{}, "mcpOnly": true, "skillIds": []any{},
 	}}))
 	op, _ := operationGraph(t, b, p.ID, "检查", `{"format":1,"nodes":[
-		{"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+		{"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 		{"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"检查"}}},
 		{"id":"b","kind":"agent.call","inputs":{"prompt":{"default":"复核"},"mcpIds":{"default":[]},"skillIds":{"default":[]}}},
 		{"id":"resume","kind":"session.continue","inputs":{"prompt":{"default":"补充结论"}}}],

@@ -2,8 +2,8 @@
   "format": 1,
   "variables": [],
   "nodes": [
-    {"id":"added","kind":"event.task","at":[0,0],"config":{"event":"task.added","source":"user","status":"todo"}},
-    {"id":"begin","kind":"task.edit","at":[310,0],"inputs":{"status":{"default":"doing"}}},
+    {"id":"added","kind":"event.task.added","at":[0,0],"config":{"source":"user","status":"todo"}},
+    {"id":"begin","kind":"task.status","at":[310,0],"inputs":{"status":{"default":"doing"}}},
     {"id":"develop","kind":"agent.call","label":"实现需求","at":[710,0],"config":{
       "args":[{"id":"card","name":"需求","type":"task","rule":{"optional":true}}],
       "template":[{"text":"在项目中实现以下需求，完成后说明实际修改和自测结果。\n"},{"input":"card","path":["title"]},{"text":"\n"},{"input":"card","path":["content"]}]
@@ -20,8 +20,8 @@
       "template":[{"text":"在独立会话中只读审查实际代码和测试覆盖。不要修改文件。只有实现符合需求并且验证证据充分才通过。发现未完成、仅给出计划或仍在提问时不通过，列出具体问题和修复建议。\n需求\n"},{"input":"card","path":["title"]},{"text":"\n"},{"input":"card","path":["content"]},{"text":"\n测试输出\n"},{"input":"log"},{"text":"\n标准错误\n"},{"input":"stderr"}],
       "outputs":[{"id":"passed","name":"是否通过","type":"bool","description":"实现和验收证据都符合需求"},{"id":"report","name":"审查意见","type":"text","description":"验收依据或具体修复建议"}]
     }},
-    {"id":"accept","kind":"branch","label":"审查通过","at":[2320,0]},
-    {"id":"done","kind":"task.edit","label":"验收完成","at":[2720,0],"inputs":{"status":{"default":"done"}}},
+    {"id":"accept","kind":"branch.bool","label":"审查通过","at":[2320,0]},
+    {"id":"done","kind":"task.status","label":"验收完成","at":[2720,0],"inputs":{"status":{"default":"done"}}},
     {"id":"allow","kind":"branch","label":"还有修复次数","at":[2320,530],"config":{"conditions":[{"id":"round","type":"int","op":"lt"}]}},
     {"id":"fix","kind":"session.continue","label":"在开发会话中修复","at":[2720,530],"config":{
       "args":[
@@ -32,7 +32,7 @@
       ],
       "template":[{"text":"根据本轮验收结果修复原需求，保持验收标准。完成后说明改动，系统将重新运行测试和审查。\n退出码 "},{"input":"code"},{"text":"\n测试输出\n"},{"input":"stdout"},{"text":"\n测试错误\n"},{"input":"stderr"},{"text":"\n审查意见\n"},{"input":"feedback"}]
     }},
-    {"id":"rollback","kind":"task.edit","label":"未通过，退回未完成","at":[2720,1080],"inputs":{"status":{"default":"todo"}}},
+    {"id":"rollback","kind":"task.status","label":"未通过，退回未完成","at":[2720,1080],"inputs":{"status":{"default":"todo"}}},
     {"id":"exhausted","kind":"text.format","label":"说明验收未通过的原因","at":[2320,1310],"config":{
       "args":[
         {"id":"attempts","name":"修复上限","type":"int","rule":{"optional":true}},
@@ -43,7 +43,7 @@
     }},
     {"id":"reason","kind":"coalesce","label":"取本次失败原因","at":[2740,1460],"config":{"type":"text","count":5}},
     {"id":"note","kind":"task.note","label":"记录退回原因","at":[3140,1080]},
-    {"id":"rejected","kind":"end","label":"验收失败","at":[3560,1080],"config":{"failed":true}},
+    {"id":"rejected","kind":"debug.error","label":"验收失败","at":[3560,1080]},
     {"id":"stop","kind":"break","label":"结束验收","at":[3150,170]}
   ],
   "edges": [
@@ -85,7 +85,7 @@
     {"kind":"data","from":["exhausted","value"],"to":["reason","item4"]},
     {"kind":"data","from":["rollback","task"],"to":["note","task"]},
     {"kind":"data","from":["reason","value"],"to":["note","text"]},
-    {"kind":"data","from":["note","text"],"to":["rejected","reason"]},
+    {"kind":"data","from":["note","text"],"to":["rejected","message"]},
     {"kind":"data","from":["review","passed"],"to":["accept","condition"]},
     {"kind":"data","from":["develop","session"],"to":["fix","session"]},
     {"kind":"data","from":["test","code"],"to":["fix","code"]},

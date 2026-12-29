@@ -9,7 +9,7 @@
     }
   ],
   "nodes": [
-    {"id":"switch","kind":"event.operation","at":[0,0],"config":{"operationId":"switchModel"}},
+    {"id":"switch","kind":"event.operation.project","at":[0,0],"config":{"operationId":"switchModel"}},
     {
       "id": "base",
       "kind": "constant",
@@ -19,8 +19,8 @@
         "value": {"provider":"codex","model":"","instructions":"审查可维护性，列出主要问题。","mcpIds":[],"skillIds":[]}
       }
     },
-    {"id":"set","kind":"variable.set","at":[320,0],"config":{"variableId":"reviewer","path":[]}},
-    {"id":"patch","kind":"variable.set","at":[640,0],"config":{"variableId":"reviewer","path":["model"]}},
+    {"id":"set","kind":"variable.set","at":[320,0],"config":{"variableId":"reviewer"}},
+    {"id":"patch","kind":"variable.setField","at":[640,0],"config":{"variableId":"reviewer","path":["model"]}},
     {
       "id": "review",
       "kind": "agent.call",

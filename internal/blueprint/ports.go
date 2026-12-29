@@ -137,7 +137,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		}
 		p.output(extra.ID, name, t)
 	}
-	if n.Label != "" && n.Kind != "event.operation" {
+	if n.Label != "" && !strings.HasPrefix(n.Kind, "event.operation.") {
 		p.Name = n.Label
 	}
 	return p.Descriptor, nil
@@ -156,7 +156,7 @@ func (p *portBuilder) define(g Graph, c Catalog) error {
 	case "ui", "debug":
 		return p.interaction()
 	case "agent", "session", "mcp":
-		return p.agent(g, c)
+		return p.agent(c)
 	case "variable", "constant", "field", "struct", "convert":
 		return p.object(g, c)
 	case "array":

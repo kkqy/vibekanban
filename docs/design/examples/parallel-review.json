@@ -9,7 +9,7 @@
     }
   ],
   "nodes": [
-    {"id":"event","kind":"event.operation","at":[0,0],"config":{"operationId":"review"}},
+    {"id":"event","kind":"event.operation.task","at":[0,0],"config":{"operationId":"review"}},
     {
       "id": "plan",
       "kind": "agent.call",
@@ -31,7 +31,7 @@
       }
     },
     {"id":"split","kind":"fork","at":[680,0],"config":{"outputs":["testing","reviewing"]}},
-    {"id":"testEnabled","kind":"branch","at":[960,0]},
+    {"id":"testEnabled","kind":"branch.bool","at":[960,0]},
     {
       "id": "test",
       "kind": "agent.call",
@@ -102,9 +102,9 @@
     {"id":"show","kind":"ui.show","at":[2420,240]},
     {
       "id": "select",
-      "kind": "ui.choose",
+      "kind": "ui.choose.multiple",
       "at": [2700,240],
-      "config": {"itemType":"struct:suggestion","multiple":true,"min":0,"max":3},
+      "config": {"itemType":"struct:suggestion","min":0,"max":3},
       "inputs": {"prompt":{"default":"选出要创建的后续任务，最多三项。"}}
     },
     {"id":"each","kind":"foreach","at":[3030,240],"config":{"itemType":"struct:suggestion"}},

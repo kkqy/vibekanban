@@ -418,7 +418,7 @@ func (b *Board) runDetail(id string, summary bool) (object, error) {
 		branch := object{"id": s.BranchID, "stepId": s.ID, "nodeId": s.NodeID, "phase": s.Phase}
 		kind := plan.Nodes[s.NodeID].Kind
 		if s.Phase == "waiting" {
-			branch["waitingFor"] = map[string]string{"ui.choose": "choice", "ui.input": "input", "join": "join", "delay": "delay", "wait": "condition", "ui.buttons": "buttons", "ui.confirm": "confirm", "debug.break": "breakpoint"}[kind]
+			branch["waitingFor"] = map[string]string{"ui.choose.single": "choice", "ui.choose.multiple": "choice", "ui.input": "input", "join": "join", "delay": "delay", "wait": "condition", "ui.buttons": "buttons", "ui.confirm": "confirm", "debug.break": "breakpoint"}[kind]
 		} else if (s.Phase == "ready" || s.Phase == "evaluating") && plan.Nodes[s.NodeID].IsAgentCall() {
 			branch["waitingFor"] = "agent"
 		}

@@ -49,7 +49,7 @@ type Condition struct {
 
 func validComparison(typ, op string) bool {
 	return hasOption(equalityOps, op) ||
-		(typ == "text" || hasOption(numberTypes, typ)) && hasOption(orderOps, op) ||
+		hasOption(orderTypes, typ) && hasOption(orderOps, op) ||
 		typ == "text" && hasOption(textOps, op)
 }
 
@@ -117,8 +117,8 @@ func (n Node) condition(in Values, item any, conditions []Condition) (bool, erro
 }
 
 func (n Node) Decide(in Values) (bool, error) {
-	if conditions := Decode[[]Condition](n.Config["conditions"]); len(conditions) > 0 {
-		return n.condition(in, nil, conditions)
+	if n.Kind == "branch" {
+		return n.condition(in, nil, Decode[[]Condition](n.Config["conditions"]))
 	}
 	v, ok := in["condition"].(bool)
 	if !ok {

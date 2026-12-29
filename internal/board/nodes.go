@@ -74,12 +74,29 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 				return p.Path, nil
 			case "project.description":
 				return p.Description, nil
-			case "variable.get":
-				if v, ok := w.plan.Graph.Variable(n.Str("variableId")); ok && v.Local() {
-					return w.run.localValue(v, w.step.BranchID), nil
+			case "variable.get", "variable.getField":
+				v, _ := w.plan.Graph.Variable(n.Str("variableId"))
+				var value any
+				if v.Local() {
+					value = w.run.localValue(v, w.step.BranchID)
+				} else {
+					current, err := variable(b.db, w.run.BlueprintID, v.ID)
+					if err != nil {
+						return nil, err
+					}
+					value = current.Value
 				}
-				v, err := variable(b.db, w.run.BlueprintID, n.Str("variableId"))
-				return v.Value, err
+				if n.Kind == "variable.getField" {
+					// 读取嵌套任务的标题等属性时，只记录这条路径经过的任务。
+					for _, key := range n.Path() {
+						if agent {
+							w.rememberTask(value)
+						}
+						fields, _ := value.(object)
+						value = fields[key]
+					}
+				}
+				return value, nil
 			case "agent.default", "agent.profile":
 				id := p.DefaultProfileID
 				if n.Kind == "agent.profile" {
@@ -126,8 +143,8 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 				return bp.Decode[[]any](list), err
 			case "document.list", "document.search", "task.documents":
 				return documentList(b.db, p.ID, n.Kind, in)
-			case "file.read", "file.exists", "file.list", "file.search":
-				return readFiles(w.ctx, p.Path, n, in)
+			case "file.read", "file.exists", "file.list", "file.search.name", "file.search.content":
+				return readFiles(w.ctx, p.Path, n.Kind, in)
 			}
 			return nil, fmt.Errorf("不支持的读取节点 %s", n.Kind)
 		},
@@ -146,6 +163,13 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 // 本地动作与步骤结果、后继调度记录在同一事务中提交或回滚。
 func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 	n, s, p, in := w.node, w.step, w.plan, w.inputs.Values
+	if p.Layout[n.ID].Category == "event" {
+		out, err := eventOutputs(tx, *r, p)
+		if err != nil {
+			return err
+		}
+		return r.advance(tx, p, s, out, "next", nil)
+	}
 	origin := Origin{r.ID, s.ID}
 	out, exit := object{}, "next"
 	switch n.Kind {
@@ -153,12 +177,6 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if err := changeTaskSession(tx, r, n.Kind, in, out); err != nil {
 			return err
 		}
-	case "event.task", "event.document", "event.operation":
-		result, err := eventOutputs(tx, *r, p)
-		if err != nil {
-			return err
-		}
-		out = result
 	case "document.read", "document.create", "document.edit", "document.append", "document.move", "document.delete", "task.document.link", "task.document.unlink":
 		err := b.documentAction(tx, r.ProjectID, n.Kind, in, out, origin)
 		if errors.Is(err, ErrDocumentConflict) {
@@ -185,7 +203,7 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if in["files"] != nil {
 			out["files"] = in["files"]
 		}
-	case "task.create", "task.edit", "task.delete", "task.archive", "task.restore":
+	case "task.create", "task.edit", "task.status", "task.delete", "task.archive", "task.restore":
 		var id int64
 		if n.Kind != "task.create" {
 			obj, _ := in["task"].(object)
@@ -203,8 +221,11 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if n.Kind == "task.archive" || n.Kind == "task.restore" {
 			patch["archived"] = n.Kind == "task.archive"
 		}
+		if n.Kind == "task.status" && patch["status"] == nil {
+			return errors.New("请提供目标任务状态")
+		}
 		// 按任务快照核对需求，避免把旧成果算到新需求上。状态移动和排序不改变内容版本。
-		if n.Kind == "task.edit" && (patch["status"] == "done" || patch["status"] == "todo") {
+		if n.Kind == "task.status" && (patch["status"] == "done" || patch["status"] == "todo") {
 			snapshot := in["task"].(object)
 			current, err := task(tx, id)
 			if err != nil || current.ProjectID != r.ProjectID {
@@ -238,7 +259,7 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 			}
 			out["task"] = e["before"]
 		}
-	case "variable.set":
+	case "variable.set", "variable.setField":
 		v, _ := p.Graph.Variable(n.Str("variableId"))
 		if v.Local() {
 			value, err := r.assignLocal(p, v, s.BranchID, n.Path(), in["value"])
@@ -253,7 +274,7 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 			}
 			out["value"] = value.Value
 		}
-	case "operation.emit":
+	case "operation.emit.project", "operation.emit.task", "operation.emit.document":
 		op, ok := p.Catalog.Operation(n.Str("operationId"))
 		if !ok {
 			return errors.New("没有可触发的操作")
@@ -276,7 +297,7 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		out["eventId"] = d.EventID
 	case "switch":
 		exit = n.Choice(p.Catalog, in["key"])
-	case "branch":
+	case "branch.bool", "branch":
 		flag, err := n.Decide(in)
 		if err != nil {
 			return err
@@ -361,13 +382,6 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 	case "end":
 		exit = ""
 		out["reason"] = in["reason"]
-		if n.Config["failed"] == true {
-			reason := bp.Text(in["reason"])
-			if reason == "" {
-				reason = "分支以失败结束"
-			}
-			return r.advance(tx, p, s, out, "", &bp.Diagnostic{Code: "end_failed", Message: reason})
-		}
 	case "debug.error":
 		return r.advance(tx, p, s, out, "", &bp.Diagnostic{Code: "explicit_error", Message: bp.Text(in["message"])})
 	case "debug.log":
@@ -383,7 +397,7 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if _, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'debug',?,?)", s.ID, text, now()); err != nil {
 			return err
 		}
-	case "ui.diff":
+	case "ui.diff.text", "ui.diff.patch":
 		out["comparison"] = in
 		if _, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'display',?,?)", s.ID, bp.Text(in["title"]), now()); err != nil {
 			return err
@@ -396,7 +410,7 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if _, err := tx.Exec("INSERT INTO run_logs(step_id,kind,message,created_at) VALUES(?,'display',?,?)", s.ID, out["text"], now()); err != nil {
 			return err
 		}
-	case "ui.input", "ui.choose", "ui.confirm", "ui.buttons", "debug.break":
+	case "ui.input", "ui.choose.single", "ui.choose.multiple", "ui.confirm", "ui.buttons", "debug.break":
 		return createRequest(tx, w)
 	default:
 		return fmt.Errorf("无法执行 %s", n.Kind)

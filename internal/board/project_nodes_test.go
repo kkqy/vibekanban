@@ -36,35 +36,40 @@ func TestProjectFilesAndGitQueries(t *testing.T) {
 	in["text"] = "第三行\n"
 	must(writeFile(dir, true, in))
 	must(writeFile(dir, false, object{"path": "根目录.md", "text": "不匹配"}))
-	read := func(kind, by string, args object) any {
-		return must(readFiles(ctx, dir, bp.Node{Kind: kind, Config: object{"by": by}}, args))
+	read := func(kind string, args object) any {
+		return must(readFiles(ctx, dir, kind, args))
 	}
-	if read("file.read", "", in) != "第 1 行\nAgent 第二行\n第三行\n" || read("file.exists", "", object{"path": "不存在"}) != false {
+	if read("file.read", in) != "第 1 行\nAgent 第二行\n第三行\n" || read("file.exists", object{"path": "不存在"}) != false {
 		t.Fatal("写入、追加或文件判断有误")
 	}
 	args := object{"pattern": "*.txt", "recursive": true, "query": "AGENT", "caseSensitive": false}
-	if !reflect.DeepEqual(read("file.search", "content", args), []any{file}) {
+	if !reflect.DeepEqual(read("file.search.content", args), []any{file}) {
 		t.Fatal("按内容搜索未找到中文路径")
 	}
 	args["query"] = "记录"
-	if !reflect.DeepEqual(read("file.search", "name", args), []any{file}) {
+	if !reflect.DeepEqual(read("file.search.name", args), []any{file}) {
 		t.Fatal("按名称搜索未找到中文路径")
 	}
 	args["recursive"] = false
-	if !reflect.DeepEqual(read("file.list", "", args), []any{}) {
+	if !reflect.DeepEqual(read("file.list", args), []any{}) {
 		t.Fatal("非递归列表包含了子目录")
 	}
 	status := must(queryGit(ctx, dir, "git.status", nil))
 	if status["branch"] != "main" || !reflect.DeepEqual(status["staged"], []string{file}) || !reflect.DeepEqual(status["unstaged"], []string{file}) || !reflect.DeepEqual(status["untracked"], []string{"根目录.md"}) {
 		t.Fatal(status)
 	}
-	diff := func(args object) string { return bp.Text(must(queryGit(ctx, dir, "git.diff", args))["diff"]) }
-	if strings.Contains(diff(object{"staged": true}), "+第三行") || !strings.Contains(diff(nil), "+第三行") {
+	diff := func(kind string, args object) string { return bp.Text(must(queryGit(ctx, dir, kind, args))["diff"]) }
+	staged, working := diff("git.diff.staged", nil), diff("git.diff.working", nil)
+	if !strings.Contains(staged, "+Agent 第二行") || strings.Contains(staged, "+第三行") ||
+		!strings.Contains(working, "+第三行") || strings.Contains(working, "+Agent 第二行") {
 		t.Fatal("暂存和工作区差异未区分")
 	}
 	run("-c", "user.name=blueprint", "-c", "user.email=test@example.invalid", "commit", "-m", "第二版")
-	if !strings.Contains(diff(object{"from": "HEAD~1", "to": "HEAD"}), "+Agent 第二行") {
+	if !strings.Contains(diff("git.diff.versions", object{"from": "HEAD~1", "to": "HEAD"}), "+Agent 第二行") {
 		t.Fatal("缺少历史差异")
+	}
+	if _, err := queryGit(ctx, dir, "git.diff.versions", object{"from": "HEAD"}); err == nil {
+		t.Fatal("结束版本缺失时不应改为比较工作区")
 	}
 	log := must(queryGit(ctx, dir, "git.log", object{"count": 1}))
 	if !strings.Contains(bp.Text(log["text"]), "第二版") || strings.Contains(bp.Text(log["text"]), "第一版") {
@@ -85,7 +90,7 @@ func TestProjectCommandSeparatesExitAndInvocationErrors(t *testing.T) {
 	}
 	must(b.SaveProject(p.ID, object{"commands": commands}))
 	op, _ := operationGraph(t, b, p.ID, "执行项目验证", `{"format":1,"nodes":[
-	{"id":"start","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"start","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	{"id":"ok","kind":"project.command","config":{"commandId":"version"}},
 	{"id":"bad","kind":"project.command","config":{"commandId":"invalid"}},
 	{"id":"fail","kind":"project.command","config":{"commandId":"missing"}},
@@ -109,6 +114,37 @@ func TestProjectCommandSeparatesExitAndInvocationErrors(t *testing.T) {
 	}
 }
 
+func TestTaskAddedAndDeletedSnapshots(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	p := sampleProject(t, b)
+	for _, h := range must(b.Blueprints(p.ID)) {
+		must(b.UpdateBlueprint(h.ID, nil, new(false)))
+	}
+	must(b.CreateBlueprint(p.ID, "任务快照", true, bp.Graph{Format: 1, Nodes: []bp.Node{
+		{ID: "added", Kind: "event.task.added", Config: object{"status": "done"}},
+		{ID: "otherAdd", Kind: "event.task.added", Config: object{"status": "todo"}},
+		{ID: "deleted", Kind: "event.task.deleted", Config: object{"beforeStatus": "done"}},
+		{ID: "otherDelete", Kind: "event.task.deleted", Config: object{"beforeStatus": "doing"}},
+	}}))
+	add := must(b.ChangeTask(p.ID, 0, object{"title": "已完成任务", "status": "done"}, false))
+	del := must(b.ChangeTask("", add.Task.ID, nil, true))
+	for _, tc := range []struct {
+		mutation   Mutation
+		entry, pin string
+	}{{add, "added", "after"}, {del, "deleted", "before"}} {
+		if len(tc.mutation.Events) != 1 || len(tc.mutation.Events[0].RunIDs) != 1 {
+			t.Fatal("入口或状态筛选不匹配", tc.entry, tc.mutation.Events)
+		}
+		id := tc.mutation.Events[0].RunIDs[0]
+		run := waitRun(t, b, id, "completed")
+		step := must(b.RunDetail(id))["steps"].([]Step)[0]
+		out := bp.Decode[object](must(b.StepDetail(id, step.ID))["outputs"])
+		if run.EntryID != tc.entry || len(out) != 2 || out["source"] != "user" || !reflect.DeepEqual(out[tc.pin], bp.Decode[object](add.Task)) {
+			t.Fatal("事件入口应只输出来源和对应的任务快照", run.EntryID, out)
+		}
+	}
+}
+
 func TestTaskFilterDispatchAndScopedResults(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	pr := sampleProject(t, b)
@@ -118,14 +154,14 @@ func TestTaskFilterDispatchAndScopedResults(t *testing.T) {
 	var g bp.Graph
 	for _, src := range []string{
 		`{"format":1,"nodes":[
-	{"id":"matched","kind":"event.task","config":{"event":"task.status","source":"user","beforeStatus":"done","status":"doing"},"expand":[{"id":"title","port":"after","path":["title"]}]},
-	{"id":"emit","kind":"operation.emit","config":{"operationId":"OPERATION"}}],
+	{"id":"matched","kind":"event.task.status","config":{"source":"user","beforeStatus":"done","status":"doing"},"expand":[{"id":"title","port":"after","path":["title"]}]},
+	{"id":"emit","kind":"operation.emit.task","config":{"operationId":"OPERATION"}}],
 	"edges":[
 	{"kind":"exec","from":["matched","next"],"to":["emit","in"]},
 	{"kind":"data","from":["matched","after"],"to":["emit","task"]},
 	{"kind":"data","from":["matched","title"],"to":["emit","note"]}]}`,
 		`{"format":1,"nodes":[
-	{"id":"received","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"received","kind":"event.operation.task","config":{"operationId":"OPERATION"}},
 	{"id":"note","kind":"task.note","inputs":{"files":{"default":["说明.txt"]}}},
 	{"id":"other","kind":"task.note","inputs":{"task":{"default":{"resolve":"task","taskId":OTHER}},"text":{"default":"另一项的记录"}}},
 	{"id":"results","kind":"task.results"},
@@ -213,7 +249,7 @@ func TestAgentDirectoryAndTimeoutArePerCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	op, _ := operationGraph(t, b, pr.ID, "指定工作目录", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"limited","kind":"agent.call","inputs":{"directory":{"default":"应用"},"timeout":{"default":1}}},
  {"id":"fallback","kind":"agent.call"}],
  "edges":[

@@ -88,8 +88,8 @@ test('数组连线使用方形端口，输入断线后还原空列表默认值',
   }
   const n = {
     id: 'choose',
-    name: '请求选择',
-    kind: 'ui.choose',
+    name: '请求单选',
+    kind: 'ui.choose.single',
     category: 'action',
     at: [0, 0],
     ports: [items],

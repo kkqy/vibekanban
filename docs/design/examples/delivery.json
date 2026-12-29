@@ -3,8 +3,8 @@
   "variables": [],
   "nodes": [
     {
-      "id": "move", "kind": "event.task", "label": "手动移到已完成", "at": [0, 260],
-      "config": {"event":"task.status","source":"user","beforeStatus":"doing","status":"done"},
+      "id": "move", "kind": "event.task.status", "label": "手动移到已完成", "at": [0, 260],
+      "config": {"source":"user","beforeStatus":"doing","status":"done"},
       "expand": [{"id":"title","port":"after","path":["title"]}]
     },
     {
@@ -23,7 +23,7 @@
       "inputs":{"text":{"default":"已通过人工验收。"}}
     },
     {
-      "id": "revise", "kind": "task.edit", "label": "退回进行中", "at": [875, 265],
+      "id": "revise", "kind": "task.status", "label": "退回进行中", "at": [875, 265],
       "inputs":{"status":{"default":"doing"}}
     },
     {

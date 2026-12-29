@@ -4,32 +4,39 @@ import "fmt"
 
 func (p *portBuilder) number() error {
 	n := p.node
+	switch n.Kind {
+	case "math.round", "math.floor", "math.ceil", "math.trunc":
+		p.input("value", "数值", "decimal")
+		p.value("int")
+		return nil
+	}
 	typ := n.Str("type")
 	if !hasOption(numberTypes, typ) {
 		return fmt.Errorf("请选择数值类型")
 	}
-	if n.Kind == "math" {
-		op := n.Str("op")
-		if hasOption(unaryOps, op) {
-			p.input("left", "数值", typ)
-		} else {
-			p.input("left", "左值", typ)
-			if !hasOption(binaryOps, op) {
-				return fmt.Errorf("请检查算术运算类型")
-			}
-			p.input("right", "右值", typ)
+	switch n.Kind {
+	case "between", "random":
+		if n.Kind == "between" {
+			p.input("value", "输入", typ)
 		}
-		p.value(typ)
-		return nil
+		p.inputDefault("min", "下限", typ, float64(0))
+		p.inputDefault("max", "上限", typ, float64(100))
+		if n.Kind == "between" {
+			typ = "bool"
+		}
+	case "math.abs":
+		p.input("value", "数值", typ)
+	case "math.pow":
+		p.input("left", "底数", typ)
+		p.input("right", "指数", typ)
+	case "math.div", "math.mod":
+		p.input("left", "被除数", typ)
+		p.input("right", "除数", typ)
+	default:
+		p.input("left", "左值", typ)
+		p.input("right", "右值", typ)
 	}
-	if n.Kind == "between" {
-		p.input("value", "输入", typ)
-		p.value("bool")
-	} else {
-		p.value(typ)
-	}
-	p.inputDefault("min", "下限", typ, float64(0))
-	p.inputDefault("max", "上限", typ, float64(100))
+	p.value(typ)
 	return nil
 }
 
@@ -58,6 +65,12 @@ func (p *portBuilder) text() error {
 		case "text.contains":
 			p.input("part", "查找内容", "text")
 			p.value("bool")
+		case "text.starts":
+			p.input("part", "前缀", "text")
+			p.value("bool")
+		case "text.ends":
+			p.input("part", "后缀", "text")
+			p.value("bool")
 		case "text.replace":
 			p.input("old", "查找内容", "text")
 			p.inputDefault("new", "替换为", "text", "")
@@ -77,19 +90,19 @@ func (p *portBuilder) text() error {
 }
 
 func (p *portBuilder) time() {
-	if p.Kind == "time.now" {
-		p.value("text")
-		return
-	}
-	p.input("time", "时间", "text")
 	switch p.Kind {
+	case "time.now":
+		p.value("text")
 	case "time.format":
+		p.input("time", "时间", "text")
 		p.inputDefault("layout", "时间格式", "text", "2006-01-02 15:04:05")
 		p.value("text")
 	case "time.add":
+		p.input("time", "时间", "text")
 		p.input("seconds", "增减秒数", "decimal")
 		p.value("text")
 	case "time.diff":
+		p.input("time", "开始时间", "text")
 		p.input("end", "结束时间", "text")
 		p.value("decimal")
 	}

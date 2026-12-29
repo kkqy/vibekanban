@@ -217,12 +217,16 @@ export function removeNodes(g, ids) {
   }
 }
 
+export function operationTarget(kind) {
+  if (kind.startsWith('event.operation.') || kind.startsWith('operation.emit.')) return kind.split('.')[2]
+}
+
 export function repeatedOperations(g, catalog) {
   const listeners = new Set()
   const triggers = new Set()
   for (const node of g.nodes) {
-    if (node.kind === 'event.operation') listeners.add(node.config.operationId)
-    if (node.kind === 'operation.emit') triggers.add(node.config.operationId)
+    if (node.kind.startsWith('event.operation.')) listeners.add(node.config.operationId)
+    if (node.kind.startsWith('operation.emit.')) triggers.add(node.config.operationId)
   }
   return catalog.operations.filter((op) => listeners.has(op.id) && triggers.has(op.id)).map((op) => op.name)
 }
@@ -231,7 +235,7 @@ export function repeatedOperations(g, catalog) {
 export function operationChanges(g, previous, current) {
   const changes = []
   for (const node of g.nodes) {
-    if (!['event.operation', 'operation.emit'].includes(node.kind)) continue
+    if (!operationTarget(node.kind)) continue
     const id = node.config.operationId
     const before = byID(previous.operations, id),
       after = byID(current.operations, id)
@@ -239,7 +243,7 @@ export function operationChanges(g, previous, current) {
     const removed = before.params.filter(
       (p) => !after.params.some((newParam) => p.id === newParam.id && p.type === newParam.type)
     )
-    const direction = node.kind === 'event.operation' ? 'out' : 'in'
+    const direction = node.kind.startsWith('event.') ? 'out' : 'in'
     const end = direction === 'out' ? 'from' : 'to'
     const missing = removed.filter((p) => {
       const target = [node.id, p.id]

@@ -2,7 +2,7 @@
   "format": 1,
   "variables": [],
   "nodes": [
-    {"id":"added","kind":"event.task","at":[0,0],"config":{"event":"task.added"}},
+    {"id":"added","kind":"event.task.added","at":[0,0]},
     {
       "id":"accept","kind":"branch","label":"用户新增的未完成任务","at":[250,0],
       "config":{"logic":"all","conditions":[
@@ -11,7 +11,7 @@
       ]},
       "inputs":{"origin.right":{"default":"user"},"state.right":{"default":"todo"}}
     },
-    {"id":"begin","kind":"task.edit","at":[545,0],"inputs":{"status":{"default":"doing"}}},
+    {"id":"begin","kind":"task.status","at":[545,0],"inputs":{"status":{"default":"doing"}}},
     {
       "id": "work",
       "kind": "agent.call",
@@ -34,8 +34,8 @@
       "id":"result","kind":"select","label":"按完成情况选择任务状态","at":[1145,265],
       "config":{"type":"enum:status"},"inputs":{"yes":{"default":"done"},"no":{"default":"todo"}}
     },
-    {"id":"finish","kind":"task.edit","at":[1440,0]},
-    {"id":"rollback","kind":"task.edit","at":[1440,510],"inputs":{"status":{"default":"todo"}}},
+    {"id":"finish","kind":"task.status","at":[1440,0]},
+    {"id":"rollback","kind":"task.status","at":[1440,510],"inputs":{"status":{"default":"todo"}}},
     {"id":"show","kind":"ui.show","at":[1740,0]},
     {"id":"error","kind":"ui.show","at":[1740,510]}
   ],

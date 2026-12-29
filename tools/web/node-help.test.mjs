@@ -4,24 +4,33 @@ import { readFileSync } from 'node:fs'
 
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { nodeIndex, findNodes, article } = await import('../../web/node-help.js')
-const { taskEvents } = await import('../../web/ui.js')
-const docs = Object.assign({}, ...['workflows', 'control'].map(file =>
+const { taskEvents, documentEvents } = await import('../../web/ui.js')
+const docs = Object.assign({}, ...['workflows', 'control', 'documents', 'transforms'].map(file =>
   JSON.parse(readFileSync(new URL(`../../docs/design/node-help/${file}.json`, import.meta.url), 'utf8'))))
 
 function topic(kind, name, group, ports = []) {
   return { ...docs[kind], kind, name, group, category: 'action', ports }
 }
 
-test('任务事件、节点标识和多词查询能命中对应说明，名称优先于正文', () => {
+test('各事件名称、节点标识和多词查询能命中对应说明，名称优先于正文', () => {
+  const events = Object.entries({ ...taskEvents, ...documentEvents })
   const index = nodeIndex([
     topic('session.agent', '获取会话代理', '代理和工具'),
-    topic('event.task', '任务事件', '事件入口'),
+    ...events.map(([key, name]) => topic('event.' + key, name, '事件入口')),
+    topic('branch', '条件判断', '控制流程'),
+    topic('equals', '相等', '比较和选择'),
+    topic('compare.ne', '不相等', '比较和选择'),
     topic('agent.call', '调用 Agent', '代理和工具'),
     topic('task.session.get', '获取任务会话', '任务管理'),
     topic('session.continue', '继续会话', '代理和工具'),
   ])
-  for (const term of Object.values(taskEvents)) assert.equal(findNodes(index, term)[0].kind, 'event.task')
+  for (const [key, name] of events) {
+    assert.equal(findNodes(index, name)[0].kind, 'event.' + key)
+    assert.equal(findNodes(index, key)[0].kind, 'event.' + key)
+  }
   for (const term of ['AGENT.CALL', '调用agent', '调用代理']) assert.equal(findNodes(index, term)[0].kind, 'agent.call')
+  assert.equal(findNodes(index, '等于')[0].kind, 'equals')
+  assert.equal(findNodes(index, '不等于')[0].kind, 'compare.ne')
   assert.equal(findNodes(index, ' 会话  复用 ')[0].kind, 'session.continue')
   assert.deepEqual(findNodes(index, '复用 会话', '任务管理').map(e => e.kind), ['task.session.get'])
   assert.deepEqual(findNodes(index, '复用 会话', '事件入口'), [])
@@ -47,18 +56,22 @@ test('画布查询匹配实际名称和展开属性，所选节点以当前引�
     current: selected,
   }
   const index = nodeIndex([
-    topic('event.operation', '操作事件', '事件入口'),
-    topic('operation.emit', '触发操作', '触发操作'),
+    topic('event.operation.project', '项目操作事件', '事件入口'),
+    topic('operation.emit.project', '触发项目操作', '触发操作'),
     topic('agent.call', '调用 Agent', '代理和工具', [{ name: '样例端口', kind: 'data', direction: 'in', type: 'int' }]),
     topic('variable.set', '写入变量', '变量'),
+    topic('variable.setField', '写入变量属性', '变量'),
+    topic('variable.getField', '读取变量属性', '变量'),
     topic('field', '读取属性', '读取属性'),
     topic('session.continue', '继续会话', '代理和工具'),
     topic('agent.profile', '读取代理配置', '代理和工具'),
     topic('task.session.set', '设置任务会话', '任务管理'),
   ], context)
-  assert.equal(findNodes(index, '验收范围')[0].kind, 'event.operation')
-  assert.equal(findNodes(index, '触发项目操作 验收范围')[0].kind, 'operation.emit')
-  assert.equal(findNodes(index, '设置本次审核.合格')[0].kind, 'variable.set')
+  assert.equal(findNodes(index, '验收范围')[0].kind, 'event.operation.project')
+  assert.equal(findNodes(index, '触发项目操作 验收范围')[0].kind, 'operation.emit.project')
+  assert.equal(findNodes(index, '设置本次审核')[0].kind, 'variable.set')
+  assert.equal(findNodes(index, '设置本次审核.合格')[0].kind, 'variable.setField')
+  assert.equal(findNodes(index, '读取本次审核.合格')[0].kind, 'variable.getField')
   assert.equal(findNodes(index, '审核意见.合格')[0].kind, 'field')
   const [match] = findNodes(index, '需求<复核> 审查<结论> 审核意见')
   assert.equal(match.kind, 'agent.call')

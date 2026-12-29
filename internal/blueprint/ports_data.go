@@ -18,8 +18,8 @@ func (p *portBuilder) object(g Graph, c Catalog) error {
 	case "constant":
 		p.Category = "constant"
 		p.value(typ)
-	case "variable.get", "variable.set":
-		write := n.Kind == "variable.set"
+	case "variable.get", "variable.set", "variable.getField", "variable.setField":
+		write := n.Kind == "variable.set" || n.Kind == "variable.setField"
 		if write {
 			p.standardAction()
 		} else {
@@ -31,26 +31,31 @@ func (p *portBuilder) object(g Graph, c Catalog) error {
 		}
 		p.Name = "读取" + v.Name
 		if write {
-			path := n.Path()
-			typ, err := c.FieldType(v.Type, path, true)
-			if err != nil {
-				return err
-			}
 			p.Name = "设置" + v.Name
-			part := v.Type
-			for _, key := range path {
-				def, _ := c.Type(part)
-				for _, f := range def.Fields {
-					if f.ID == key {
-						p.Name += "." + f.Name
-						part = f.Type
-						break
-					}
-				}
-			}
-			p.input("value", "新值", typ)
 		}
-		p.value(v.Type)
+		valueType := v.Type
+		if n.Kind == "variable.getField" || n.Kind == "variable.setField" {
+			path := n.Path()
+			if len(path) == 0 {
+				return fmt.Errorf("请选择变量属性")
+			}
+			for _, key := range path {
+				field, err := c.field(valueType, key, write)
+				if err != nil {
+					return err
+				}
+				p.Name += "." + field.Name
+				valueType = field.Type
+			}
+		} else if _, hasPath := n.Config["path"]; hasPath {
+			return fmt.Errorf("读写属性请使用变量属性节点")
+		}
+		if write {
+			p.input("value", "新值", valueType)
+			p.value(v.Type)
+		} else {
+			p.value(valueType)
+		}
 	case "field":
 		of := n.Str("of")
 		p.input("value", "对象", of)
@@ -62,7 +67,7 @@ func (p *portBuilder) object(g Graph, c Catalog) error {
 		p.value(t)
 	case "struct.make":
 		def, ok := c.Type(typ)
-		if !ok || def.Kind != "struct" || typ == "document" {
+		if !ok || def.Kind != "struct" || def.ID == "task" || def.ID == "document" {
 			return fmt.Errorf("请选择结构体")
 		}
 		for _, f := range def.Fields {
@@ -98,10 +103,16 @@ func (p *portBuilder) array(c Catalog) error {
 		return p.repeatedInputs(item+"[]", item+"[]")
 	}
 	p.input("items", "数组", item+"[]")
-	path := n.Path()
-	t, err := c.FieldType(item, path, false)
-	if err != nil {
-		return err
+	var path []string
+	t := item
+	switch n.Kind {
+	case "array.remove", "array.contains", "array.unique", "array.diff", "array.intersect", "array.sort", "array.project":
+		path = n.Path()
+		var err error
+		t, err = c.FieldType(item, path, false)
+		if err != nil {
+			return err
+		}
 	}
 	result := item + "[]"
 	switch n.Kind {
@@ -110,28 +121,21 @@ func (p *portBuilder) array(c Catalog) error {
 	case "array.at":
 		p.inputDefault("index", "下标", "int", float64(0))
 		result = item
-	case "array.filter", "array.find":
-		if conditions := Decode[[]Condition](n.Config["conditions"]); len(conditions) > 0 {
-			if err := p.conditionPins(c, conditions); err != nil {
-				return err
-			}
-		} else {
-			p.input("value", "等于", t)
+	case "array.filter", "array.find", "array.findIndex":
+		if err := p.conditionPins(c, Decode[[]Condition](n.Config["conditions"])); err != nil {
+			return err
 		}
 		if n.Kind == "array.find" {
 			result = item
-			if n.Str("result") == "index" {
-				result = "int"
-			}
+		} else if n.Kind == "array.findIndex" {
+			result = "int"
 		}
 	case "array.append":
 		p.input("value", "元素", item)
 	case "array.remove":
-		if n.Str("by") == "index" {
-			p.inputDefault("index", "下标", "int", float64(0))
-		} else {
-			p.input("value", "移除值", t)
-		}
+		p.input("value", "移除值", t)
+	case "array.removeAt":
+		p.inputDefault("index", "下标", "int", float64(0))
 	case "array.contains":
 		p.input("value", "查找值", t)
 		result = "bool"

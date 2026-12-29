@@ -14,7 +14,7 @@ import {
 } from '../ui.js'
 import { icon } from '../icons.js'
 import { typeName, summary, definition, hasSession } from '../fields.js'
-import { properties, compatible, connect } from './document.js'
+import { properties, compatible, connect, operationTarget } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
 import { shapeTypes, sortable } from './options.js'
 
@@ -47,6 +47,14 @@ export function palette(s, bound) {
     const { group, style } = menu
     const add = (config, caption = name, extra) =>
       list.push({ group, style, kind, config, name: caption, ...extra })
+    const target = operationTarget(kind)
+    if (target) {
+      for (const o of S.catalog.operations) {
+        if (o.target !== target) continue
+        add({ operationId: o.id }, kind.startsWith('event.') ? o.name : '触发' + targetNames[target] + '操作 ' + o.name)
+      }
+      continue
+    }
     const config = { ...menu.preset }
     if (config.itemType && itemType) config.itemType = itemType
     if (config.keyType) {
@@ -60,24 +68,9 @@ export function palette(s, bound) {
           }))
     }
     switch (kind) {
-      case 'event.operation':
-      case 'operation.emit':
-        for (const o of S.catalog.operations)
-          add(
-            { operationId: o.id },
-            kind === 'event.operation' ? o.name : '触发' + targetNames[o.target] + '操作 ' + o.name
-          )
-        continue
-      case 'event.task':
-      case 'event.document':
-        for (const { value, label } of configSchema.event) add({ ...config, event: value }, label)
-        continue
       case 'ui.input':
         if (hasSession(type)) continue
         config.fields = [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }]
-        break
-      case 'ui.choose':
-        if (pin?.type) config.multiple = type.endsWith('[]')
         break
       case 'agent.profile':
         config.profileId = S.project.defaultProfileId || S.profiles[0]?.id
@@ -90,19 +83,16 @@ export function palette(s, bound) {
         for (const v of s.g.variables) {
           const variableId = v.id
           add({ variableId }, '读取' + v.name, { variableId })
-          const setter = { kind: 'variable.set', variableId }
-          add({ variableId, path: [] }, '设置' + v.name, setter)
+          add({ variableId }, '设置' + v.name, { kind: 'variable.set', variableId })
           for (const f of properties(v.type, true))
-            add({ variableId, path: f.path }, '设置' + v.name + '.' + f.name, setter)
+            add({ variableId, path: f.path }, '设置' + v.name + '.' + f.name, { kind: 'variable.setField', variableId })
           for (const f of properties(v.type))
-            add({ of: v.type, path: f.path }, '读取' + v.name + '.' + f.name, {
-              kind: 'field',
-              variableId,
-              reader: true,
-            })
+            add({ variableId, path: f.path }, '读取' + v.name + '.' + f.name, { kind: 'variable.getField', variableId })
         }
         continue
       case 'variable.set':
+      case 'variable.getField':
+      case 'variable.setField':
         continue
       case 'constant': {
         const types = [
@@ -124,11 +114,6 @@ export function palette(s, bound) {
       case 'empty':
         if (type.endsWith('[]')) config.type = type
         break
-      case 'between':
-      case 'math':
-      case 'random':
-        if (pin?.type && configSchema.type.some((o) => o.value === type)) config.type = type
-        break
       case 'convert':
         if (hasSession(type)) continue
         if (pin?.type) config[pin.direction === 'out' ? 'of' : 'type'] = type
@@ -140,11 +125,17 @@ export function palette(s, bound) {
         }
         break
       case 'array.count':
-        if (type === 'int') config.itemType = menu.preset.itemType
+        if (pin?.direction === 'in' && type === 'int') config.itemType = menu.preset.itemType
         break
+      case 'array.findIndex':
       case 'array.filter':
       case 'array.find':
-        if (config.itemType === 'task') config.path = ['status']
+        if (kind === 'array.findIndex' && pin?.direction === 'in') config.itemType = menu.preset.itemType
+        if (config.itemType !== 'task') config.conditions = config.conditions.map(c => ({ ...c, path: [] }))
+        break
+      case 'branch':
+        if (pin?.direction === 'out' && pin.type)
+          config.conditions = config.conditions.map(c => ({ ...c, type, path: [] }))
         break
       case 'array.sort':
       case 'array.project': {
@@ -169,7 +160,8 @@ export function palette(s, bound) {
           if (t !== 'task' && t !== 'document') add({ type: t }, '构造' + typeName(t))
         continue
       default:
-        if (config.type && pin?.type) config.type = type
+        if (config.type && pin?.type && (!configSchema.type || configSchema.type.some(o => o.value === type)))
+          config.type = type
     }
     add(config)
   }
@@ -207,7 +199,7 @@ function bindSearch(box, items, add) {
       for (const btn of buttons)
         btn.hidden =
           !btn.textContent.toLowerCase().includes(term) &&
-          !items[btn.dataset.index].kind.includes(term) &&
+          !items[btn.dataset.index].kind.toLowerCase().includes(term) &&
           !group.querySelector('summary').textContent.includes(term)
       group.hidden = !term && current ? current !== group.dataset.kind : !buttons.some((b) => !b.hidden)
       if (term) group.open = true
@@ -293,7 +285,7 @@ export async function showPicker(s, pos, tail, variableId) {
     const layout = await post(projectPath('ports'), { graph })
     items = items.flatMap((o, i) =>
       cardLayout(layout[i])
-        .pins.filter(({ pin }) => compatible(tail.pin, pin) && !(o.reader && pin.direction === 'in'))
+        .pins.filter(({ pin }) => compatible(tail.pin, pin))
         .map(({ pin, x, y }) => ({ ...o, join: pin, offset: [x, y] }))
     )
   }
@@ -312,23 +304,12 @@ export async function addNode(s, item, pos, tail) {
   // 从任意方向拉线时，都让选中的引脚落在松手位置。
   const at = s.canvas.toDocument(tail ? [x - item.offset[0], y - item.offset[1]] : [x, y])
   const node = { id, kind: item.kind, at, config: structuredClone(item.config) }
-  const extra = []
-  if (item.reader) {
-    const other = {
-      id: uid(),
-      kind: 'variable.get',
-      at: [at[0] - 280, at[1]],
-      config: { variableId: item.variableId },
-    }
-    extra.push(other)
-  }
   try {
     await s.change(
       (g) => {
         if (tail) connect(g, tail, { id, pin: item.join })
-        if (extra.length) g.edges.push({ kind: 'data', from: [extra[0].id, 'value'], to: [id, 'value'] })
-        g.nodes.push(...extra, node)
-        byID(g.composites, s.inside)?.members.push(id, ...extra.map((n) => n.id))
+        g.nodes.push(node)
+        byID(g.composites, s.inside)?.members.push(id)
       },
       [id]
     )

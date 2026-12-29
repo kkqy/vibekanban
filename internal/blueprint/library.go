@@ -20,6 +20,13 @@ type nodeEntry struct {
 	preset     Values
 }
 
+func taskArrayPredicate() Values {
+	return Values{
+		"itemType": "task", "logic": "all",
+		"conditions": []Values{{"id": "match", "path": []string{"status"}, "op": "eq"}},
+	}
+}
+
 // 声明顺序即菜单顺序。绑定当前项目、变量或拖线引脚的值由编辑器生成。
 var nodeGroups = []struct {
 	name, style string
@@ -27,13 +34,25 @@ var nodeGroups = []struct {
 	entries     []nodeEntry
 }{
 	{"事件入口", "event", true, []nodeEntry{
-		{"event.operation", "操作事件", nil},
-		{"event.task", "任务事件", nil},
-		{"event.document", "文档事件", nil},
+		{"event.operation.project", "项目操作事件", nil},
+		{"event.operation.task", "任务操作事件", nil},
+		{"event.operation.document", "文档操作事件", nil},
+		{"event.task.added", "任务添加", nil},
+		{"event.task.edited", "任务编辑", nil},
+		{"event.task.status", "任务状态变化", nil},
+		{"event.task.archived", "任务归档", nil},
+		{"event.task.restored", "任务恢复", nil},
+		{"event.task.deleted", "任务删除", nil},
+		{"event.document.created", "文档创建", nil},
+		{"event.document.edited", "文档编辑", nil},
+		{"event.document.moved", "文档移动", nil},
+		{"event.document.deleted", "文档删除", nil},
+		{"event.document.restored", "文档恢复", nil},
 	}},
 	{"任务管理", "action", true, []nodeEntry{
 		{"task.create", "创建任务", nil},
 		{"task.edit", "编辑任务", nil},
+		{"task.status", "设置任务状态", nil},
 		{"task.archive", "归档任务", nil},
 		{"task.restore", "恢复任务", nil},
 		{"task.delete", "删除任务", nil},
@@ -57,17 +76,20 @@ var nodeGroups = []struct {
 	}},
 	{"交互和调试", "action", false, []nodeEntry{
 		{"ui.show", "展示信息", Values{"format": "markdown"}},
-		{"ui.diff", "展示差异", Values{"mode": "pair"}},
+		{"ui.diff.text", "对比两份文本", nil},
+		{"ui.diff.patch", "展示 Git 补丁", nil},
 		{"ui.confirm", "请求确认", nil},
 		{"ui.input", "请求输入", nil},
-		{"ui.choose", "请求选择", Values{"itemType": "task", "multiple": false}},
+		{"ui.choose.single", "请求单选", Values{"itemType": "task"}},
+		{"ui.choose.multiple", "请求多选", Values{"itemType": "task"}},
 		{"ui.buttons", "自定义按钮", Values{"buttons": []Values{{"id": "first", "name": "接受修改"}, {"id": "second", "name": "继续修改"}}}},
 		{"debug.log", "输出调试信息", Values{"type": "text"}},
 		{"debug.break", "断点", Values{"type": "text"}},
 		{"debug.error", "主动报错", nil},
 	}},
 	{"控制流程", "action", false, []nodeEntry{
-		{"branch", "判断", nil},
+		{"branch.bool", "布尔判断", nil},
+		{"branch", "条件判断", Values{"logic": "all", "conditions": []Values{{"id": "first", "type": "text", "op": "eq"}}}},
 		{"switch", "多路分支", Values{"keyType": "enum:status"}},
 		{"fork", "并发", Values{"outputs": []string{"a", "b"}}},
 		{"join", "WaitGroup 汇合", Values{"count": 2}},
@@ -80,7 +102,7 @@ var nodeGroups = []struct {
 		{"wait", "等待条件", nil},
 		{"once", "执行一次", nil},
 		{"gate", "开关", nil},
-		{"end", "主动结束", nil},
+		{"end", "成功结束", nil},
 	}},
 	{"代理和工具", "action", false, []nodeEntry{
 		{"agent.call", "调用 Agent", Values{"args": []Field{}, "outputs": []Field{}, "template": []Values{}}},
@@ -91,11 +113,15 @@ var nodeGroups = []struct {
 		{"agent.profile", "读取代理配置", nil},
 	}},
 	{"触发操作", "action", false, []nodeEntry{
-		{"operation.emit", "触发操作", nil},
+		{"operation.emit.project", "触发项目操作", nil},
+		{"operation.emit.task", "触发任务操作", nil},
+		{"operation.emit.document", "触发文档操作", nil},
 	}},
 	{"变量", "variable", true, []nodeEntry{
 		{"variable.get", "读取变量", nil},
 		{"variable.set", "写入变量", nil},
+		{"variable.getField", "读取变量属性", nil},
+		{"variable.setField", "写入变量属性", nil},
 	}},
 	{"项目和文件", "function", true, []nodeEntry{
 		{"project.name", "获取项目名称", nil},
@@ -110,13 +136,16 @@ var nodeGroups = []struct {
 		{"file.read", "读取文件", nil},
 		{"file.list", "获取项目文件列表", nil},
 		{"file.exists", "文件是否存在", nil},
-		{"file.search", "搜索项目文件", Values{"by": "name"}},
+		{"file.search.name", "搜索文件名", nil},
+		{"file.search.content", "搜索文件内容", nil},
 	}},
 	{"开发工具", "action", false, []nodeEntry{
 		{"file.write", "写入文件", nil},
 		{"file.append", "追加文件", nil},
 		{"git.status", "获取 Git 状态", nil},
-		{"git.diff", "获取 Git 差异", nil},
+		{"git.diff.working", "查看工作区差异", nil},
+		{"git.diff.staged", "查看暂存区差异", nil},
+		{"git.diff.versions", "对比两个版本", nil},
 		{"git.log", "获取提交记录", nil},
 		{"project.command", "执行项目命令", nil},
 	}},
@@ -124,8 +153,12 @@ var nodeGroups = []struct {
 		{"constant", "常量", nil},
 	}},
 	{"比较和选择", "function", false, []nodeEntry{
-		{"compare", "比较", Values{"type": "text", "op": "eq"}},
 		{"equals", "相等", Values{"type": "text"}},
+		{"compare.ne", "不相等", Values{"type": "text"}},
+		{"compare.lt", "小于", Values{"type": "decimal"}},
+		{"compare.le", "小于等于", Values{"type": "decimal"}},
+		{"compare.gt", "大于", Values{"type": "decimal"}},
+		{"compare.ge", "大于等于", Values{"type": "decimal"}},
 		{"and", "并且", nil},
 		{"or", "或者", nil},
 		{"not", "取反", nil},
@@ -143,6 +176,8 @@ var nodeGroups = []struct {
 		{"text.split", "拆分文本", nil},
 		{"text.join", "合并文本数组", nil},
 		{"text.contains", "包含文本", nil},
+		{"text.starts", "文本开头是", nil},
+		{"text.ends", "文本结尾是", nil},
 		{"text.replace", "替换文本", nil},
 		{"text.slice", "截取文本", nil},
 		{"text.length", "文本长度", nil},
@@ -153,10 +188,12 @@ var nodeGroups = []struct {
 		{"array.make", "构造数组", Values{"itemType": "task", "count": 2}},
 		{"array.append", "追加元素", Values{"itemType": "task"}},
 		{"array.merge", "合并数组", Values{"itemType": "task", "count": 2}},
-		{"array.remove", "移除元素", Values{"itemType": "task", "by": "value"}},
+		{"array.remove", "按值移除", Values{"itemType": "task"}},
+		{"array.removeAt", "按下标移除", Values{"itemType": "task"}},
 		{"array.contains", "数组包含", Values{"itemType": "task"}},
-		{"array.find", "查找元素", Values{"itemType": "task", "result": "item"}},
-		{"array.filter", "筛选数组", Values{"itemType": "task"}},
+		{"array.find", "查找元素", taskArrayPredicate()},
+		{"array.findIndex", "查找下标", taskArrayPredicate()},
+		{"array.filter", "筛选数组", taskArrayPredicate()},
 		{"array.unique", "数组去重", Values{"itemType": "task"}},
 		{"array.sort", "数组排序", Values{"itemType": "task"}},
 		{"array.slice", "数组切片", Values{"itemType": "task"}},
@@ -167,7 +204,19 @@ var nodeGroups = []struct {
 		{"array.at", "取数组项", Values{"itemType": "task"}},
 	}},
 	{"数学和时间", "function", false, []nodeEntry{
-		{"math", "算术运算", Values{"type": "decimal", "op": "add"}},
+		{"math.add", "加法", Values{"type": "decimal"}},
+		{"math.sub", "减法", Values{"type": "decimal"}},
+		{"math.mul", "乘法", Values{"type": "decimal"}},
+		{"math.div", "除法", Values{"type": "decimal"}},
+		{"math.mod", "取余", Values{"type": "decimal"}},
+		{"math.pow", "幂", Values{"type": "decimal"}},
+		{"math.min", "最小值", Values{"type": "decimal"}},
+		{"math.max", "最大值", Values{"type": "decimal"}},
+		{"math.abs", "绝对值", Values{"type": "decimal"}},
+		{"math.round", "四舍五入", nil},
+		{"math.floor", "向下取整", nil},
+		{"math.ceil", "向上取整", nil},
+		{"math.trunc", "截去小数", nil},
 		{"random", "随机数", Values{"type": "int"}},
 		{"time.now", "当前时间", nil},
 		{"time.format", "格式化时间", nil},
@@ -194,34 +243,38 @@ var nodeNames = func() map[string]string {
 
 func Library() []Descriptor {
 	// 为依赖蓝图或项目的节点提供完整的示例引脚。示例不会写入菜单预设。
-	graph := Graph{Variables: []Variable{{ID: "result", Name: "结果", Type: "text"}}}
-	catalog := Catalog{Operations: []Operation{{
-		ID: "discuss", Name: "讨论需求", Target: "task",
-		Params: []Field{{ID: "question", Name: "问题", Type: "text", Rule: Values{"default": ""}}},
-	}}}
+	graph := Graph{Variables: []Variable{
+		{ID: "result", Name: "结果", Type: "text"},
+		{ID: "reviewer", Name: "审查员", Type: "agent"},
+	}}
+	catalog := Catalog{}
+	for _, target := range []string{"project", "task", "document"} {
+		catalog.Operations = append(catalog.Operations, Operation{
+			ID: target, Name: "讨论需求", Target: target,
+			Params: []Field{{ID: "question", Name: "问题", Type: "text", Rule: Values{"default": ""}}},
+		})
+	}
 	list := make([]Descriptor, 0, len(nodeNames))
 	for _, group := range nodeGroups {
 		for _, node := range group.entries {
-			config := Values{
-				"type": "text", "itemType": "task",
-				"count": 2, "keyType": "enum:status",
-			}
+			config := Values{}
 			maps.Copy(config, node.preset)
 			switch node.kind {
-			case "event.task":
-				config["event"] = "task.edited"
-			case "event.document":
-				config["event"] = "document.edited"
-			case "event.operation", "operation.emit":
-				config["operationId"] = "discuss"
+			case "constant":
+				config["type"], config["value"] = "text", ""
+			case "event.operation.project", "event.operation.task", "event.operation.document",
+				"operation.emit.project", "operation.emit.task", "operation.emit.document":
+				_, config["operationId"], _ = strings.CutLast(node.kind, ".")
 			case "variable.get", "variable.set":
 				config["variableId"] = "result"
+			case "variable.getField", "variable.setField":
+				config["variableId"], config["path"] = "reviewer", []string{"model"}
 			case "ui.input":
 				config["fields"] = []Field{{ID: "reply", Name: "回答", Type: "text"}}
-			case "field", "array.sort", "array.project":
+			case "field":
 				config["of"], config["path"] = "task", []string{"title"}
-			case "array.find", "array.filter":
-				config["path"] = []string{"status"}
+			case "array.sort", "array.project":
+				config["path"] = []string{"title"}
 			case "struct.make":
 				config["type"] = "agent"
 			}

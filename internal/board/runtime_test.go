@@ -27,8 +27,8 @@ func TestEventHistoryGroupsRunsAcrossPages(t *testing.T) {
 	op := must(b.SaveOperation(p.ID, "", bp.Operation{Name: "分发", Target: "project"}, false))
 	empty := must(b.Trigger(op.ID, TriggerInput{}))
 	must(b.CreateBlueprint(p.ID, "两个入口", true, bp.Graph{Format: 1, Nodes: []bp.Node{
-		{ID: "a", Kind: "event.operation", Config: object{"operationId": op.ID}},
-		{ID: "b", Kind: "event.operation", Config: object{"operationId": op.ID}},
+		{ID: "a", Kind: "event.operation.project", Config: object{"operationId": op.ID}},
+		{ID: "b", Kind: "event.operation.project", Config: object{"operationId": op.ID}},
 	}}))
 	want := map[string][]string{empty.EventID: {}}
 	for range 2 {
@@ -132,7 +132,7 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 }
 
 const joinGraph = `{"format":1,"variables":[],"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b"]}},
  {"id":"q","kind":"ui.input","config":{"fields":[{"id":"answer","name":"继续","type":"bool","rule":{"default":true}}]}},
  {"id":"join","kind":"join","config":{"count":2}},
@@ -195,7 +195,7 @@ func TestRestartRetainsJoinRequestAndPendingVersion(t *testing.T) {
 }
 
 const retryGraph = `{"format":1,"nodes":[
-{"id":"start","kind":"event.operation","config":{"operationId":"OPERATION"}},
+{"id":"start","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 {"id":"create","kind":"task.create","inputs":{"title":{"default":"待开发"}}},
 {"id":"work","kind":"agent.call","config":{"args":[{"id":"card","name":"任务","type":"task","rule":{"optional":true}}],"template":[{"input":"card","path":["title"]}],"outputs":[]}}],
 "edges":[{"kind":"exec","from":["start","next"],"to":["create","in"]},{"kind":"exec","from":["create","next"],"to":["work","in"]},{"kind":"data","from":["create","task"],"to":["work","card"]}]}`
@@ -346,7 +346,7 @@ func TestNestedForeachResumeContinuesOnlyUnfinishedItems(t *testing.T) {
 	b, runner := openBoard(t, 2)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "嵌套遍历", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"outer","kind":"foreach","config":{"itemType":"text"},"inputs":{"items":{"default":["甲","乙"]}}},
  {"id":"inner","kind":"foreach","config":{"itemType":"text"},"inputs":{"items":{"default":["一","二"]}}},
  {"id":"call","kind":"agent.call","config":{"args":[{"id":"which","type":"text","name":"组","rule":{"optional":true}},{"id":"label","type":"text","name":"项","rule":{"optional":true}}],"template":[{"input":"which"},{"input":"label"}]}},
@@ -383,7 +383,7 @@ func TestJoinQueuesArePerRunAndConsumeOnePerInput(t *testing.T) {
 	b, _ := openBoard(t, 2)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "等待同入口", `{"format":1,"nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"f","kind":"fork","config":{"outputs":["a","b","c","d"]}},
  {"id":"a","kind":"ui.input","config":{"fields":[{"id":"v","type":"text","name":"值","rule":{"optional":true}}]}},
  {"id":"b","kind":"ui.input","config":{"fields":[{"id":"v","type":"text","name":"值","rule":{"optional":true}}]}},
@@ -442,7 +442,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
 	op, h := operationGraph(t, b, p.ID, "多路检查", `{"format":1,
  "variables":[{"id":"reviewer","name":"审查助手","type":"agent","initial":{"provider":"claude","model":"模型甲","instructions":"","skillIds":[],"mcpIds":[]}}],
  "nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b"]}},
  {"id":"start","kind":"ui.show","inputs":{"text":{"default":"先完成这一路"}}},
  {"id":"reviewer","kind":"variable.get","config":{"variableId":"reviewer"}},
@@ -542,12 +542,12 @@ func TestTaskChoiceAndVariablePreserveSnapshotsUntilExplicitEdit(t *testing.T) {
 	op, h := operationGraph(t, b, p.ID, "先改副本", `{"format":1,
  "variables":[{"id":"copy","name":"任务副本","type":"task","initial":`+encode(a)+`}],
  "nodes":[
- {"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"board","kind":"board.list"},
- {"id":"many","kind":"ui.choose","config":{"itemType":"task","multiple":true}},
- {"id":"one","kind":"ui.choose","config":{"itemType":"task","multiple":false}},
- {"id":"load","kind":"variable.set","config":{"variableId":"copy","path":[]}},
- {"id":"rename","kind":"variable.set","config":{"variableId":"copy","path":["title"]},"inputs":{"value":{"default":"新标题"}}},
+ {"id":"many","kind":"ui.choose.multiple","config":{"itemType":"task"}},
+ {"id":"one","kind":"ui.choose.single","config":{"itemType":"task"}},
+ {"id":"load","kind":"variable.set","config":{"variableId":"copy"}},
+ {"id":"rename","kind":"variable.setField","config":{"variableId":"copy","path":["title"]},"inputs":{"value":{"default":"新标题"}}},
  {"id":"check","kind":"ui.input","config":{"fields":[{"id":"memo","name":"备注","type":"text","rule":{"optional":true}}]}},
  {"id":"title","kind":"field","config":{"of":"task","path":["title"]}},
  {"id":"edit","kind":"task.edit"}],
@@ -605,10 +605,10 @@ func TestAgentInputsKeepVersionAndAssignmentSnapshots(t *testing.T) {
 	pr := sampleProject(t, b)
 	op, h := operationGraph(t, b, pr.ID, "审查模型", `{"format":1,
  "variables":[{"id":"v","name":"审查代理","type":"agent","initial":{"provider":"claude","model":"","instructions":"","mcpIds":[],"skillIds":[]}}],
- "nodes":[{"id":"entry","kind":"event.operation","config":{"operationId":"OPERATION"}},
+ "nodes":[{"id":"entry","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
  {"id":"base","kind":"constant","config":{"type":"agent","value":{"provider":"claude","model":"基础","instructions":"保留指令","mcpIds":[],"skillIds":[]}}},
- {"id":"set","kind":"variable.set","config":{"variableId":"v","path":[]}},
- {"id":"patch","kind":"variable.set","config":{"variableId":"v","path":["model"]},"inputs":{"value":{"default":"甲"}}},
+ {"id":"set","kind":"variable.set","config":{"variableId":"v"}},
+ {"id":"patch","kind":"variable.setField","config":{"variableId":"v","path":["model"]},"inputs":{"value":{"default":"甲"}}},
  {"id":"current","kind":"variable.get","config":{"variableId":"v"}},
  {"id":"first","kind":"agent.call"},{"id":"second","kind":"agent.call"},{"id":"snapshot","kind":"agent.call"},{"id":"live","kind":"agent.call"}],
  "edges":[{"kind":"exec","from":["entry","next"],"to":["set","in"]},
@@ -682,10 +682,10 @@ func TestParallelAgentPropertiesDistinguishMissingAndEmpty(t *testing.T) {
 	}}, false))
 	var graph bp.Graph
 	raw := `{"format":1,"variables":[{"id":"v","name":"审查代理","type":"agent","initial":{"provider":"claude","model":"旧模型","instructions":"核对结果","mcpIds":["服务"],"skillIds":["原有技能"]}}],
- "nodes":[{"id":"entry","kind":"event.operation","config":{"operationId":"` + op.ID + `"}},
+ "nodes":[{"id":"entry","kind":"event.operation.project","config":{"operationId":"` + op.ID + `"}},
  {"id":"fork","kind":"fork","config":{"outputs":["a","b"]}},
- {"id":"model","kind":"variable.set","config":{"variableId":"v","path":["model"]},"inputs":{"value":{"default":"新模型"}}},
- {"id":"skills","kind":"variable.set","config":{"variableId":"v","path":["skillIds"]}}],
+ {"id":"model","kind":"variable.setField","config":{"variableId":"v","path":["model"]},"inputs":{"value":{"default":"新模型"}}},
+ {"id":"skills","kind":"variable.setField","config":{"variableId":"v","path":["skillIds"]}}],
  "edges":[{"kind":"exec","from":["entry","next"],"to":["fork","in"]},
  {"kind":"exec","from":["fork","a"],"to":["model","in"]},
  {"kind":"exec","from":["fork","b"],"to":["skills","in"]},

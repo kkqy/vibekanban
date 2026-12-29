@@ -171,22 +171,6 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 				}
 				op = exampleCatalog().Operations[0]
 				op.Pinned = old.Pinned
-				// 恢复操作不会替换已保存的蓝图。只接了文件路径的旧版盘点不能消费新文档参数。
-				var fileOnly bool
-				if err := tx.QueryRow(`SELECT EXISTS (
-					SELECT 1 FROM blueprints b JOIN blueprint_versions v ON v.blueprint_id=b.id AND v.version=b.saved_version,
-						json_each(v.graph_json,'$.nodes') n, json_each(v.graph_json,'$.edges') e
-					WHERE b.project_id=? AND n.value->>'kind'='event.operation' AND n.value->>'$.config.operationId'=?
-						AND e.value->>'$.from[0]'=n.value->>'id'
-					GROUP BY b.id,n.key
-					HAVING max(e.value->>'$.from[1]'='path') AND NOT max(e.value->>'$.from[1]'='requirements')
-				)`, pid, id).Scan(&fileOnly); err != nil {
-					return err
-				}
-				if fileOnly {
-					op.Params = slices.DeleteFunc(op.Params, func(f bp.Field) bool { return f.ID == "requirements" })
-					op.Params[0].Name, op.Params[0].Description = "需求文档路径", "读取项目目录内的文件。"
-				}
 			}
 			if old.Target != op.Target {
 				return errors.New("已有操作不能切换触发对象")

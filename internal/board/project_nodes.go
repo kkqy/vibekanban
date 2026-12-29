@@ -18,18 +18,18 @@ import (
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
-func readFiles(ctx context.Context, base string, n bp.Node, in object) (any, error) {
+func readFiles(ctx context.Context, base, kind string, in object) (any, error) {
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	if n.Kind == "file.read" || n.Kind == "file.exists" {
+	if kind == "file.read" || kind == "file.exists" {
 		name := bp.Text(in["path"])
 		if name == "" {
 			return nil, errors.New("未提供文件路径")
 		}
-		if n.Kind == "file.exists" {
+		if kind == "file.exists" {
 			info, err := root.Stat(name)
 			if errors.Is(err, fs.ErrNotExist) {
 				return false, nil
@@ -48,7 +48,7 @@ func readFiles(ctx context.Context, base string, n bp.Node, in object) (any, err
 		return nil, fmt.Errorf("请检查文件名模式 %s", pattern)
 	}
 	query := bp.Text(in["query"])
-	if n.Kind == "file.search" && query == "" {
+	if kind != "file.list" && query == "" {
 		return nil, errors.New("请提供搜索文本")
 	}
 	contains := func(s string) bool { return strings.Contains(s, query) }
@@ -75,16 +75,17 @@ func readFiles(ctx context.Context, base string, n bp.Node, in object) (any, err
 		if !entry.Type().IsRegular() || !matched {
 			return nil
 		}
-		if n.Kind == "file.search" {
-			if n.Str("by") == "content" {
-				data, err := fs.ReadFile(tree, name)
-				if err != nil {
-					return err
-				}
-				if !contains(string(data)) {
-					return nil
-				}
-			} else if !contains(entry.Name()) {
+		switch kind {
+		case "file.search.name":
+			if !contains(entry.Name()) {
+				return nil
+			}
+		case "file.search.content":
+			data, err := fs.ReadFile(tree, name)
+			if err != nil {
+				return err
+			}
+			if !contains(string(data)) {
 				return nil
 			}
 		}
@@ -227,12 +228,15 @@ func queryGit(ctx context.Context, dir, kind string, in object) (object, error) 
 		args = []string{"log", "--format=%h %as %an %s", "-n", strconv.FormatInt(n, 10)}
 	} else {
 		args = []string{"diff", "--no-color", "--no-ext-diff"}
-		from, to := bp.Text(in["from"]), bp.Text(in["to"])
-		if to != "" && (from == "" || in["staged"] == true) {
-			return nil, errors.New("比较两个版本需要指定起始和结束版本，并关闭仅暂存区")
-		}
-		if in["staged"] == true {
+		from, to := bp.Text(in["from"]), ""
+		switch kind {
+		case "git.diff.staged":
 			args = append(args, "--cached")
+		case "git.diff.versions":
+			to = bp.Text(in["to"])
+			if from == "" || to == "" {
+				return nil, errors.New("请指定起始版本和结束版本")
+			}
 		}
 		for _, rev := range []string{from, to} {
 			if rev == "" {
@@ -253,7 +257,7 @@ func queryGit(ctx context.Context, dir, kind string, in object) (object, error) 
 	if err != nil {
 		return nil, err
 	}
-	if kind == "git.diff" {
+	if kind != "git.log" {
 		return object{"diff": text}, nil
 	}
 	text = strings.TrimSuffix(text, "\n")

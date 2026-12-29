@@ -3,7 +3,6 @@ package blueprint
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"slices"
 )
 
@@ -37,10 +36,7 @@ func arrays(n Node, in Values) (any, error) {
 			return nil, err
 		}
 		return items[a:b], nil
-	case "array.at", "array.remove":
-		if n.Kind == "array.remove" && n.Str("by") != "index" {
-			break
-		}
+	case "array.at", "array.removeAt":
 		i, ok := in["index"].(float64)
 		if !ok || i < 0 || i >= float64(len(items)) {
 			return nil, fmt.Errorf("下标 %v 超出数组范围", in["index"])
@@ -54,6 +50,15 @@ func arrays(n Node, in Values) (any, error) {
 			return nil, fmt.Errorf("未提供要追加的元素")
 		}
 		return append(slices.Clone(items), in["value"]), nil
+	case "array.remove", "array.contains":
+		if in["value"] == nil {
+			return nil, fmt.Errorf("未提供比较值")
+		}
+		equal := func(v any) bool { return matches("eq", ReadPath(v, path), in["value"]) }
+		if n.Kind == "array.contains" {
+			return slices.ContainsFunc(items, equal), nil
+		}
+		return slices.DeleteFunc(slices.Clone(items), equal), nil
 	case "array.project":
 		for i, v := range items {
 			value := ReadPath(v, path)
@@ -104,40 +109,27 @@ func arrays(n Node, in Values) (any, error) {
 		return out, nil
 	}
 	conditions := Decode[[]Condition](n.Config["conditions"])
-	if len(conditions) == 0 && in["value"] == nil {
-		return nil, fmt.Errorf("未提供比较值")
-	}
 	for i, v := range items {
-		match := reflect.DeepEqual(ReadPath(v, path), in["value"])
-		if len(conditions) > 0 {
-			var err error
-			match, err = n.condition(in, v, conditions)
-			if err != nil {
-				return nil, err
-			}
+		match, err := n.condition(in, v, conditions)
+		if err != nil {
+			return nil, err
 		}
-		if match {
-			switch n.Kind {
-			case "array.contains":
-				return true, nil
-			case "array.find":
-				if n.Str("result") == "index" {
-					return float64(i), nil
-				}
-				return v, nil
-			}
+		if !match {
+			continue
 		}
-		if match != (n.Kind == "array.remove") {
+		switch n.Kind {
+		case "array.findIndex":
+			return float64(i), nil
+		case "array.find":
+			return v, nil
+		case "array.filter":
 			out = append(out, v)
 		}
 	}
 	switch n.Kind {
-	case "array.contains":
-		return false, nil
+	case "array.findIndex":
+		return float64(-1), nil
 	case "array.find":
-		if n.Str("result") == "index" {
-			return float64(-1), nil
-		}
 		return nil, nil
 	}
 	return out, nil

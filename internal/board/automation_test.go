@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
 // 即使把需求改回原文，也不能用被中途撤回的版本签收。
@@ -34,9 +36,9 @@ func TestChainLimitAndStopFromParent(t *testing.T) {
 	s.ChainLimit = 3
 	must(b.SaveSettings(s))
 	op, _ := operationGraph(t, b, p.ID, "自触发", `{"format":1,"nodes":[
-	{"id":"event","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"event","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	{"id":"ask","kind":"agent.call"},
-	{"id":"emit","kind":"operation.emit","config":{"operationId":"OPERATION"}}],
+	{"id":"emit","kind":"operation.emit.project","config":{"operationId":"OPERATION"}}],
 	"edges":[{"kind":"exec","from":["event","next"],"to":["ask","in"]},
 	{"kind":"exec","from":["ask","next"],"to":["emit","in"]}]}`)
 	root := must(b.Trigger(op.ID, TriggerInput{}))
@@ -136,10 +138,10 @@ func TestAgentCannotSignOffByRereadingEditedTask(t *testing.T) {
 	p := sampleProject(t, b)
 	task := must(b.ChangeTask(p.ID, 0, object{"title": "导出", "status": "doing"}, false)).Task
 	op, _ := operationGraph(t, b, p.ID, "重新获取", fmt.Sprintf(`{"format":1,"nodes":[
-	{"id":"event","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"event","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	{"id":"card","kind":"task.get","inputs":{"id":{"default":%d}}},
 	{"id":"work","kind":"agent.call","config":{"args":[{"id":"item","name":"需求","type":"task","rule":{"optional":true}}],"template":[{"input":"item","path":["title"]}]}},
-	{"id":"finish","kind":"task.edit","inputs":{"status":{"default":"done"}}}],
+	{"id":"finish","kind":"task.status","inputs":{"status":{"default":"done"}}}],
 	"edges":[{"kind":"exec","from":["event","next"],"to":["work","in"]},
 	{"kind":"exec","from":["work","next"],"to":["finish","in"]},
 	{"kind":"data","from":["card","value"],"to":["work","item"]},
@@ -154,17 +156,54 @@ func TestAgentCannotSignOffByRereadingEditedTask(t *testing.T) {
 	}
 }
 
+func TestVariableFieldTaskVersion(t *testing.T) {
+	b, runner := openBoard(t, 1)
+	p := sampleProject(t, b)
+	task := must(b.ChangeTask(p.ID, 0, object{"title": "导出", "status": "doing"}, false)).Task
+	other := must(b.ChangeTask(p.ID, 0, object{"title": "排版", "status": "doing"}, false)).Task
+	pair := must(b.SaveType(p.ID, "", bp.TypeDef{Name: "任务组", Kind: "struct", Fields: []bp.Field{
+		{ID: "current", Name: "当前任务", Type: "task"},
+		{ID: "next", Name: "下一任务", Type: "task"},
+	}}))
+	op, _ := operationGraph(t, b, p.ID, "读取任务属性", fmt.Sprintf(`{"format":1,
+	"variables":[{"id":"v","name":"任务组","scope":"run","type":"struct:%s","initial":{"current":%s,"next":%s}}],
+	"nodes":[
+	{"id":"event","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
+	{"id":"title","kind":"variable.getField","config":{"variableId":"v","path":["current","title"]}},
+	{"id":"work","kind":"agent.call","config":{"args":[{"id":"item","name":"需求","type":"text","rule":{"optional":true}}],"template":[{"input":"item"}]}},
+	{"id":"card","kind":"task.get","inputs":{"id":{"default":%d}}},
+	{"id":"finish","kind":"task.status","inputs":{"status":{"default":"done"}}}],
+	"edges":[{"kind":"exec","from":["event","next"],"to":["work","in"]},
+	{"kind":"exec","from":["work","next"],"to":["finish","in"]},
+	{"kind":"data","from":["title","value"],"to":["work","item"]},
+	{"kind":"data","from":["card","value"],"to":["finish","task"]}]}`, pair.ID, encode(task), encode(other), task.ID))
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
+	work := runner.next(t)
+	if !strings.Contains(work.Prompt, "导出") {
+		t.Fatal(work.Prompt)
+	}
+	must(b.ChangeTask("", task.ID, object{"title": "导入"}, false))
+	work.summary("导出已完成")
+	versions := waitRun(t, b, id, "failed").State.TaskVersions
+	if len(versions) != 1 || versions[task.ID] != task.ContentVersion {
+		t.Fatal("只应记录读取标题时经过的任务版本", versions)
+	}
+	if current := must(b.Task(task.ID)); current.Status != "todo" {
+		t.Fatal("只读取变量的标题时也应按原任务版本核对需求", current)
+	}
+}
+
 // v5 已保存父执行和触发步骤，升级应沿这些关系补齐整条事件链，包括仍在等待的后代。
 func TestUpgradeKeepsActiveEventChainTogether(t *testing.T) {
 	b, runner := openBoard(t, 1)
 	p := sampleProject(t, b)
 	child, _ := operationGraph(t, b, p.ID, "等待确认", `{"format":1,"nodes":[
-	{"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
+	{"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 	{"id":"wait","kind":"debug.break","config":{"type":"bool"},"inputs":{"value":{"default":true}}}],
 	"edges":[{"kind":"exec","from":["e","next"],"to":["wait","in"]}]}`)
 	start, _ := operationGraph(t, b, p.ID, "开始", fmt.Sprintf(`{"format":1,"nodes":[
-	{"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
-	{"id":"send","kind":"operation.emit","config":{"operationId":"%s"}}],
+	{"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
+	{"id":"send","kind":"operation.emit.project","config":{"operationId":"%s"}}],
 	"edges":[{"kind":"exec","from":["e","next"],"to":["send","in"]}]}`, child.ID))
 	root := must(b.Trigger(start.ID, TriggerInput{}))
 	waitRun(t, b, root.RunIDs[0], "completed")
