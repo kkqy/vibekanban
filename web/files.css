@@ -1,0 +1,40 @@
+.project-files {
+  display:grid;
+  grid-template-columns:clamp(220px,24%,380px) minmax(0,1fr);
+  grid-template-rows:100%;
+  height:max(420px,calc(100dvh - 188px));
+  border:1px solid var(--edge);
+  border-radius:14px;
+  overflow:hidden;
+  box-shadow:var(--shadow);
+}
+.project-files aside,.file-view { display:flex; flex-direction:column; min-height:0; min-width:0 }
+.project-files aside { background:var(--soft); border-right:1px solid var(--line) }
+.file-bar { display:flex; flex:none; align-items:center; gap:10px; height:52px; padding:0 14px; border-bottom:1px solid var(--line) }
+.file-bar :is(strong,h3) { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.file-bar small { color:var(--gold) }
+.file-tree { padding:10px; overflow:auto }
+.file-tree div { padding-left:13px; border-left:1px solid var(--line); margin-left:13px }
+.file-tree button { width:100%; display:flex; align-items:center; gap:6px; padding:7px; border-radius:6px; font-size:13px; text-align:left }
+.file-tree button:hover { background:var(--hover) }
+.file-tree button[aria-current] { background:var(--mint); color:var(--primary); font-weight:600 }
+.file-tree button[aria-expanded=true] svg:first-child { transform:rotate(90deg) }
+.file-tree button[aria-expanded] svg:nth-child(2) { color:var(--primary) }
+.file-tree button.file-leaf { padding-left:26px }
+.file-tree span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.file-tree small { display:block; padding:8px; overflow-wrap:anywhere }
+.file-leaf.dirty::after { content:''; width:6px; height:6px; border-radius:50%; background:var(--gold); flex:none }
+.file-view > .empty,.file-body { flex:1; min-height:0; overflow:auto; padding:12px }
+.file-body { display:grid; place-items:center; grid-template:100% / 100%; padding:0; background:var(--soft) }
+.file-body :is(img,video,audio) { max-width:100%; max-height:100% }
+.file-body textarea { width:100%; height:100%; border:0; resize:none; border-radius:0; padding:18px; font:14px/1.7 var(--mono); background:var(--paper); tab-size:4; outline-offset:-3px }
+nav { overflow-x:auto }
+@media (max-width:800px) {
+  .project-files { height:max(480px,calc(100dvh - 225px)) }
+}
+@media (max-width:640px) {
+  .project-files { grid-template-columns:100%; grid-template-rows:32% 68% }
+  .project-files aside { border-right:none; border-bottom:1px solid var(--edge) }
+  .file-bar { height:44px; padding:0 8px; gap:6px }
+  .file-body .empty { padding:10px }
+}

@@ -35,6 +35,7 @@ export const state = {
 }
 export const pages = {
   board: ['看板', 'board'],
+  files: ['文件', 'folder'],
   blueprints: ['蓝图', 'network'],
   requests: ['待处理', 'inbox'],
   history: ['执行记录', 'history'],

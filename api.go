@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -139,6 +140,17 @@ func registerAPI(mux *http.ServeMux, b *board.Board) {
 	}))
 	route("GET /projects/{projectId}", 200, func(r *http.Request) (any, error) { return b.Project(r.PathValue("projectId")) })
 	route("PATCH /projects/{projectId}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.SaveProject(r.PathValue("projectId"), v) }))
+	route("GET /projects/{projectId}/files", 200, func(r *http.Request) (any, error) { return projectDirectory(b, r) })
+	route("GET /projects/{projectId}/file", 200, func(r *http.Request) (any, error) {
+		f, err := openProjectFile(b, r, os.O_RDONLY)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return readProjectContent(f)
+	})
+	route("PUT /projects/{projectId}/file", 200, body(func(r *http.Request, input struct{ Text *string }) (any, error) { return saveProjectText(b, r, input) }))
+	mux.HandleFunc("GET /api/v1/projects/{projectId}/media", func(w http.ResponseWriter, r *http.Request) { serveProjectMedia(b, w, r) })
 	route("GET /projects/{projectId}/board", 200, func(r *http.Request) (any, error) {
 		return b.Board(r.PathValue("projectId"), r.URL.Query().Get("includeArchived") == "true")
 	})

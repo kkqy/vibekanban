@@ -1,3 +1,4 @@
+import { renderFiles } from './files.js'
 import { icon } from './icons.js'
 import {
   state as S,
@@ -202,7 +203,7 @@ async function load(changes) {
     (!first && (graph || page === 'task') ? S.project?.id : null)
   const project = full ? byID(projects, linked || localStorage.getItem('vk-project')) || projects[0] : S.project
   // 管理页仍可选择项目和默认代理，无需读取项目内的蓝图、操作和任务。
-  const base = project && !management ? 'projects/' + project.id + '/' : ''
+  const base = project && !management && page !== 'files' ? 'projects/' + project.id + '/' : ''
   const [catalog, blueprints, board] = base
     ? await Promise.all([
         request(base + 'catalog'),
@@ -248,6 +249,9 @@ async function load(changes) {
     main.innerHTML = onboarding()
   } else
     switch (S.page) {
+      case 'files':
+        renderFiles(main)
+        break
       case 'board':
       case 'task': {
         if ($('.card.dragging')) return
