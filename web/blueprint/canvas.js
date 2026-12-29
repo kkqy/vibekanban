@@ -26,9 +26,9 @@ function groupShape(c, nodes) {
       body: {
         class: 'bp-group',
         rx: 16,
-        stroke: '#7285b6',
+        stroke: 'var(--bp-group, #7285b6)',
         strokeWidth: 1.5,
-        fill: '#536da81f',
+        fill: 'var(--bp-group-fill, #536da81f)',
       },
       label: {
         text: c.name,
@@ -38,7 +38,7 @@ function groupShape(c, nodes) {
         textAnchor: 'start',
         textVerticalAnchor: 'middle',
         fontWeight: 650,
-        fill: '#dce5ff',
+        fill: 'var(--bp-group-label, #dce5ff)',
       },
     },
   }
@@ -51,6 +51,8 @@ export function setupCanvas(s) {
     autoResize: true,
     async: false,
     grid: 10,
+    // 输入按钮自行处理赋值和来源定位，避免同时选中节点、打开属性面板并缩放画布。
+    guard: (e) => !!e.target.closest('button[data-do]'),
     panning: { enabled: true, eventTypes: ['leftMouseDown', 'mouseWheelDown'] },
     mousewheel: { enabled: true, zoomAtMousePosition: true, minScale: 0.15, maxScale: 2, factor: 1.12 },
     interacting: s.readonly
@@ -72,7 +74,7 @@ export function setupCanvas(s) {
           data: { draft: true },
           attrs: {
             line: {
-              stroke: pin ? pinColor(pin) : '#e6edf9',
+              stroke: pin ? pinColor(pin) : 'var(--bp-exec)',
               strokeWidth: 2.7,
               strokeDasharray: '6 6',
               targetMarker: null,
@@ -328,7 +330,7 @@ export function setupCanvas(s) {
   }
   function adjust() {
     if (framing) fit(framing === 'initial')
-    else if (s.ids.length === 1) revealNode(s.ids[0])
+    if (s.ids.length === 1) revealNode(s.ids[0])
   }
   graph.on('resize', adjust)
   function center(id) {

@@ -2,9 +2,9 @@ import { icon } from './icons.js'
 import { api, byID, button, check, esc, input, patch, post, request, state } from './ui.js'
 
 const modes = [
-  ['blank', '新建空白项目', 'plus', '创建项目'],
-  ['existing', '打开已有项目', 'folder', '打开项目'],
-  ['clone', '克隆 Git 仓库', 'git', '克隆并创建'],
+  ['blank', '新建空白项目', 'folder', '创建项目', '创建空目录，可同时初始化 Git。'],
+  ['existing', '打开已有目录', 'file', '打开项目', '关联服务端已有目录，保留原文件。'],
+  ['clone', '克隆 Git 仓库', 'git', '克隆并创建', '从仓库获取代码，可指定分支。'],
 ]
 
 function browseDirectory(start, chooseParent, select) {
@@ -73,11 +73,14 @@ function browseDirectory(start, chooseParent, select) {
 export function projectSetup(form, project) {
   const host = form.querySelector('.project-setup')
   const submit = form.querySelector('[type=submit]')
-  const tabs = modes.map(([mode, label, glyph]) =>
-    button('project-mode', label, glyph, 'project-mode', `data-mode="${mode}"`)
+  const tabs = form.querySelector('.project-modes')
+  if (tabs) tabs.innerHTML = modes.map(([mode, label, glyph, , hint], i) =>
+    `<button type="button" class="project-mode" data-mode="${mode}">
+      <span>${state.style === 'c' ? '0' + (i + 1) : icon(glyph, 21)}</span>
+      <b>${label}</b><small>${hint}</small>
+    </button>`
   ).join('')
-  host.innerHTML = (project ? '' : `<div class="project-modes" role="group" aria-label="创建方式">${tabs}</div>
-    <div class="clone-fields" hidden>
+  host.innerHTML = (project ? '' : `<div class="clone-fields" hidden>
       ${input('repository', 'Git 仓库地址', '', 'required placeholder="https://github.com/team/orders.git" autocomplete="off" spellcheck="false"')}
       ${input('branch', '分支', '', 'placeholder="默认分支" spellcheck="false"')}
     </div>`) +
@@ -202,12 +205,12 @@ export function projectSetup(form, project) {
     browse.title = mode === 'existing' ? '选择项目目录' : '选择上级目录'
     repository.disabled = branch.disabled = host.querySelector('.clone-fields').hidden = mode !== 'clone'
     initGit.disabled = initGit.closest('.check-line').hidden = mode !== 'blank'
-    for (const tab of host.querySelectorAll('[data-mode]'))
+    for (const tab of tabs.children)
       tab.setAttribute('aria-pressed', tab.dataset.mode === mode)
     schedule()
     ;(mode === 'clone' ? repository : mode === 'existing' ? path : name).focus()
   }
-  for (const tab of host.querySelectorAll('[data-mode]')) tab.onclick = () => switchMode(tab.dataset.mode)
+  for (const tab of tabs.children) tab.onclick = () => switchMode(tab.dataset.mode)
   name.oninput = () => {
     manualName = mode === 'blank' || !!name.value.trim()
     schedule()

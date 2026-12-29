@@ -10,7 +10,7 @@ export function clientInstall(a) {
   const working = ['queued', 'running'].includes(job?.status)
   const custom = byID(a.launches.items, a.launches.activeId)?.executable
   const source = custom ? '指定程序' : a.managed ? '看板安装' : '系统程序'
-  const path = a.problem || (a.executable ? source + ' · ' + a.executable : '可在这里安装，或在启动方案中指定程序路径。')
+  const path = a.problem || (a.executable ? source + '　' + a.executable : '可在这里安装，或在启动方案中指定程序路径。')
   let status = '', actions = ''
   if (working) {
     status = job.status === 'queued' ? '排队中' : '正在' + verbs[job.action]
@@ -49,10 +49,10 @@ async function install(id, action, version = '') {
 
 async function versions(a) {
   const managed = a.managed
-  const form = modalForm(a.name + ' · 版本管理',
+  const form = modalForm(a.name + ' 版本管理',
     `<div class="client-versions">
       <p>${managed ? '看板已安装 v' + esc(managed.version) : '将安装到看板的数据目录，保留系统中的程序。'}</p>
-      <small>${esc(a.package)} · npm</small>
+      <small>npm / ${esc(a.package)}</small>
       <div id="version-state" role="status">正在检查版本…</div>
     </div>` +
     input('version', '安装版本', '', 'list="client-releases" pattern="[0-9]+[.][0-9]+[.][0-9]+" autocomplete="off" placeholder="最新版"',
@@ -71,7 +71,7 @@ async function versions(a) {
     const info = await api(`v1/providers/${a.id}/versions`, 'POST', null, controller.signal)
     const current = !managed && info.current ? '当前 v' + info.current : ''
     const latest = info.latest && (info.current === info.latest ? '已是最新版' : '最新版本 v' + info.latest)
-    status.textContent = [current, latest, info.problem].filter(Boolean).join(' · ')
+    status.textContent = [current, latest, info.problem].filter(Boolean).join('，')
     form.querySelector('#client-releases').innerHTML = info.versions.map((v) => option(v, v)).join('')
   } catch (err) {
     if (!controller.signal.aborted) status.textContent = '版本检查失败，可直接输入版本号。' + err.message

@@ -123,7 +123,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		}
 		d.Name = op.Name
 		if emit {
-			d.Name = "触发 · " + op.Name
+			d.Name = "触发「" + op.Name + "」"
 			output("eventId", "事件标识", "text")
 		}
 		if op.Target == "task" {
@@ -651,7 +651,7 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 			name := cmp.Or(Text(prop["title"]), key)
 			typ := cmp.Or(bindings[key], toolType(prop))
 			if typ == "text" && prop["type"] != "string" {
-				name += " · JSON"
+				name += "（JSON）"
 			}
 			input(key, name, typ)
 		}

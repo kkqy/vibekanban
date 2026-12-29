@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#087961">
-  <title>任务看板 · VibeKanban</title>
+  <title>VibeKanban</title>
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <script>document.documentElement.dataset.theme = localStorage.getItem("vk-theme") || "light"</script>
+  <script>
+    const style = localStorage.getItem('vk-style') || 'a'
+    document.documentElement.dataset.style = style
+    document.documentElement.dataset.theme = localStorage.getItem(style === 'a' ? 'vk-theme' : 'vk-theme-' + style) || (style === 'b' ? 'dark' : 'light')
+  </script>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/workspace.css">
   <link rel="stylesheet" href="/files.css">
@@ -15,26 +19,21 @@
   <link rel="stylesheet" href="/suppliers.css">
   <link rel="stylesheet" href="/blueprint/studio.css">
   <link rel="stylesheet" href="/blueprint/cards.css">
+  <link rel="stylesheet" href="/desktop.css">
+  <link rel="stylesheet" href="/tasks.css">
+  <link rel="stylesheet" href="/blueprint/desktop.css">
+  <link rel="stylesheet" href="/appearance.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="top">
-    <div class="frame bar">
-      <a class="brand" href="#board"><img src="/logo.svg" width="34" height="34" alt="">VibeKanban</a>
-      <nav id="nav" aria-label="主导航"></nav>
-      <div class="bar-end">
-        <button class="connection" id="connection" data-do="system"><span class="dot"></span><span id="connection-text">正在连接</span></button>
-        <span class="divider"></span>
-        <button class="icon-btn shortcuts" data-do="keys" data-icon="keyboard" aria-label="键盘快捷键" title="键盘快捷键 (?)"></button>
-        <a class="icon-btn" id="settings-link" href="#settings" data-icon="settings" aria-label="系统设置" title="系统设置"></a>
-        <button class="icon-btn" data-do="theme" id="theme" aria-label="切换主题"></button>
-        <button class="icon-btn" id="logout" data-do="logout" data-icon="logout" aria-label="退出登录" hidden></button>
-      </div>
+  <div id="app-shell">
+    <div id="app-navigation"></div>
+    <div class="app-work">
+      <main class="frame" id="main">
+        <div class="loading"><div class="spinner"></div>正在读取看板…</div>
+      </main>
     </div>
-  </header>
-  <main class="frame" id="main">
-    <div class="loading"><div class="spinner"></div>正在读取看板…</div>
-  </main>
+  </div>
   <dialog id="task" class="drawer" aria-labelledby="detail-title"></dialog>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <dialog id="confirm" class="small" aria-labelledby="confirm-title"></dialog>

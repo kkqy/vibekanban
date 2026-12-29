@@ -44,7 +44,7 @@ function title(s, id) {
   return s.view.nodes.get(id)?.name || s.layout[id]?.name || '节点'
 }
 function pinName(s, [id, key]) {
-  return title(s, id) + ' · ' + (portAt(s.view.nodes.get(id), key)?.name || key)
+  return title(s, id) + '的' + (portAt(s.view.nodes.get(id), key)?.name || key)
 }
 function edgePanel(s, edge) {
   return `<h3>${edge.kind === 'exec' ? '执行线' : '数据线'}</h3>
@@ -70,7 +70,7 @@ function wire(s, node, pin) {
     return
   }
   modalForm(
-    '连接 · ' + pin.name,
+    '连接 ' + pin.name,
     select('port', pin.direction === 'out' ? '选择目标' : '选择来源', options, 'required'),
     '连接',
     async (data) => {
@@ -106,7 +106,7 @@ function pinRow(s, n, p) {
         ? '继承代理配置'
         : '允许省略'
       : summary(p.type, p.rule?.default, s.catalog)
-    rule = `<div class="row spread"><span class="pin-value">${edges.length ? '断开后 · ' : ''}${esc(brief)}</span>
+    rule = `<div class="row spread"><span class="pin-value">${edges.length ? '断开后 ' : ''}${esc(brief)}</span>
  ${s.readonly ? '' : button('rule', '设置', '', 'text-btn', attr)}</div>`
   }
   const linkedElsewhere = !from && s.inside && input && source(s.g, actual[0])
@@ -117,8 +117,8 @@ function pinRow(s, n, p) {
  ${!s.readonly && expandable(n, p) ? iconButton('expand-fields', '展开' + p.name + '字段', 'expand', attr) : ''}
  ${!s.readonly && !(one && edges.length) ? iconButton('link', '连接' + p.name, 'network', attr) : ''}</div>
  ${p.targets ? `<small>${esc(p.targets.map((t) => title(s, t[0])).join('、'))}</small>` : ''}
- ${meta ? `<small>${n.config.inputSchema.required?.includes(p.id) ? '必填 · ' : ''}${esc(meta.description || meta.type || 'JSON 文本')}</small>` : ''}
- ${from}${linkedElsewhere ? `<small>来自组合外 · ${esc(title(s, linkedElsewhere[0]))}</small>` : ''}${rule}</div>`
+ ${meta ? `<small>${n.config.inputSchema.required?.includes(p.id) ? '必填 ' : ''}${esc(meta.description || meta.type || 'JSON 文本')}</small>` : ''}
+ ${from}${linkedElsewhere ? `<small>来自组合外 ${esc(title(s, linkedElsewhere[0]))}</small>` : ''}${rule}</div>`
 }
 
 function expandable(n, p) {
@@ -142,13 +142,13 @@ function expandFields(s, n, pin) {
           (x) => x.port === port.id && JSON.stringify(x.path) === JSON.stringify(f.path)
         )
         const i = choices.push(current || { id: uid(), port: port.id, path: f.path }) - 1
-        return check('field', f.name + ' · ' + typeName(f.type), !!current, `value="${i}"`)
+        return check('field', f.name + ' ' + typeName(f.type), !!current, `value="${i}"`)
       })
-      return `<section class="stack subfields"><b>${esc(port.name)} · ${esc(typeName(port.type))}</b><div class="field-checks">${fields.join('')}</div></section>`
+      return `<section class="stack subfields"><b>${esc(port.name)} ${esc(typeName(port.type))}</b><div class="field-checks">${fields.join('')}</div></section>`
     })
     .join('')
   modalForm(
-    '展开字段 · ' + n.name,
+    '展开字段 ' + n.name,
     '<small>勾选要单独连线的字段。完整输出会保留，取消勾选会移除对应引脚和连线。</small>' + html,
     '应用到画布',
     async (data) => {
@@ -240,7 +240,7 @@ export function inspect(s) {
               .map((st) =>
                 option(
                   st.id,
-                  '步骤 ' + st.id + ' · 分支 ' + st.branchId.slice(0, 5) + ' · ' + stepLabel(s.layout[st.nodeId].kind, st),
+                  '步骤 ' + st.id + '，分支 ' + st.branchId.slice(0, 5) + ' ' + stepLabel(s.layout[st.nodeId].kind, st),
                   selected.id
                 )
               )
@@ -251,12 +251,12 @@ export function inspect(s) {
       html += `<details class="values"><summary>查看节点配置</summary>${ports(s, n)}${n.config ? jsonPanel('配置详情', n.config) : ''}</details>`
     }
   } else if (s.preview)
-    html = `<h3>版本 v${s.version}</h3><p>${s.g.nodes.length} 个节点 · ${s.g.edges.length} 条连线 · ${s.g.variables.length} 个变量</p>
+    html = `<h3>版本 v${s.version}</h3><p>${s.g.nodes.length} 个节点，${s.g.edges.length} 条连线，${s.g.variables.length} 个变量</p>
     <p class="hint">选择节点查看当时的配置和连线。</p>`
   else if (s.readonly) html = overview(s)
   else
     html = `<h3>${esc(s.head.name)}</h3><p class="hint">选择节点查看输入和输出，双击节点编辑配置。</p>
-    <div class="helper"><p>${s.g.nodes.length} 个节点 · ${s.g.edges.length} 条连线 · ${s.g.variables.length} 个变量</p></div>
+    <div class="helper"><p>${s.g.nodes.length} 个节点，${s.g.edges.length} 条连线，${s.g.variables.length} 个变量</p></div>
  ${actionLink('operations', '管理操作', 'bolt', 'text-btn')}${actionLink('types', '管理类型', 'blocks', 'text-btn')}
  ${s.head.busy ? actionLink('history?blueprintId=' + s.bid, '查看正在运行的执行', 'activity', 'text-btn') : ''}`
   const open = [...host.querySelectorAll('details[open] summary')].map((el) => el.textContent)
@@ -270,7 +270,7 @@ export function inspect(s) {
 }
 
 function joinCounts(counts) {
-  return `<div class="notice">汇合输入计数 · ${Object.values(counts)
+  return `<div class="notice">汇合输入计数 ${Object.values(counts)
     .map((v, i) => i + 1 + ' 路 ' + v + ' 次')
     .join('，')}</div>`
 }
@@ -295,7 +295,7 @@ function overview(s) {
  ${actionLink('event/' + e.id, eventName(e), 'bolt', 'btn compact')}
  ${e.parentRunId ? actionLink('run/' + e.parentRunId + '/' + e.parentStepId, '查看上游步骤', 'network', 'text-btn') : ''}
  ${tasks.map((id) => actionLink('task/' + id, '任务 #' + id, 'file', 'text-btn')).join('')}
- ${positions.length ? `<h4>当前分支</h4>${positions.map((b) => button('step', esc(b.id.slice(0, 5) + ' · ' + title(s, b.nodeId) + ' · ' + (labels[b.waitingFor] || statusNames[b.phase])), 'right', 'text-btn', `data-step="${b.stepId}"`)).join('')}` : ''}
+ ${positions.length ? `<h4>当前分支</h4>${positions.map((b) => button('step', esc(b.id.slice(0, 5) + ' ' + title(s, b.nodeId) + ' ' + (labels[b.waitingFor] || statusNames[b.phase])), 'right', 'text-btn', `data-step="${b.stepId}"`)).join('')}` : ''}
  ${Object.entries(counts)
    .map(([id, c]) => '<small>' + esc(title(s, id)) + '</small>' + joinCounts(c))
    .join('')}
@@ -304,7 +304,7 @@ function overview(s) {
    .map((st) =>
      requestButton(
        st.requestId,
-       (s.layout[st.nodeId].kind === 'debug.break' ? '检查 · ' : '回答 · ') + title(s, st.nodeId)
+       (s.layout[st.nodeId].kind === 'debug.break' ? '检查 ' : '回答 ') + title(s, st.nodeId)
      )
    )
    .join('')}
@@ -330,7 +330,7 @@ const tokenLabels = {
 function callInfo(call) {
   if (!call) return ''
   const { requested: r, reported } = call
-  if (r?.command) return jsonPanel('命令 · ' + r.command.name, r)
+  if (r?.command) return jsonPanel('命令 ' + r.command.name, r)
   if (r?.path) return jsonPanel('写入文件', r.path)
   if (!r?.agent) return jsonPanel('工具调用', call)
   const extra = modelSummary(r.agent.provider, r.effectiveModelOptions)
@@ -338,7 +338,7 @@ function callInfo(call) {
   return `<dl class="report">
  <dt>本次代理</dt><dd>${esc(providerName(r.agent.provider))}</dd>
  ${reported?.corrections ? `<dt>自动修正</dt><dd>${esc(reported.corrections)} 次</dd>` : ''}
- <dt>来源</dt><dd>${esc([mode[r.source], r.profileName || r.sourceNode].filter(Boolean).join(' · '))}</dd>
+ <dt>来源</dt><dd>${esc([mode[r.source], r.profileName || r.sourceNode].filter(Boolean).join(' '))}</dd>
  ${r.directory ? `<dt>工作目录</dt><dd>${esc(r.directory)}</dd>` : ''}
  ${r.timeout ? `<dt>超时</dt><dd>${esc(r.timeout)} 秒</dd>` : ''}
  <dt>请求模型</dt><dd>${esc(r.effectiveModel || '代理默认')}</dd>
@@ -394,7 +394,7 @@ export function timeline(s) {
      (
        st
      ) => `<button class="visit ${st.phase}" data-do="step" data-step="${st.id}" aria-pressed="${s.stepId === st.id}">
- <span class="dot"></span><span>${esc(title(s, st.nodeId))}<small>#${st.id} · ${st.branchId.slice(0, 5)} · ${stepLabel(s.layout[st.nodeId].kind, st)}</small></span></button>`
+ <span class="dot"></span><span>${esc(title(s, st.nodeId))}<small>#${st.id} ${st.branchId.slice(0, 5)} ${stepLabel(s.layout[st.nodeId].kind, st)}</small></span></button>`
    )
    .join('')}`
   host.scrollTop = scroll
@@ -412,7 +412,7 @@ export function inspectActions(s) {
   return {
     configure: () => s.configure(s.ids[0]),
     'expand-fields': ({ pin }) => expandFields(s, node(), pin),
-    rule: ({ pin, id = s.ids[0] }) => ruleForm(s, id, portAt(s.view.nodes.get(id), pin)),
+    rule: ({ pin, id = s.ids[0], mode }) => ruleForm(s, id, portAt(s.view.nodes.get(id), pin), mode),
     link: ({ pin, id = s.ids[0] }) => {
       const target = s.view.nodes.get(id)
       wire(s, target, portAt(target, pin))

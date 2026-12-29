@@ -6,17 +6,24 @@ import { keyOf, portAt, source, pair, properties } from './document.js'
 
 // 连线和引脚使用同一组类型色。数组用方形端口，执行线用箭头。
 export function pinColor(pin) {
-  if (pin.kind === 'exec') return '#e6edf9'
+  if (pin.kind === 'exec') {
+    if (pin.direction === 'out') {
+      if (pin.id === 'fail') return 'var(--bp-fail, var(--bp-exec))'
+      if (['cancel', 'no', 'notPassed', 'reject'].includes(pin.id)) return 'var(--bp-cancel, var(--bp-exec))'
+      if (['成功', '通过', '真', '确认'].includes(pin.name)) return 'var(--bp-pass, var(--bp-exec))'
+    }
+    return 'var(--bp-exec)'
+  }
   const t = pin.type || ''
-  if (t.endsWith('[]')) return '#65baff'
-  if (t === 'task') return '#59e3e0'
-  if (t === 'agent') return '#c4a3ff'
-  if (t === 'session') return '#ff996f'
-  if (t === 'bool') return '#ff849e'
-  if (t === 'text') return '#f9a5e4'
-  if (t.startsWith('enum:')) return '#ffc775'
-  if (t.startsWith('struct:')) return '#8ee3ff'
-  return '#6deaa1'
+  if (t.endsWith('[]')) return 'var(--bp-array, #65baff)'
+  if (t === 'task') return 'var(--bp-data)'
+  if (t === 'agent') return 'var(--bp-agent, #c4a3ff)'
+  if (t === 'session') return 'var(--bp-session, #ff996f)'
+  if (t === 'bool') return 'var(--bp-bool, #ff849e)'
+  if (t === 'text') return 'var(--bp-text, #f9a5e4)'
+  if (t.startsWith('enum:')) return 'var(--bp-enum, #ffc775)'
+  if (t.startsWith('struct:')) return 'var(--bp-struct, #8ee3ff)'
+  return 'var(--bp-number, #6deaa1)'
 }
 
 const controls = [
@@ -166,12 +173,12 @@ function caption(s, n) {
           conf.status && '至' + summary('enum:status', conf.status, s.catalog),
         ]
           .filter(Boolean)
-          .join(' · ') || '任务事件'
+          .join(' ') || '任务事件'
       )
     case 'event.operation':
       return byID(s.catalog.operations, conf.operationId)?.target === 'task' ? '任务操作' : '项目操作'
     case 'constant':
-      return (n.label ? '常量 · ' : '') + summary(conf.type, conf.value, s.catalog)
+      return (n.label ? '常量 ' : '') + summary(conf.type, conf.value, s.catalog)
     case 'project.name':
       return s.readonly ? '项目属性' : S.project.name
     case 'project.description':
@@ -180,18 +187,18 @@ function caption(s, n) {
       return '项目属性'
     case 'variable.get': {
       const v = byID(s.g.variables, conf.variableId)
-      if (v?.scope === 'branch') return '当前分支 · ' + typeName(v.type, s.catalog)
-      if (v?.scope === 'run') return '本次执行 · ' + typeName(v.type, s.catalog)
+      if (v?.scope === 'branch') return '当前分支 ' + typeName(v.type, s.catalog)
+      if (v?.scope === 'run') return '本次执行 ' + typeName(v.type, s.catalog)
       const live = s.live.find((l) => l.variableId === conf.variableId)
       return v
-        ? (live ? '当前值' : '初始值') + ' · ' + summary(v.type, live ? live.value : v.initial, s.catalog)
+        ? (live ? '当前值' : '初始值') + ' ' + summary(v.type, live ? live.value : v.initial, s.catalog)
         : '变量'
     }
     case 'field': {
       const field = properties(conf.of, false, s.catalog).find(
         (p) => JSON.stringify(p.path) === JSON.stringify(conf.path)
       )
-      return [typeName(conf.of, s.catalog), field?.name].filter(Boolean).join(' · ')
+      return [typeName(conf.of, s.catalog), field?.name].filter(Boolean).join(' ')
     }
     case 'equals':
       return typeName(conf.type, s.catalog) + '比较'
@@ -203,7 +210,7 @@ function caption(s, n) {
     case 'task.create': {
       const pin = portAt(n, 'in:status')
       return !source(s.g, [n.id, 'status']) && pin?.rule?.default != null
-        ? '状态 · ' + summary(pin.type, pin.rule.default, s.catalog)
+        ? '状态 ' + summary(pin.type, pin.rule.default, s.catalog)
         : '任务操作'
     }
     case 'agent.profile':
@@ -217,10 +224,10 @@ function caption(s, n) {
     case 'project.command':
       return byID(S.project?.commands || [], conf.commandId)?.name || '请选择命令'
     case 'compare':
-      return typeName(conf.type, s.catalog) + ' · ' + comparisons[conf.op]
+      return typeName(conf.type, s.catalog) + ' ' + comparisons[conf.op]
     case 'pick':
     case 'switch':
-      return '匹配 · ' + typeName(conf.keyType, s.catalog)
+      return '匹配 ' + typeName(conf.keyType, s.catalog)
     case 'gate':
       return conf.open ? '初始打开' : '初始关闭'
     case 'end':
@@ -235,7 +242,7 @@ function caption(s, n) {
     case 'array.filter':
     case 'branch':
       return conf.conditions?.length
-        ? (conf.logic === 'any' ? '任意满足' : '全部满足') + ' · ' + conf.conditions.length + ' 项'
+        ? (conf.logic === 'any' ? '任意满足' : '全部满足') + ' ' + conf.conditions.length + ' 项'
         : n.kind === 'branch'
           ? '逻辑判断'
           : '字段匹配'
@@ -244,7 +251,7 @@ function caption(s, n) {
     case 'agent.call': {
       const src = source(s.g, [n.id, 'agent'])
       const agent = src ? s.layout[src[0]]?.name : summary('agent', portAt(n, 'in:agent')?.rule?.default)
-      return '新对话 · ' + agent
+      return '新对话 ' + agent
     }
     case 'session.continue':
       return '沿用原会话的上下文'
@@ -290,10 +297,10 @@ function chip(s, n, pin) {
   else if (showPlus) value = s.readonly ? '可选，未设置默认值' : '可选，点击设置默认值'
   else if (pin.rule?.optional && inherit) value = '继承代理'
   else value = summary(pin.type, pin.rule?.default, s.catalog)
-  const title = esc(pin.name + ' · ' + typeName(pin.type, s.catalog) + ' · ' + value)
+  const title = esc(pin.name + ' ' + typeName(pin.type, s.catalog) + '，' + value)
   const action = s.readonly
     ? 'disabled'
-    : `data-do="${wiredOnly ? 'link' : 'rule'}" data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
+    : `data-do="${wiredOnly ? 'link' : 'rule'}"${showPlus ? ' data-mode="default"' : ''} data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
   return `<button type="button" class="bp-chip${showPlus ? ' optional' : ''}" title="${title}" aria-label="${title}" ${action}>${showPlus ? icon('plus', 15) : esc(value)}</button>`
 }
 
@@ -317,12 +324,12 @@ function socket(s, pin, x, y, connected) {
       { tagName: 'title', selector: 'tip' },
     ],
     attrs: {
-      tip: { text: pin.name + ' · ' + (exec ? '执行线' : typeName(pin.type, s.catalog)) },
-      rim: { r: exec ? 0 : 7.7, fill: '#141c31', pointerEvents: 'none' },
+      tip: { text: pin.name + ' ' + (exec ? '执行线' : typeName(pin.type, s.catalog)) },
+      rim: { r: exec ? 0 : 7.7, fill: 'var(--bp-bg)', pointerEvents: 'none' },
       mark: {
         ...mark,
         class: 'bp-socket',
-        fill: connected ? color : '#202b44',
+        fill: connected ? color : 'var(--bp-empty, #202b44)',
         stroke: color,
         strokeWidth: 2,
         strokeLinejoin: 'round',
@@ -372,7 +379,7 @@ export function cardLayout(n) {
 
 function branchLabels(ports) {
   if (ports.length < 2) return ''
-  return `<span class="bp-branches">${ports.map((p) => `<span title="${esc(p.name)}">${esc(p.name)}</span>`).join('')}</span>`
+  return `<span class="bp-branches">${ports.map((p) => `<span style="--wire:${pinColor(p)}" title="${esc(p.name)}">${esc(p.name)}</span>`).join('')}</span>`
 }
 
 export function nodeShape(s, n) {
@@ -432,15 +439,15 @@ export function nodeShape(s, n) {
       const node = s.view.nodes.get(id) || s.layout[id]
       const output = portAt(node, key)
       let origin = node?.name || '组合外'
-      if (output && output.id !== 'value') origin += ' · ' + output.name
-      const title = esc(`${pin.name} · ${type} · 来自 ${origin}`)
+      if (output && output.id !== 'value') origin += '的' + output.name
+      const title = esc(`${pin.name} ${type}，来自 ${origin}`)
       content = `<button type="button" class="${className}" title="${title}" aria-label="${title}" data-do="locate" data-id="${esc(id)}">${label}</button>`
     } else {
       content = `<span class="${className}">${label}</span>`
       if (!right) content += chip(s, n, pin)
     }
     rows[dir].push(
-      `<div class="bp-pin-row" style="--wire:${pinColor(pin)}" title="${esc([pin.name, type].filter(Boolean).join(' · '))}">${content}</div>`
+      `<div class="bp-pin-row" style="--wire:${pinColor(pin)}" title="${esc([pin.name, type].filter(Boolean).join(' '))}">${content}</div>`
     )
   }
   if (rows.in.length || rows.out.length)

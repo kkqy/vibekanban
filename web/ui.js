@@ -1,4 +1,5 @@
 import { icon } from './icons.js'
+import { readAppearance } from './appearance.js'
 
 export const $ = (selector) => document.querySelector(selector)
 export const $$ = (selector) => [...document.querySelectorAll(selector)]
@@ -16,8 +17,8 @@ export const esc = (value) =>
   )
 
 export const state = {
+  ...readAppearance(),
   page: 'board',
-  view: localStorage.getItem('vk-view') || 'board',
   search: '',
   archived: false,
   data: {},
@@ -27,6 +28,7 @@ export const state = {
   suppliers: [],
   requests: [],
   cards: [],
+  recentRuns: [],
   project: null,
   blueprints: [],
   catalog: { types: [], operations: [] },
@@ -80,7 +82,7 @@ export const uid = () => crypto.getRandomValues(new Uint32Array(2)).join('-')
 export const versionLabel = (h) =>
   h.activeVersion === h.savedVersion
     ? (h.busy ? '运行中 ' : '已生效 ') + 'v' + h.activeVersion
-    : `运行中 v${h.activeVersion} · 已保存 v${h.savedVersion} · 空闲后自动生效`
+    : `正在运行 v${h.activeVersion}，已保存的 v${h.savedVersion} 将在空闲后生效`
 export const badge = (status, label = statusNames[status] || status) =>
   `<span class="badge ${esc(status)}">${esc(label)}</span>`
 export const changed = (projectId) => window.dispatchEvent(new CustomEvent('vk-change', { detail: projectId }))
@@ -250,8 +252,8 @@ export function actionLink(url, label, glyph = '', style = 'btn') {
 }
 export function runRow(r) {
   return `<a class="history-row" href="#run/${r.id}"><span class="event-icon ${r.status}">${icon(r.status === 'failed' ? 'error' : r.status === 'waiting' ? 'pause' : 'network')}</span>
- <span><b>${esc(graphName(r.blueprintId))} <small>v${r.version}${r.entryNumber ? ` · 入口 ${r.entryNumber}` : ''}</small></b>
- <span class="summary">${date(r.createdAt)} · ${r.taskIds?.length ? '任务 #' + r.taskIds.join('、#') : '项目操作'}${r.retryOf ? ' · 重试' : ''}</span></span>${badge(r.status)}</a>`
+ <span><b>${esc(graphName(r.blueprintId))} <small>v${r.version}</small>${r.entryNumber ? ` <small>入口 ${r.entryNumber}</small>` : ''}</b>
+ <span class="summary run-context"><time>${date(r.createdAt)}</time><span>${r.taskIds?.length ? '任务 #' + r.taskIds.join('、#') : '项目操作'}</span>${r.retryOf ? '<span>重试</span>' : ''}</span></span>${badge(r.status)}</a>`
 }
 export const blankGraph = () => ({
   format: 1,

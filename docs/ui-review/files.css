@@ -1,0 +1,58 @@
+.content:has(>.fs-page) {height:100%}
+.fs-page {display:flex;flex-direction:column;height:100%;min-height:360px}
+.fs-page .pg-heading {flex:none;margin-bottom:12px}
+.fs-layout {display:flex;flex:1;min-width:0;min-height:0;overflow:hidden;background:var(--paper);border:1px solid var(--line);border-radius:var(--r)}
+.fs-split {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);width:100%;height:100%}
+.fs-split .fs-md {border-left:1px solid var(--line);background:color-mix(in srgb,var(--soft) 38%,var(--paper))}
+.fs-list::before {content:'';display:inline-block;width:5px;height:5px;border-radius:100%;background:var(--accent);vertical-align:middle;margin:0 10px}
+.fs-tree {width:clamp(185px,22%,320px);flex:none; padding:15px 11px; border-right:1px solid var(--line); overflow:auto; background:color-mix(in srgb,var(--paper) 68%,var(--soft))}
+.fs-tree>.row {padding-inline:8px; margin-bottom:12px}
+.fs-folder,.fs-node,.fs-tab {display:flex;align-items:center;gap:7px; min-height:35px; padding:6px 8px; text-align:left;width:100%;border-radius:6px; font-size:13px}
+.fs-folder {font-weight:600}
+.fs-folder svg:nth-child(2) {color:var(--accent)}
+.fs-tree section div {padding-left:17px;border-left:1px solid var(--line);margin-left:13px}
+.fs-node {color:var(--muted)}
+.fs-node span,.fs-tab span,.fs-head b {white-space:nowrap;overflow:hidden; text-overflow:ellipsis}
+.fs-folder:hover,.fs-node:hover,.fs-tab:hover {background:var(--soft)}
+.fs-node[aria-current],.fs-tab[aria-current] {background:var(--tint);color:var(--accent);font-weight:640}
+.fs-node i,.fs-tab i {background:var(--warn);display:inline-block;width:7px;height:7px;flex:none;border-radius:50%}
+.fs-body {display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
+.fs-head,.fs-foot,.fs-tabs {display:flex;align-items:center;gap:12px; padding:9px 15px; border-bottom:1px solid var(--line); flex-wrap:wrap}
+.fs-head b {margin-right:auto;flex:1}
+.fs-status {color:var(--muted)}
+.fs-status:has(+button:not(:disabled)) {color:var(--warn)}
+.fs-foot {font-size:13px; border-top:1px solid var(--line);border-bottom:0;color:var(--muted);min-height:41px; padding-block:5px}
+.fs-foot .choice {margin-left:auto}
+.fs-preview,.fs-open {display:grid;place-items:safe center;overflow:auto;flex:1;min-height:0;grid-template:100% / 100%;background:var(--soft)}
+.fs-open {display:flex; align-items:center;justify-content:center;color:var(--muted);padding:16px}
+.fs-open .fs-tab {width:fit-content; background:var(--paper);border:1px solid var(--line)}
+.fs-open .row {justify-content:center}
+.fs-preview img,.fs-preview video {max-width:100%;max-height:100%}
+.fs-preview img.actual {max-width:none;max-height:none}
+.fs-preview.image {background-color:#f9fafc;background-image:conic-gradient(#ebedf1 25%,transparent 0 50%,#ebedf1 0 75%,transparent 0);background-size:24px 24px}
+.fs-preview.video {background:#11171d}
+.fs-preview.video video {width:100%;object-fit:contain}
+.fs-player {text-align:center; width:min(90%,430px);gap:25px;align-items:center}
+.fs-player audio {width:100%}
+.fs-wave {display:flex; align-items:center;gap:3px;width:90%; height:98px}
+.fs-wave i {flex:1; border-radius:6px;background:var(--accent)}
+.fs-preview.files {background:var(--paper)}
+.fs-md {width:100%;height:100%;overflow:auto;padding:21px 25px;line-height:1.9}
+.fs-md h3 {margin-block:22px 9px}
+.fs-editor {display:flex; width:100%;height:100%;min-width:0}
+.fs-editor textarea,.fs-numbers {padding:18px;white-space:pre;line-height:1.8; font:14px/1.8 var(--mono),"Noto Sans Mono CJK SC","Noto Sans CJK SC",sans-serif;tab-size:2}
+.fs-editor textarea {resize:none;min-height:0; border:0; outline-offset:-2px;border-radius:0}
+.fs-numbers {flex:none;width:50px;background:var(--soft);color:var(--muted);overflow:hidden;text-align:right;padding-inline:8px;border-right:1px solid var(--line)}
+.fs-tabs {padding:0;gap:0;background:var(--bg);overflow:auto;flex-wrap:nowrap}
+.fs-tab {border-right:1px solid var(--line);border-radius:0; width:auto;flex:none}
+.fs-inspect {padding:18px; border-left:1px solid var(--line);width:18%;overflow:auto}
+.fs-inspect .mono {font-size:12px;line-height:1.85}
+.c .fs-layout {border-inline:0;border-radius:0}
+.c .fs-tree {background:var(--bg)}
+.c .fs-editor textarea {padding:20px 23px;white-space:pre-wrap;font:16px/2 var(--serif)}
+.e .fs-layout {background:none;gap:18px;border:0}
+.e .fs-tree,.e .fs-body {background:var(--paper);border:1px solid var(--line);border-radius:var(--r)}
+.e .fs-node {padding-block:11px}
+.b .fs-tree {padding:10px 7px}
+.b .fs-node,.b .fs-folder {min-height:27px;padding-block:3px}
+.b .fs-editor textarea,.b .fs-numbers {font-size:13px}

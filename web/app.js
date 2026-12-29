@@ -1,5 +1,7 @@
 import { renderFiles } from './files.js'
-import { icon } from './icons.js'
+import { selectAppearance, themeFor, themeKey, viewKey } from './appearance.js'
+import { navigation, renderProjects, updateProjectRequests, findFeature } from './navigation.js'
+import { bindChoices } from './choices.js'
 import {
   state as S,
   $,
@@ -7,7 +9,7 @@ import {
   esc,
   api,
   returnToLogin,
-  pages,
+  navigateOrRefresh,
   relative,
   duration,
   toast,
@@ -21,7 +23,7 @@ import {
   byID,
   changed,
 } from './ui.js'
-import { boardPage, onboarding, renderTasks, operationMenu, enableMoving } from './board.js'
+import { boardPage, onboarding, renderTasks, operationMenu, enableMoving, workActions } from './board.js'
 import {
   requestsPage,
   historyPage,
@@ -45,7 +47,7 @@ import { renderManager, manageActions } from './manage.js'
 import { renderSuppliers, supplierActions } from './suppliers.js'
 import { renderSettings, settingsActions } from './settings.js'
 import { monitorContent, monitorRoute } from './monitor.js'
-import { catalogPage, catalogActions } from './catalog.js'
+import { catalogPage, catalogActions, bindCatalog } from './catalog.js'
 import { renderDetail } from './detail.js'
 
 const main = $('#main'),
@@ -57,24 +59,17 @@ let online = false,
   busy = false,
   pending,
   refreshTimer
-for (const el of $$('[data-icon]')) el.innerHTML = icon(el.dataset.icon)
-function setTheme(theme) {
-  document.documentElement.dataset.theme = theme
-  const name = theme === 'dark' ? '切换到浅色' : '切换到深色'
-  $('#theme').innerHTML = icon(theme === 'dark' ? 'sun' : 'moon', 19)
-  $('#theme').title = name
-  $('#theme').setAttribute('aria-label', name)
+function applyAppearance() {
+  const { dataset } = document.documentElement
+  dataset.style = S.style
+  dataset.blueprint = S.blueprintStyle
+  dataset.theme = themeFor(S.style)
+  navigation(online)
 }
-setTheme(document.documentElement.dataset.theme)
 
 function connected(value) {
   online = value
-  const status = value ? '已连接' : '正在重连'
-  const el = $('#connection')
-  el.classList.toggle('online', value)
-  el.setAttribute('aria-label', status + '，查看运行状态')
-  el.title = status + '，查看运行状态'
-  $('#connection-text').textContent = status
+  navigation(online)
 }
 
 async function connect() {
@@ -88,10 +83,6 @@ async function connect() {
     }
     return
   }
-  const logout = $('#logout')
-  logout.hidden = S.session.local
-  if (!S.session.local) logout.title = '退出登录（' + S.session.username + '）'
-
   const events = new EventSource('/api/stream?scoped=true')
   events.onopen = () => connected(true)
   events.addEventListener('logout', returnToLogin)
@@ -107,34 +98,6 @@ async function connect() {
   }
 }
 
-function nav() {
-  const active =
-    {
-      extensions: 'agents',
-      task: 'board',
-      blueprint: 'blueprints',
-      operations: 'blueprints',
-      types: 'blueprints',
-      run: 'history',
-      event: 'history',
-      monitor: 'history',
-    }[S.page] || S.page
-  const nav = $('#nav')
-  const signature = active + '-' + S.requests.length
-  if (nav.dataset.page === signature) return
-  nav.dataset.page = signature
-  nav.innerHTML = Object.entries(pages)
-    .map(
-      ([key, [name, glyph]]) =>
-        `<a href="#${key}" ${key === active ? 'aria-current="page"' : ''}>${icon(glyph, 18)}${name}${key === 'requests' && S.requests.length ? `<span class="counter">${S.requests.length}</span>` : ''}</a>`
-    )
-    .join('')
-  const settings = $('#settings-link')
-  if (active === 'settings') settings.setAttribute('aria-current', 'page')
-  else settings.removeAttribute('aria-current')
-  document.title = (active === 'settings' ? '系统设置' : pages[active]?.[0] || '看板') + ' · VibeKanban'
-}
-
 async function load(changes) {
   const hash = location.hash
   if (hash === '#agents/suppliers') {
@@ -142,17 +105,16 @@ async function load(changes) {
     return
   }
   const [route, search] = hash.slice(1).split('?')
-  const [page = 'board', id, tab] = route.split('/')
+  const [page, id, tab] = (route || 'board').split('/')
   const query = new URLSearchParams(search)
   const graph = ['blueprint', 'run'].includes(page)
-  const management = ['agents', 'extensions', 'suppliers', 'settings', 'monitor'].includes(page)
+  const management = ['agents', 'extensions', 'suppliers', 'settings', 'monitor', 'projects'].includes(page)
   const first = hash !== rendered || !S.loaded
   const full = changes.global || (first && !(S.page === 'task' && page === 'board'))
   if (!full) {
     if (changes.activeAgents != null && S.data.activeAgents !== changes.activeAgents) {
       S.data.activeAgents = changes.activeAgents
-      const capacity = $('.capacity b')
-      if (capacity) capacity.textContent = changes.activeAgents + ' / ' + S.data.concurrency
+      navigation(online)
     }
     // 其他项目也会影响全局待办数。日志和安装进度仅在对应面板打开时读取。
     if (management || !changes.projects.has(S.project?.id)) {
@@ -166,7 +128,8 @@ async function load(changes) {
       if (hash !== location.hash) return
       if (requests) {
         S.requests = requests
-        nav()
+        navigation(online)
+        if (page === 'projects') updateProjectRequests(main)
         if (page === 'requests') main.innerHTML = requestsPage()
       }
       if (providers) {
@@ -200,21 +163,24 @@ async function load(changes) {
     extra?.event?.projectId ||
     extra?.blueprint?.projectId ||
     extra?.card?.task.projectId ||
+    (page === 'requests' && query.get('projectId')) ||
     (!first && (graph || page === 'task') ? S.project?.id : null)
   const project = full ? byID(projects, linked || localStorage.getItem('vk-project')) || projects[0] : S.project
   // 管理页仍可选择项目和默认代理，无需读取项目内的蓝图、操作和任务。
   const base = project && !management && page !== 'files' ? 'projects/' + project.id + '/' : ''
-  const [catalog, blueprints, board] = base
+  const [catalog, blueprints, board, recent] = base
     ? await Promise.all([
         request(base + 'catalog'),
         request(base + 'blueprints'),
         request(base + 'board?includeArchived=true'),
+        S.style === 'b' && ['board','task'].includes(page)
+          ? request('runs?projectId=' + project.id + '&limit=3') : null,
       ])
     : [{ types: [], operations: [] }, [], { cards: [] }]
   if (hash !== location.hash) return
   if (linked) localStorage.setItem('vk-project', linked)
   Object.assign(S, {
-    page: page || 'board',
+    page,
     id,
     tab,
     query,
@@ -228,11 +194,12 @@ async function load(changes) {
     blueprints,
     catalog,
     cards: board.cards,
+    recentRuns: recent?.items || [],
     nodes,
     builtins,
     loaded: true,
   })
-  nav()
+  navigation(online)
   if (editor && !editor.matches(page, id, tab)) {
     editor.destroy()
     editor = null
@@ -249,6 +216,10 @@ async function load(changes) {
     main.innerHTML = onboarding()
   } else
     switch (S.page) {
+      case 'projects':
+        if (S.projects.length) renderProjects(main)
+        else main.innerHTML = onboarding()
+        break
       case 'files':
         renderFiles(main)
         break
@@ -263,6 +234,7 @@ async function load(changes) {
           byID(profiles, project.defaultProfileId)?.value.provider,
           S.archived,
           S.view,
+          S.style,
         ])
         if (!$('#tasks') || layout !== signature) {
           main.innerHTML = boardPage()
@@ -276,6 +248,7 @@ async function load(changes) {
       case 'operations':
       case 'types':
         main.innerHTML = catalogPage()
+        bindCatalog()
         break
       case 'agents':
       case 'extensions':
@@ -309,7 +282,7 @@ async function load(changes) {
       default:
         location.hash = 'board'
     }
-  if (first && page !== 'task' && !graph) window.scrollTo(0, 0)
+  if (first && page !== 'task' && !graph) main.parentElement.scrollTo(0, 0)
   rendered = hash
 }
 
@@ -368,13 +341,34 @@ function closeTask() {
 }
 const actions = {
   ...catalogActions,
+  ...workActions,
   ...settingsActions,
   ...supplierActions,
   theme: () => {
     const mode = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
-    localStorage.setItem('vk-theme', mode)
-    setTheme(mode)
+    localStorage.setItem(themeKey(S.style), mode)
+    applyAppearance()
     editor?.theme()
+  },
+  appearance: ({ kind, value }, el) => {
+    selectAppearance(S, kind, value)
+    applyAppearance()
+    for (const option of el.parentElement.children)
+      option.setAttribute('aria-pressed', String(option === el))
+  },
+  'toggle-sidebar': () => {
+    localStorage.setItem('vk-sidebar-compact', String(!$('#app-shell').classList.contains('compact-sidebar')))
+    navigation(online)
+    $('[data-do=toggle-sidebar]').focus({ preventScroll: true })
+  },
+  'go-to': findFeature,
+  'open-project': ({ id, page = 'board' }) => {
+    if (id !== S.project?.id) {
+      localStorage.setItem('vk-project', id)
+      S.search = ''
+      S.archived = false
+    }
+    navigateOrRefresh(page)
   },
   keys: keyboardHelp,
   system: () => systemInfo(online),
@@ -420,8 +414,10 @@ const actions = {
     refresh()
   },
   view: ({ view }) => {
+    if (S.archived) S.search = ''
+    S.archived = false
     S.view = view
-    localStorage.setItem('vk-view', view)
+    localStorage.setItem(viewKey(S.style), view)
     refresh()
   },
   clear: () => {
@@ -487,6 +483,11 @@ document.addEventListener('click', async (e) => {
   }
 })
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'project-search') {
+    const q = e.target.value.trim().toLocaleLowerCase()
+    for (const card of $$('[data-project-row]')) card.hidden = !card.dataset.projectRow.toLocaleLowerCase().includes(q)
+    $('.no-projects').hidden = !!$('[data-project-row]:not([hidden])')
+  }
   if (e.target.id === 'search') {
     S.search = e.target.value
     renderTasks()
@@ -495,33 +496,13 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', async (e) => {
   const el = e.target
   if (el.id === 'monitor-project') location.hash = monitorRoute(el.value, S.query.get('state'))
-  if (el.id === 'project') {
-    if (el.value === '+') {
-      el.value = S.project.id
-      projectEditor()
-      return
-    }
-    localStorage.setItem('vk-project', el.value)
-    S.search = ''
-    S.archived = false
-    if (S.page === 'history' && location.hash !== '#history') location.hash = 'history'
-    else refresh()
-  }
   if (el.dataset.launch) {
     const provider = byID(S.providers, el.dataset.launch)
     try {
       await saveLaunches(provider, { ...provider.launches, activeId: el.value })
     } catch (err) {
       el.value = provider.launches.activeId
-      toast(err.message, true)
-    }
-  }
-  if (el.dataset.statusId) {
-    try {
-      await patch('tasks/' + el.dataset.statusId, { status: el.value })
-      changed(S.project.id)
-    } catch (err) {
-      el.value = task(el.dataset.statusId).status
+      el.dispatchEvent(new Event('input', { bubbles: true }))
       toast(err.message, true)
     }
   }
@@ -554,12 +535,18 @@ document.addEventListener('keydown', (e) => {
   if (editor && editor.key(e)) return
   if (e.ctrlKey || e.metaKey || e.altKey) return
   if (e.key === '?') keyboardHelp()
-  if (e.key.toLowerCase() === 'c' && S.page === 'board') actions.new({})
-  if (e.key === '/' && $('#search')) {
+  if (e.key.toLowerCase() === 'g') {
     e.preventDefault()
-    $('#search').focus()
+    findFeature()
+  }
+  if (e.key.toLowerCase() === 'c' && S.page === 'board') actions.new({})
+  if (e.key === '/' && $('#search, #project-search')) {
+    e.preventDefault()
+    $('#search, #project-search').focus()
   }
 })
+applyAppearance()
+bindChoices()
 enableMoving()
 window.addEventListener('hashchange', () => {
   $('#modal').close()

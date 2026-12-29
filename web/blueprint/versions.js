@@ -29,7 +29,7 @@ export function graphChanges(before, after) {
         if (a !== b) changes.push({ title: label, before: a, after: b })
       }
       if (changes.length)
-        rows.push(`<details class="values"><summary>修改${esc(name)} · ${changes.map((change) => change.title).join('、')}</summary>${changes.map(comparison).join('')}</details>`)
+        rows.push(`<details class="values"><summary>修改${esc(name)} ${changes.map((change) => change.title).join('、')}</summary>${changes.map(comparison).join('')}</details>`)
     }
     for (const item of old.values()) rows.push('<p>移除' + esc(title(before, item)) + '</p>')
   }
@@ -37,7 +37,7 @@ export function graphChanges(before, after) {
   function line({ layout }, edge) {
     function pin([id, key], direction) {
       const node = layout[id]
-      return node.name + ' · ' + (portAt(node, direction + ':' + key)?.name || key)
+      return node.name + '的' + (portAt(node, direction + ':' + key)?.name || key)
     }
     return esc((edge.kind === 'exec' ? '执行线' : '数据线') + '「' + pin(edge.from, 'out') + ' → ' + pin(edge.to, 'in') + '」')
   }
@@ -60,8 +60,8 @@ export async function versionPanel(s) {
   const versions = await request('blueprints/' + s.bid + '/versions')
   const others = versions.filter((v) => v.version !== s.version)
   const choices = (list, selected) => list.map(({ version, createdAt }) => {
-    const state = version === s.head.activeVersion ? ' · 已生效' : version === s.head.savedVersion ? ' · 最新保存' : ''
-    return option(version, 'v' + version + ' · ' + date(createdAt) + state, selected)
+    const state = version === s.head.activeVersion ? '（已生效）' : version === s.head.savedVersion ? '（最新保存）' : ''
+    return option(version, 'v' + version + ' ' + date(createdAt) + state, selected)
   }).join('')
   host.innerHTML = select('viewVersion', '查看版本', choices(versions, s.version)) +
     (others.length

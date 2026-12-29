@@ -3,11 +3,19 @@ import {
   modalForm, confirmAction, request, changed, toast,
 } from './ui.js'
 import { renderMaintenance } from './maintenance.js'
+import { appearancePanel } from './appearance.js'
 
 export function renderSettings(main, settings, keys) {
   if (!$('#runtime-settings')) {
-    main.innerHTML = `<div class="page-title"><h1>系统设置</h1>${actionLink('agents/clients', '管理客户端', 'terminal')}</div>
-      <p class="subtitle">设置适用于所有项目。保存后立即生效，正在进行的调用沿用原设置。</p>
+    main.innerHTML = `<div class="page-title"><h1>系统设置</h1>${actionLink('agents/clients', '管理客户端', 'terminal', 'btn compact')}</div>
+      <div class="settings-tabs" role="group" aria-label="设置分类">
+        <button type="button" aria-pressed="true" aria-controls="settings-look">外观</button>
+        <button type="button" aria-pressed="false" aria-controls="settings-runtime">运行与密钥</button>
+        <button type="button" aria-pressed="false" aria-controls="settings-data">存储与备份</button>
+      </div>
+      <div id="settings-look">${appearancePanel(S)}</div>
+      <div id="settings-runtime" hidden>
+      <p class="subtitle">运行设置适用于所有项目。保存后立即生效，进行中的调用沿用原设置。</p>
       <div class="settings-grid">
         <form class="panel form-body" id="runtime-settings" aria-labelledby="runtime-title"></form>
         <section class="panel form-body" aria-labelledby="keys-title">
@@ -16,9 +24,18 @@ export function renderSettings(main, settings, keys) {
           <ul id="key-list"></ul>
           <small>密钥单独保存在服务端数据目录，文件未加密。保存后无法查看原值。</small>
         </section>
+      </div></div>
+      <div class="settings-grid" id="settings-data" hidden>
         <section class="panel form-body" id="storage" aria-labelledby="storage-title"></section>
         <section class="panel form-body" id="backup" aria-labelledby="backup-title"></section>
       </div>`
+    const tabs = main.querySelectorAll('.settings-tabs button')
+    for (const tab of tabs) tab.onclick = () => {
+      for (const button of tabs) {
+        button.setAttribute('aria-pressed', String(button === tab))
+        document.getElementById(button.getAttribute('aria-controls')).hidden = button !== tab
+      }
+    }
   }
   renderMaintenance($('#storage'), $('#backup'), settings.retentionDays)
   const list = $('#key-list')
@@ -32,7 +49,8 @@ export function renderSettings(main, settings, keys) {
       const uses = [client?.name, ...S.suppliers.filter((s) => s.keyEnv === name).map((s) => s.name)].filter(Boolean)
       const attrs = `data-name="${esc(name)}"`
       return `<li><div><code>${esc(name)}</code>
-        <small class="${saved || environment ? 'configured' : ''}">${esc([...uses, label].join(' · '))}</small></div>
+        ${uses.length ? `<small>${esc(uses.join('、'))}</small>` : ''}
+        <small class="${saved || environment ? 'configured' : ''}">${label}</small></div>
         <div class="actions">
           ${saved ? iconButton('key-clear', '清除 ' + name, 'trash', attrs + ` data-fallback="${environment}"`) : ''}
           ${button('key-edit', saved ? '更新' : '配置', '', 'btn compact', attrs + ` aria-label="${saved ? '更新' : '配置'} ${esc(name)}"`)}

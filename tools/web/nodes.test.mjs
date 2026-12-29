@@ -10,7 +10,7 @@ const { stepLabel } = await import('../../web/blueprint/cards.js')
 function library(...entries) {
   return entries.map(([kind, preset], order) => ({
     kind,
-    name: '节点 · ' + kind,
+    name: '节点 ' + kind,
     menu: { group: '示例', style: 'function', order, preset },
   }))
 }
@@ -70,7 +70,7 @@ test('目录决定静态菜单顺序和初值，同种节点仍可按事件、�
   const variables = [{ id: 'a', name: '甲', type: 'text' }, { id: 'b', name: '乙', type: 'bool' }]
   const items = palette({ g: { variables } })
   assert.deepEqual(items[0], {
-    kind: 'example', name: '节点 · example', group: '示例', style: 'function', config: { count: 3 },
+    kind: 'example', name: '节点 example', group: '示例', style: 'function', config: { count: 3 },
   })
   const events = items.filter((o) => o.kind === 'event.task')
   assert.equal(new Set(events.map((e) => e.config.event)).size, 6)
@@ -147,7 +147,7 @@ test('会话连线只提供引用，不能添加会话常量、输入表单或�
   assert.ok(!palette(graph).some((o) => o.kind === 'constant' && o.config.type.startsWith('struct:context')))
   assert.match(typeChoices('session'), /会话数组/)
   assert.doesNotMatch(typeChoices('text', true, false), /会话|当前讨论/)
-  assert.equal(summary('session', { id: '123456789' }), '会话 · 12345678')
+  assert.equal(summary('session', { id: '123456789' }), '会话 12345678')
   assert.equal(compatible(pin, { ...pin, direction: 'in', type: 'agent' }), false)
   assert.equal(compatible(pin, { ...pin, direction: 'in' }), true)
 })

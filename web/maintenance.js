@@ -35,7 +35,7 @@ function storagePanel(host, retentionDays) {
   const form = host.querySelector('form')
   const preview = form.querySelector('[type=submit]')
   function show({ databaseBytes, walBytes, records: total }) {
-    stats.innerHTML = `<p>数据库 ${size(databaseBytes)} · 写入日志 ${size(walBytes)}</p>
+    stats.innerHTML = `<p class="row wrap"><span>数据库 ${size(databaseBytes)}</span><span>写入日志 ${size(walBytes)}</span></p>
       <dl>${Object.entries(records).map(([key, name]) =>
         `<div><dt>${name}</dt><dd>${total[key].toLocaleString('zh-CN')}</dd></div>`
       ).join('')}</dl>`
@@ -146,7 +146,7 @@ function restoreForm() {
         profiles.innerHTML = '<p>备份中的以下代理配置在当前看板不可用。请逐一选择替代配置。</p>' +
           [...missing].map((id) => {
             const name = backup.profileNames?.[id]
-            const label = id === defaultId ? '项目默认代理' + (name ? ' · ' + name : '') : name
+            const label = id === defaultId ? '项目默认代理' + (name ? '（' + name + '）' : '') : name
             return select('profile-' + id, label, option('', '请选择代理配置') + choices, 'required')
           }).join('')
       }

@@ -1,62 +1,21 @@
-/* 蓝图面板跟随应用主题，画布始终使用深色底。 */
+/* 工具和停靠面板跟随界面风格，画布的配色独立设置。 */
 html:has(main.studio) {
   scrollbar-gutter: auto;
 }
-body:has(main.studio) {
+#main.frame.studio {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
-}
-body:has(.workspace.fullscreen) .top {
-  display: none;
-}
-.studio,
-body:has(.studio) dialog {
-  --paper: #fff;
-  --ink: #182441;
-  --second: #45577d;
-  --muted: #617194;
-  --line: #e2e7f3;
-  --edge: #d6def0;
-  --soft: #f5f6fc;
-  --hover: #eff1f8;
-  --primary: #5046d9;
-  --strong: #3c32c0;
-  --mint: #eeedff;
-  --ring: #948fff;
-  --float: 0 14px 42px #070e2340, 0 2px 5px #0c173726;
-  color: var(--ink);
-}
-[data-theme='dark'] :is(.studio, body:has(.studio) dialog) {
-  --paper: #202b43;
-  --ink: #f5f7ff;
-  --second: #d9e3fe;
-  --muted: #acbbd7;
-  --line: #364460;
-  --edge: #4b5d7d;
-  --soft: #283651;
-  --hover: #334562;
-  --primary: #bab5ff;
-  --strong: #dfd9ff;
-  --mint: #413e74;
-}
-main.frame.studio {
-  flex: 1;
-  min-height: 360px;
+  height: calc(100dvh - var(--chrome-h));
+  min-height: 430px;
+  min-width: 0;
   padding: 0;
   margin: 0;
   max-width: none;
   overflow: hidden;
   background: var(--paper);
 }
-body:has(.studio) :is(.studio, dialog) .btn.primary {
-  color: #fff;
-  background: #544ce5;
-  border-color: #544ce5;
-  box-shadow: 0 2px 5px #4538c022;
-}
-body:has(.studio) :is(.studio, dialog) .btn.primary:hover {
-  background: #443bc9;
+#main.frame.studio:has(.workspace.fullscreen) {
+  height: 100dvh;
 }
 .studio-bar,
 .studio-tools,
@@ -117,8 +76,8 @@ body:has(.studio) :is(.studio, dialog) .btn.primary:hover {
   font-weight: 550;
 }
 #enabled small.is-enabled {
-  background: #e3f7f0;
-  color: #00755b;
+  background: var(--mint);
+  color: var(--primary);
 }
 #enabled small::before {
   content: '';
@@ -438,7 +397,7 @@ aside:not(.docked) .panel-grip:active {
 #viewport {
   position: relative;
   flex: 1;
-  background: #141c31;
+  background: var(--bp-bg);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -446,7 +405,6 @@ aside:not(.docked) .panel-grip:active {
   container-type: inline-size;
 }
 .floating,
-.jump select,
 #minimap {
   z-index: 2;
   border: 1px solid #55637e;
@@ -456,8 +414,7 @@ aside:not(.docked) .panel-grip:active {
   border-radius: 10px;
 }
 .floating,
-.canvas-top,
-.jump {
+.canvas-top {
   display: flex;
   align-items: center;
 }
@@ -507,7 +464,6 @@ aside:not(.docked) .panel-grip:active {
 }
 .canvas-top,
 .zoom-tools,
-.jump,
 #canvas-help,
 #minimap,
 #issues,
@@ -538,30 +494,6 @@ aside:not(.docked) .panel-grip:active {
   width: 44px;
   font-variant-numeric: tabular-nums;
 }
-.jump {
-  right: 14px;
-  bottom: 12px;
-  color: #eff4ff;
-  z-index: 2;
-}
-.jump svg {
-  position: absolute;
-  left: 10px;
-  pointer-events: none;
-  z-index: 3;
-}
-.jump select {
-  width: 126px;
-  height: 38px;
-  font-size: 12px;
-  padding: 0 6px 0 30px;
-  cursor: pointer;
-  color-scheme: dark;
-}
-.jump option {
-  color: white;
-  background: #293653;
-}
 #canvas-help {
   left: 14px;
   bottom: 60px;
@@ -586,7 +518,7 @@ aside:not(.docked) .panel-grip:active {
   --pin: #e6edf9;
 }
 #minimap {
-  bottom: 60px;
+  bottom: 12px;
   right: 14px;
   overflow: hidden;
 }
@@ -840,8 +772,7 @@ aside:not(.docked) .panel-grip:active {
     gap: 4px;
     max-width: calc(100% - 16px);
   }
-  .edit-tools button span,
-  .jump svg {
+  .edit-tools button span {
     display: none;
   }
   .edit-tools .studio-tool {
@@ -850,14 +781,6 @@ aside:not(.docked) .panel-grip:active {
   .zoom-tools {
     left: 8px;
     bottom: 8px;
-  }
-  .jump {
-    right: 8px;
-    bottom: 8px;
-  }
-  .jump select {
-    width: 96px;
-    padding: 0 2px;
   }
   #issues {
     top: 54px;
@@ -888,6 +811,7 @@ aside:not(.docked) .panel-grip:active {
     flex: 1 1 230px;
   }
   .studio-tools {
+    overflow-x: auto;
     padding: 5px 8px;
   }
   .workspace aside,
@@ -951,6 +875,7 @@ aside:not(.docked) .panel-grip:active {
     gap: 5px;
   }
   .studio-tools [data-do='fullscreen'] span,
+  .studio-tools [data-panel='2'] span,
   .studio-tools a span {
     display: none;
   }

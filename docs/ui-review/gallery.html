@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VibeKanban 界面设计评审</title>
+  <link rel="icon" href="data:,">
+  <style>/* 评审器样式 */</style>
+</head>
+<body>
+<header id="top">
+  <button class="identity" data-route="board" title="回到任务看板"><span id="symbol"></span>VibeKanban<span>桌面版设计评审</span></button>
+  <nav id="sections" aria-label="评审方式"></nav>
+  <div class="tools">
+    <button class="plain" id="help">使用说明</button>
+    <button class="action" id="picks"></button>
+  </div>
+</header>
+<div id="workspace">
+  <aside id="library">
+    <div id="lookup"><label><span></span><input type="search" placeholder="搜索页面或控件" aria-label="搜索页面或控件"><kbd>/</kbd></label></div>
+    <nav id="directory" aria-label="对比目录"></nav>
+    <div id="pager"></div>
+  </aside>
+  <button id="shade" aria-label="收起目录"></button>
+  <main>
+    <section id="compare">
+      <header id="context">
+        <div class="intro"><div class="heading"><button id="collapse" class="plain" aria-label="展开或收起目录"></button><h1 id="heading"></h1><button class="inline" id="related"></button></div>
+          <p id="reason"></p>
+        </div>
+        <div id="modes"></div>
+      </header>
+      <section id="switcher" aria-label="切换方案"></section>
+      <div id="canvas">
+        <div id="grid"></div>
+        <section id="links"></section>
+      </div>
+    </section>
+    <section id="article" hidden></section>
+  </main>
+</div>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="status" role="status" hidden></div>
+<noscript>请用支持 JavaScript 的浏览器打开此离线评审页。</noscript>
+<script>/* 评审器逻辑 */</script>
+</body></html>

@@ -1,179 +1,144 @@
-/* 代理中心 */
-#agent-center {
+/* 代理中心与供应商共用检索区和详情栏。 */
+#agent-center, #suppliers {
+  container: management / inline-size;
+  --manage-pad: clamp(14px, 1.5vw, 26px);
   min-width: 0;
-}
-#agent-center .page-title .actions {
-  gap: 10px;
-}
-.manage-tabs {
-  gap: clamp(18px, 2.6vw, 42px);
-}
-.manage-tabs a {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  white-space: nowrap;
-}
-.manage-tabs small {
-  margin: 0;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  background: var(--soft);
-  padding: 0 6px;
-  border-radius: 5px;
-}
-.manage-tabs [aria-current] small {
-  background: var(--mint);
-  color: var(--primary);
-}
-.manage-intro {
-  margin: 20px 0;
-  gap: 18px;
-}
-.manage-filters {
-  margin-bottom: 20px;
-}
-.manage-filters .search {
-  width: min(300px, 100%);
-}
-.manage-filters select {
-  width: auto;
-  font-size: 13px;
-  min-height: 36px;
-  padding-block: 6px;
-  border-color: var(--line);
-}
-.manage-filters .btn {
-  min-height: 36px;
-}
-#agent-center :disabled {
-  cursor: not-allowed;
-}
-#agent-center .agent-panel {
-  gap: 16px;
-}
-#agent-center h2,
-.agent-name small,
-.agent-summary dd,
-.management-editor small,
-.profile-control small {
   overflow-wrap: anywhere;
 }
-.agent-name {
-  flex: 1;
+.manage-nav { border-bottom: 1px solid var(--line) }
+.manage-nav .text-btn { white-space: normal; max-width: 100%; text-align: start }
+.manage-tabs { gap: clamp(15px, 2vw, 40px); border: 0 }
+.manage-tabs a { display: flex; align-items: center; gap: 7px; white-space: nowrap }
+.manage-tabs small { margin: 0; background: var(--soft); padding: 0 6px; border-radius: 5px }
+.manage-tabs [aria-current] small { background: var(--mint); color: var(--primary) }
+.manage-intro { margin-block: 14px }
+.manage-filters { margin-bottom: 16px }
+.manage-filters .search { width: min(100%, clamp(280px, 26cqi, 520px)) }
+.manage-filters select { width: auto; font-size: 13px; min-height: 36px; padding-block: 6px }
+.manage-filters .btn { margin-inline-start: auto }
+#agent-center :disabled { cursor: not-allowed }
+#agent-center .empty { border: 1px dashed var(--edge); border-radius: var(--radius); padding-block: 64px }
+.manage-collection {
+  display: grid;
+  grid-template-columns: clamp(280px, 31%, 480px) minmax(0, 1fr);
+  gap: var(--manage-pad);
+  align-items: start;
+}
+.manage-list, .manage-detail, .extension-list, .profile-table {
+  border-radius: var(--radius);
+  background: var(--paper);
+  border: 1px solid var(--line);
   min-width: 0;
 }
-.agent-name small {
-  display: block;
-  margin-top: 2px;
+.manage-list, .manage-detail {
+  position: sticky;
+  top: 10px;
 }
-.agent-summary {
-  gap: 8px 18px;
+.manage-list {
+  overflow: auto;
+  max-height: calc(100dvh - var(--chrome-h) - 28px);
+  scrollbar-width: thin;
+}
+.manage-list-head { padding: 12px var(--manage-pad); font-size: 13px }
+.manage-item {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--line);
+}
+.manage-item .pick-ext { margin-inline-start: 12px }
+.manage-item [data-inspect] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px var(--manage-pad);
+  min-width: 0;
   flex: 1;
+  text-align: left;
+  outline-offset: -3px;
+}
+.manage-item:hover { background: var(--soft) }
+.manage-item:has([aria-pressed=true], [aria-current]) {
+  background: var(--mint);
+  box-shadow: inset 3px 0 var(--primary);
+}
+.manage-caption { min-width: 0; flex: 1 }
+.manage-caption small { display: block; margin-top: 4px }
+.manage-item [data-inspect] > svg { color: var(--muted) }
+.manage-detail, .manage-ledger article {
+  container: inspect / inline-size;
+  min-width: 0;
+  padding: var(--manage-pad);
+}
+.manage-detail .agent-mark, .manage-item .agent-mark, .profile-row .agent-mark {
+  width: 34px;
+  height: 34px;
+  font-size: 15px;
+  border-radius: min(var(--radius), 10px);
+}
+#agent-center .agent-panel { gap: 16px }
+.agent-name { min-width: 0; flex: 1 }
+.agent-name small { display: block; margin-top: 2px }
+.agent-summary {
+  display: grid;
+  grid-template-columns: fit-content(38%) minmax(0, 1fr);
   align-content: start;
   font-size: 13px;
+  gap: 12px 20px;
+  border-radius: min(var(--radius), 10px);
+  background: var(--soft);
+  padding: 16px;
 }
-.agent-summary dd {
-  color: var(--ink);
+.agent-summary dt { color: var(--muted) }
+.agent-summary dd { font-weight: 530; margin: 0 }
+.agent-summary small, .profile-row div > small:not(:first-child) { margin-left: 7px }
+.profile-instructions { white-space: pre-wrap }
+.client-columns { display: grid; gap: var(--manage-pad); align-items: start }
+.client-columns > * { min-width: 0 }
+.client-columns .btn { align-self: flex-start }
+.client-setting { gap: 10px }
+.client-setting + .client-setting { border-top: 1px solid var(--line); padding-top: 12px }
+@container inspect (min-width: 760px) {
+  .client-columns { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) }
+  .client-columns > div + div { border-left: 1px solid var(--line); padding-left: var(--manage-pad) }
+  .manage-profiles .agent-summary { grid-template-columns: repeat(2, auto minmax(0, 1fr)) }
+  .profile-instructions { grid-column: 2/-1 }
+  .manage-profiles .agent-summary dt:has(+ .profile-instructions) { grid-column: 1 }
 }
-.agent-summary small {
-  margin-left: 9px;
-}
-.client-setting {
+.profile-note { color: var(--gold) }
+.management-editor fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+.enabled-clients { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-block: 4px }
+.check-line:has(:disabled), .choice:has(:disabled) { opacity: .58 }
+.pick-row { margin-bottom: 12px }
+.extension-list, .profile-table { overflow: hidden }
+.extension-head, .extension-list .extension-row {
   display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) minmax(250px, 38%) auto;
   align-items: center;
-  grid-template-columns: 74px minmax(0, 1fr) 116px;
-  gap: 10px;
+  gap: 14px;
+  padding: 15px var(--manage-pad);
 }
-.client-setting .btn {
-  padding-inline: 8px;
-  min-height: 42px;
-}
-.client-path {
-  margin-top: -4px;
-}
-.profile-note {
-  color: var(--gold);
-}
-.management-editor fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0;
-}
-.enabled-clients {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  margin-block: 4px;
-}
-.check-line:has(:disabled),
-.choice:has(:disabled) {
-  opacity: 0.58;
-}
-#agent-center .empty {
-  border: 1px dashed var(--edge);
-  border-radius: 14px;
-  padding-block: 64px;
-}
-#agent-center .empty .btn {
-  margin-block: 7px;
-}
-.extension-list {
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  overflow: hidden;
-}
-.extension-head,
-.extension-row {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 418px 198px;
-  align-items: center;
-  gap: 16px;
-  padding: 16px 20px;
-}
-.extension-head {
+.extension-list .extension-row { border-top: 1px solid var(--line) }
+.extension-head, .profile-row:first-child {
   background: var(--soft);
   color: var(--muted);
   font-size: 13px;
-  padding-block: 12px;
+  padding-block: 11px;
 }
-.extension-head span:last-child {
-  text-align: right;
-  padding-right: 8px;
+.extension-head span:last-child { width: 184px; text-align: right; padding-right: 8px }
+.extension-list .extension-row:hover { background: var(--soft) }
+.extension-row:has(.pick-ext:checked) { background: var(--mint) }
+.extension-row h2 { font-size: 16px }
+.extension-main p { font-size: 13px; margin-top: 4px }
+.extension-main .source { margin-top: 3px; white-space: normal }
+.extension-row .actions { gap: 6px; flex-wrap: wrap }
+.manage-detail .extension-row, .manage-ledger .extension-row {
+  display: grid;
+  align-items: center;
+  gap: 18px;
 }
-.extension-row {
-  border-top: 1px solid var(--line);
-}
-.extension-row:hover {
-  background: var(--soft);
-}
-.extension-row:has(.pick-ext:checked) {
-  background: var(--mint);
-}
-.extension-row h2 {
-  font-size: 15px;
-}
-.extension-main p {
-  font-size: 13px;
-  line-height: 1.6;
-  margin-top: 4px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.extension-main .source {
-  margin-top: 3px;
-}
-.extension-row .actions {
-  justify-content: flex-end;
-  gap: 6px;
-}
-.client-toggles {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
+.manage-ledger .extension-row { grid-template-columns: auto minmax(0, 1fr) }
+.manage-ledger .extension-row > :is(.actions, .client-toggles) { grid-column: 1/-1 }
+.client-toggles { display: flex; gap: 6px; flex-wrap: wrap }
 .client-toggles button {
   display: inline-flex;
   align-items: center;
@@ -181,152 +146,122 @@
   color: var(--second);
   background: var(--paper);
   border: 1px solid var(--edge);
-  border-radius: 7px;
+  border-radius: min(8px, var(--radius));
   font-size: 12px;
   font-weight: 540;
   min-height: 32px;
   padding: 0 8px;
 }
-.client-toggles button:hover:not(:disabled) {
+.client-toggles button:hover:not(:disabled) { color: var(--primary); border-color: var(--primary) }
+.client-toggles button[aria-pressed=true] { color: var(--primary); background: var(--mint); border-color: var(--ring) }
+.client-toggles button:disabled { text-decoration: line-through }
+[data-do='supplier-remove']:hover { color: var(--red) }
+
+/* 工作台用表格对照接入方案和主模型。 */
+.profile-row {
+  display: grid;
+  align-items: start;
+  gap: 8px 18px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(220px, 1.1fr);
+  padding: 15px var(--manage-pad);
+  font-size: 13px;
+}
+.profile-row + .profile-row { border-top: 1px solid var(--line) }
+.profile-row details { grid-column: 1/4; min-width: 0 }
+.profile-row summary, .supplier-routing summary { color: var(--primary); width: fit-content; font-size: 13px }
+.profile-row summary::before, .supplier-routing summary::before { content: '▸'; margin-right: 6px }
+.profile-row [open] summary::before, .supplier-routing[open] summary::before { content: '▾' }
+.profile-row .agent-summary { margin-top: 10px }
+.profile-row .badge { width: fit-content }
+
+/* 控制台使用紧凑行和编号索引。 */
+[data-style=b] :is(#agent-center, #suppliers) { --manage-pad: 13px }
+[data-style=b] .manage-collection { gap: 0; grid-template-columns: clamp(234px, 28%, 430px) minmax(0, 1fr) }
+[data-style=b] .manage-detail { margin-left: -1px }
+[data-style=b] .manage-list-head { background: var(--soft); padding-block: 8px }
+[data-style=b] .manage-number { color: var(--muted); font: 12px var(--mono) }
+[data-style=b] .manage-item [data-inspect] { padding: 9px 10px; font-size: 13px }
+[data-style=b] .manage-item [data-inspect] > svg { display: none }
+[data-style=b] .agent-summary { gap: 8px 14px }
+[data-style=b] .agent-summary dd { font-family: var(--mono) }
+[data-style=b] .extension-list .extension-row { padding-block: 9px }
+
+/* 横向清单保留所有详情，让不同配置并排可比。 */
+.manage-ledger {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 1px;
+  background: var(--line);
+  border-block: 1px solid var(--line);
+}
+.manage-ledger article { display: flex; flex-direction: column; gap: 16px; background: var(--bg) }
+.manage-ledger .manage-number {
+  display: flex; align-items: center; gap: 14px;
+  font: italic 24px Georgia, serif;
   color: var(--primary);
+}
+.manage-ledger .manage-number::after { content: ''; flex: 1; height: 1px; background: var(--line) }
+.manage-ledger .agent-panel { flex: 1 }
+.manage-ledger .agent-panel > .actions { margin-top: auto }
+.manage-ledger .agent-summary {
+  padding-inline: 0;
+  border-block: 1px solid var(--line);
+  background: none;
+  border-radius: 0;
+}
+.manage-ledger .agent-mark, .manage-ledger .ext-icon { display: none }
+
+/* 项目页签中的列表节点展示实际调用顺序。 */
+[data-style=d] .manage-collection { grid-template-columns: clamp(320px, 38%, 650px) minmax(0, 1fr) }
+[data-style=d] .manage-list {
+  padding: 12px;
+  background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 14px 14px;
+}
+[data-style=d] .manage-caption small { display: flex; align-items: center; flex-wrap: wrap; gap: 5px }
+[data-style=d] .manage-caption small span { background: var(--soft); padding: 2px 5px; border-radius: 5px }
+[data-style=d] .manage-caption small svg { color: var(--primary) }
+:is([data-style=d], [data-style=e]) .manage-item {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-top: 9px;
+}
+:is([data-style=d], [data-style=e]) .manage-item:has([aria-pressed=true], [aria-current]) {
   border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--mint);
 }
-.client-toggles button[aria-pressed='true'] {
-  color: var(--strong);
-  background: var(--mint);
-  border-color: var(--ring);
+:is([data-style=d], [data-style=e]) .manage-list-head { padding: 2px 6px }
+:is([data-style=d], [data-style=e]) .manage-item:hover { border-color: var(--primary) }
+:is([data-style=d], [data-style=e]) .manage-item [data-inspect] { padding: 13px }
+
+/* 收件箱优先显示需要处理的配置。 */
+[data-style=e] .manage-list { background: none; border: none; padding: 3px }
+[data-style=e] .manage-item:has([aria-pressed=true], [aria-current]) { background: var(--mint); box-shadow: none }
+[data-style=e] .manage-detail { box-shadow: var(--shadow) }
+[data-style=e] .agent-panel > .actions { border-top: 1px solid var(--line); padding-top: 16px; justify-content: flex-end }
+
+@container management (max-width: 960px) {
+  .manage-item [data-inspect] { padding: 10px; gap: 7px }
+  .manage-item :is(.agent-mark, .ext-icon, .supplier-initial) { display: none }
+  .extension-head, .extension-list .extension-row { grid-template-columns: 18px minmax(0, 1fr) 200px; gap: 9px }
+  .extension-head span:nth-last-child(2) { display: none }
+  .extension-list .client-toggles { grid-area: 2/2/3/-1 }
+  .profile-row { gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 180px }
 }
-.client-toggles button:disabled {
-  text-decoration: line-through;
-}
-[data-do='supplier-remove']:hover {
-  color: var(--red);
-}
-@media (max-width: 1140px) {
-  .extension-head,
-  .extension-row {
-    grid-template-columns: 16px minmax(0, 1fr) 244px 185px;
-    gap: 12px;
-    padding-inline: 15px;
-  }
-  .client-toggles {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 920px) {
-  .client-setting {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 8px;
-  }
-  .client-setting label {
-    grid-column: 1/-1;
-  }
-  .extension-head,
-  .extension-row {
-    grid-template-columns: 18px minmax(0, 1fr) auto;
-  }
-  .extension-head span:nth-last-child(2) {
-    display: none;
-  }
-  .client-toggles {
-    display: flex;
-    grid-area: 2/2/3/-1;
-  }
-}
-@media (max-width: 720px) {
-  .manage-tabs {
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .manage-tabs a {
-    padding: 12px 0;
-    min-height: 44px;
-  }
-  .manage-tabs a svg,
-  .manage-tabs small {
-    display: none;
-  }
-  .manage-intro {
-    gap: 10px;
-    margin-block: 16px;
-  }
-  .manage-filters {
-    margin-bottom: 16px;
-    gap: 8px;
-  }
-  .manage-filters .search,
-  .manage-filters .project-switch {
-    width: 100%;
-  }
-  .manage-filters select {
-    min-width: 0;
-    flex: 1;
-    font-size: 15px;
-  }
-  #agent-center .btn,
-  #agent-center .icon-btn,
-  #agent-center .text-btn,
-  .client-toggles button,
-  .manage-filters select,
-  .manage-filters .search input[type='search'] {
-    min-height: 44px;
-  }
-  #agent-center .icon-btn {
-    min-width: 44px;
-  }
-  #agent-center .page-title .actions {
-    gap: 6px;
-  }
-  #agent-center .page-title .btn {
-    font-size: 13px;
-    padding-inline: 10px;
-    gap: 5px;
-  }
-  #agent-center .agent-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  #agent-center .agent-panel {
-    gap: 12px;
-  }
-  #agent-center .agent-panel .actions {
-    gap: 7px;
-  }
-  .extension-row {
-    grid-template-columns: 18px minmax(0, 1fr);
-    gap: 12px;
-  }
-  .extension-main .ext-icon,
-  .extension-head span:last-child {
-    display: none;
-  }
-  .extension-row .actions {
-    grid-column: 1/-1;
-    justify-content: flex-end;
-  }
-  .client-toggles {
-    grid-column: 1/-1;
-    display: grid;
-  }
-  .client-toggles button {
-    justify-content: center;
-    font-size: 13px;
-  }
-  .profile-links {
-    grid-template-columns: 1fr;
-  }
-  .enabled-clients {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-}
-@media (max-width: 385px) {
-  .manage-tabs a {
-    font-size: 12px;
-  }
-  #agent-center .page-title .btn svg {
-    display: none;
-  }
+@container management (max-width: 720px) {
+  #agent-center .manage-collection, #suppliers .manage-collection { grid-template-columns: minmax(0, 1fr); gap: 12px }
+  .manage-list, .manage-detail { position: static; margin: 0 }
+  .manage-list { max-height: 32dvh }
+  .manage-tabs { gap: 12px; flex-wrap: wrap }
+  .manage-nav .text-btn { padding-bottom: 10px }
+  .manage-tabs a svg, .manage-tabs small, .profile-row:first-child { display: none }
+  .profile-row { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .profile-row > :first-child, .profile-row > details, .profile-row > .actions { grid-column: 1/-1 }
+  .extension-head, .extension-list .extension-row { grid-template-columns: 18px minmax(0, 1fr) }
+  .extension-head span:last-child, .extension-main .ext-icon { display: none }
+  .extension-list .extension-row .actions { grid-column: 2 }
+  .page-title .actions { flex-wrap: wrap }
+  .manage-filters .search { width: 100% }
 }
 
 /* 运行设置与密钥 */
@@ -405,6 +340,7 @@
   flex: 1;
 }
 .client-install > .row {
+  flex-wrap: wrap;
   gap: 8px;
 }
 .client-install progress {
@@ -437,7 +373,7 @@
   white-space: pre-wrap;
   font: 12px/1.6 var(--mono);
 }
-.client-grid .text-btn[data-do=key-edit], .guide .btn[data-do=key-edit] {
+.client-columns .text-btn[data-do=key-edit], .guide .btn[data-do=key-edit] {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: start;
@@ -513,4 +449,225 @@
 .cleanup-result:empty,
 .restore-summary:empty {
   display: none;
+}
+
+/* 管理表单共享同一组字段。分栏、分步和连续浏览由当前布局决定。 */
+#modal.management-editor,
+#modal.project-editor {
+  width: min(94vw, 1180px);
+  overflow-wrap: anywhere;
+}
+#modal.launch-editor, #modal.apply-editor, #modal.task-editor { width: min(94vw, 760px) }
+#modal.management-editor .form-body, #modal.project-editor .form-body { background: var(--bg) }
+#modal.management-editor .form-body > *, .project-editor .form-body > * { min-width: 0 }
+.editor-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.editor-part, .project-editor :is(.project-setup, .project-options, .form-body > .project-commands) {
+  container: editpart / inline-size;
+  padding: 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  min-width: 0;
+}
+.editor-part:focus { outline: none }
+.editor-part h3, .editor-menu button {
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  gap: 9px;
+}
+.editor-part h3 span, .editor-menu button span {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: min(8px, var(--radius));
+  display: grid;
+  place-items: center;
+  background: var(--mint);
+  color: var(--primary);
+}
+.editor-menu {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  gap: 5px;
+  position: sticky;
+  top: 0;
+}
+.editor-menu button {
+  font-size: 14px;
+  text-align: left;
+  font-weight: 550;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+}
+.editor-menu button:hover { background: var(--soft) }
+.editor-menu [aria-current=location] {
+  color: var(--primary);
+  background: var(--mint);
+  box-shadow: inset 3px 0 var(--primary);
+}
+.editor-part .choices { gap: 8px; margin-top: 0 }
+.editor-part .choice { min-width: 0; max-width: 100% }
+.editor-part .choice > span { min-width: 0 }
+.editor-part .check-line { align-items: center }
+.editor-part .enabled-clients { gap: 8px 12px }
+.editor-part .enabled-clients .check-line {
+  background: var(--paper);
+  border-radius: min(var(--radius), 9px);
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+}
+.editor-part .enabled-clients .check-line:has(:checked) { background: var(--mint); border-color: var(--ring) }
+.editor-part .profile-links { grid-template-columns: minmax(0, 1fr) }
+.editor-part .provider-capabilities { margin-top: 0 }
+@container editpart (max-width: 410px) {
+  .editor-part .two-col, .editor-part #compatible, .project-editor .two-col, .project-editor .clone-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+[data-style=a] .editor-part:last-child:nth-child(3) { grid-column: 1/-1 }
+:is([data-style=b], [data-style=e]) .editor-sections {
+  grid-template-columns: clamp(184px, 22%, 260px) minmax(0, 1fr);
+  align-items: start;
+}
+[data-style=b] .editor-sections {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  gap: 0;
+}
+[data-style=b] .editor-menu { gap: 0; padding: 12px }
+[data-style=b] .editor-menu button { font-size: 13px; padding: 5px 9px; border-left: 1px solid var(--line) }
+[data-style=b] .editor-menu button span { width: 20px; height: 20px; background: transparent }
+[data-style=b] .editor-part { min-height: 310px; border: 0; border-left: 1px solid var(--line) }
+[data-style=c] .editor-sections {
+  gap: 1px;
+  background: var(--line);
+  border-block: 1px solid var(--line);
+}
+[data-style=c] .editor-part, [data-style=c] .project-editor :is(.project-options, .project-setup, .form-body > .project-commands) {
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+}
+[data-style=c] .editor-part h3 { font-size: 18px }
+[data-style=c] .editor-part h3 span, [data-style=c] .project-mode > span {
+  background: none;
+  color: var(--primary);
+  font: italic 23px/1.25 Georgia, serif;
+}
+[data-style=d] .editor-sections { grid-template-columns: minmax(0, 1fr) }
+[data-style=d] .editor-menu {
+  position: static;
+  flex-direction: row;
+  gap: 18px;
+  align-items: stretch;
+}
+[data-style=d] .editor-menu button {
+  flex: 1;
+  position: relative;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+[data-style=d] .editor-menu button + button::before {
+  content: '';
+  width: 19px;
+  height: 2px;
+  background: var(--line);
+  position: absolute;
+  left: -20px;
+}
+[data-style=d] .editor-menu button span { border-radius: 50%; font: 600 12px var(--mono) }
+[data-style=d] .editor-menu [aria-current=location] { border-color: var(--primary); box-shadow: 0 0 0 3px var(--mint) }
+[data-style=d] .editor-menu [aria-current=location] span { background: var(--solid); color: var(--on-solid) }
+[data-style=d] .editor-part { min-height: 260px }
+@container editpart (min-width: 640px) {
+  :is([data-style=b], [data-style=d]) .editor-part > .field {
+    display: grid;
+    align-items: start;
+    grid-template-columns: clamp(110px, 20%, 210px) minmax(0, 1fr);
+    gap: 6px 14px;
+  }
+  :is([data-style=b], [data-style=d]) .editor-part > .field > :first-child { padding-top: 8px }
+  :is([data-style=b], [data-style=d]) .editor-part > .field > :not(:first-child) { grid-column: 2 }
+  .editor-part .profile-links { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+[data-style=e] .editor-part { grid-column: 2 }
+[data-style=e] .editor-part:focus { box-shadow: inset 4px 0 var(--primary) }
+[data-style=e] .editor-menu { grid-row: 1/span 4 }
+[data-style=e] .editor-menu button { padding: 12px }
+@media (min-width: 1260px) {
+  [data-style=c] .editor-sections:has(> :nth-child(3):last-child) {
+    grid-template-columns: minmax(0, .86fr) minmax(0, 1.3fr) minmax(0, .84fr);
+  }
+  #modal.apply-editor .form-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  #modal.apply-editor .form-body > :not(fieldset) { grid-column: 1/-1 }
+}
+
+/* 项目创建和设置。三种入口始终可直接切换。 */
+#modal.project-editor .form-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.project-editor .form-error, .project-editor .project-modes { grid-column: 1/-1 }
+.project-editor .project-options { gap: 14px }
+.project-editor .project-commands { padding-bottom: 0; border-bottom: 0 }
+.project-editor .project-commands .addon { overflow-wrap: anywhere; min-width: 0 }
+.project-editor .project-mode {
+  display: grid;
+  text-align: left;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 10px;
+  background: var(--paper);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.project-editor .project-mode:hover { border-color: var(--primary) }
+.project-editor .project-mode[aria-pressed=true] { background: var(--mint); border-color: var(--primary); color: var(--primary) }
+.project-mode > span {
+  grid-row: 1/3;
+  display: grid;
+  place-items: center;
+  height: 36px;
+  background: var(--soft);
+  color: var(--primary);
+  border-radius: min(9px, var(--radius));
+}
+.project-mode[aria-pressed=true] > span { background: var(--solid); color: var(--on-solid) }
+.project-mode small { line-height: 1.5 }
+.project-editor .project-setup:has(+ .project-options[hidden]) { grid-column: 1/-1 }
+.project-editor:not(.project-creator) .project-options { grid-area: 2/1 }
+.project-editor:not(.project-creator) .form-body > .project-commands { grid-area: 1/2/3/3 }
+:is([data-style=b], [data-style=e]) #modal.project-creator .form-body { grid-template-columns: minmax(0, 1fr) 32% }
+:is([data-style=b], [data-style=e]) .project-creator .project-modes {
+  grid-area: 1/2/3/3;
+  grid-template-columns: minmax(0, 1fr);
+}
+:is([data-style=b], [data-style=e]) .project-creator .project-options { grid-column: 1 }
+[data-style=b] .project-creator .project-setup:has(+ .project-options[hidden]) { grid-column: 1 }
+[data-style=e] #modal.project-creator .form-body { grid-template-columns: 32% minmax(0, 1fr) }
+[data-style=e] .project-creator .project-modes { grid-column: 1 }
+[data-style=e] .project-creator :is(.project-setup, .project-options),
+[data-style=e] .project-creator .project-setup:has(+ .project-options[hidden]) { grid-column: 2 }
+[data-style=d] .project-mode { border-width: 2px }
+[data-style=d] .project-mode[aria-pressed=true] { box-shadow: 0 0 0 3px var(--mint) }
+
+@media (max-width: 820px) {
+  #modal.project-editor .form-body, [data-style] #modal.project-creator .form-body, #modal .editor-sections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-style] #modal.project-editor .form-body > *, #modal .editor-sections > * { grid-area: auto }
+  [data-style] #modal.project-editor .project-modes { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  #modal .project-mode { display: flex; flex-direction: column; padding: 8px; font-size: 13px; text-align: center }
+  #modal .project-mode small, #modal .editor-menu button::before { display: none }
+  #modal .editor-menu { position: static; flex-direction: row; flex-wrap: wrap; gap: 5px; padding: 0 }
+  #modal .editor-menu button { padding: 8px; gap: 6px; flex: 1 0 auto }
 }

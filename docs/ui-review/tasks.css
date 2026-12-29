@@ -1,0 +1,199 @@
+/* 任务、答复、执行记录 */
+.tk-page {
+  --tk-pad: clamp(14px, 1.55vw, 22px);
+  --tk-gap: 14px;
+  --tk-key: color-mix(in srgb, var(--accent) 32%, var(--line));
+  --tk-light: color-mix(in srgb, var(--accent) 7%, var(--paper));
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container-type:inline-size;
+  line-height: 1.55;
+}
+.tk-page :where(div,section,button,span,label,details,pre) { min-width: 0 }
+.tk-page .tabset { margin-bottom:0 }
+.tk-page time, .tk-id, .tk-step small.mono { font: 12px/1.5 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted) }
+.tk-page time { white-space: nowrap }
+.tk-page small { font-size:12px }
+.tk-page :where(button,summary) { cursor:pointer }
+.tk-page button:not(.btn) { font-family: inherit }
+.tk-page :focus-visible { outline:2px solid var(--accent);outline-offset:2px }
+.tk-page .tk-wrap { white-space:normal; height:auto; text-align:left }
+.tk-stack { display:flex; flex-direction:column; gap:var(--tk-gap) }
+.tk-box { border-radius:var(--r); padding:var(--tk-pad); background:var(--paper); border:1px solid var(--line) }
+.tk-box > .btn, .tk-stack > .btn { align-self:flex-start }
+.tk-heading { display:flex; align-items:center; gap:8px; font-size:15px; line-height:1.4 }
+.tk-heading svg { color:var(--accent) }
+.tk-split,.tk-pair { display:grid; grid-template-columns:minmax(0,1fr) minmax(275px,31%); gap:var(--tk-gap); align-items:start }
+.tk-pair { grid-template-columns:repeat(auto-fit,minmax(min(370px,100%),1fr)) }
+.tk-related { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr)); gap:var(--tk-gap); align-items:start }
+.tk-related > section { container-type:inline-size }
+.tk-split > div { container-type:inline-size }
+.tk-queue { display:grid; gap:7px; max-height:max(310px,calc(100dvh - var(--chrome-h,100px) - 204px)); overflow:auto; padding:3px }
+.tk-page textarea[data-tk-body] { min-height:clamp(168px,29vh,410px) }
+.tk-page .tk-stack > .row:has(.ex-stage) .ex-stage { flex:1 1 310px }
+.tk-page .tk-filters { display:grid; grid-template-columns:auto minmax(0,1fr); gap:18px; align-items:end }
+.tk-meta { display:grid; grid-template-columns:max-content 1fr; align-items:baseline; gap:9px 15px; font-size:13px; margin:0 }
+.tk-meta dt { color:var(--muted) }
+.tk-meta dd { margin:0; text-align:right; font-weight:500 }
+.tk-meta .btn { padding:0 }
+.tk-text,.tk-prose { white-space:pre-wrap; line-height:1.8; overflow-wrap:anywhere }
+.tk-preview { font-size:16px }
+.tk-prose:empty { display:none }
+.tk-page .tk-fold { border-top:1px solid var(--line); padding-top:10px }
+.tk-fold > summary { color:var(--accent); font-weight:500; font-size:13px }
+.tk-fold[open] > summary { margin-bottom:10px }
+.tk-page .tk-pre { border:1px solid var(--line); background:var(--soft); border-radius:var(--r); margin:0; padding:12px 14px; white-space:pre-wrap; font:13px/1.65 var(--mono); overflow-wrap:anywhere }
+.tk-diff :is(ins,del,span) { display:block; text-decoration:none; padding-inline:6px; margin:0 -6px }
+.tk-diff span { color:var(--muted) }
+.tk-diff ins { color:var(--ok); background:color-mix(in srgb,var(--ok) 10%,transparent) }
+.tk-diff del { color:var(--bad); background:color-mix(in srgb,var(--bad) 10%,transparent) }
+.tk-empty { display:flex; flex-direction:column; align-items:center; gap:9px; padding:46px 12px; text-align:center; color:var(--muted) }
+.tk-empty b { color:var(--ink) }
+.tk-empty svg { color:var(--accent) }
+.tk-empty p:empty { display:none }
+.tk-callout { padding:var(--tk-pad); border:1px solid color-mix(in srgb,var(--warn) 36%,var(--line)); background:color-mix(in srgb,var(--warn) 8%,var(--paper)); border-radius:var(--r) }
+.tk-callout .tk-stack,.tk-item .tk-stack,.tk-run .tk-stack { gap:3px }
+.tk-callout svg { color:var(--warn) }
+.tk-callout .btn svg { color:inherit }
+.tk-item { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px; align-items:center; padding:8px 0; border-top:1px solid var(--line) }
+.tk-item > svg { color:var(--accent) }
+.tk-fields { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px }
+.tk-fields .ui-field { flex:1 1 130px; min-width:0 }
+.tk-fields input { min-width:0; max-width:100% }
+.tk-options { display:grid; gap:3px; max-height:214px; overflow:auto; padding:2px }
+.tk-options button { border:0; border-radius:var(--r); padding:8px; background:none; text-align:left; line-height:1.5; color:var(--ink) }
+.tk-options button svg { vertical-align:middle; margin-right:8px }
+.tk-options button:is(:hover,[aria-pressed=true]) { color:var(--accent); background:var(--tk-light) }
+.tk-options button:not([hidden]) ~ p { display:none }
+.tk-options input { position:sticky; top:0; background:var(--paper) }
+.tk-choices,.tk-branches { display:grid; gap:10px }
+.tk-branches { grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr)) }
+.tk-branches .btn { width:100% }
+.tk-branches .tk-stack { justify-content:space-between }
+.tk-option,.tk-message { border:1px solid var(--line); border-radius:var(--r); background:var(--paper) }
+.tk-option > button,.tk-message { display:flex; align-items:center; width:100%; gap:12px; text-align:left; color:var(--ink); padding:13px 16px; line-height:1.55 }
+.tk-option > button { border:0; background:none; border-radius:inherit }
+.tk-option small { display:block; color:var(--muted); margin-top:3px }
+.tk-option .tk-fold { padding:0 14px 10px 45px; border:0 }
+.tk-option summary { font-size:12px }
+.tk-message { flex-direction:column; align-items:flex-start; gap:5px }
+.tk-message > :is(small,span) { color:var(--muted); font-size:12px }
+.tk-message:is([aria-pressed=true],:hover),.tk-option:has([aria-pressed=true]),.tk-option:hover { border-color:var(--tk-key); background:var(--tk-light) }
+.tk-option:has([aria-pressed=true]),.tk-message[aria-pressed=true] { border-color:var(--accent) }
+.tk-mark { width:18px; height:18px; flex-shrink:0; border:1.5px solid var(--muted); border-radius:50%; display:grid; place-items:center }
+.tk-square { border-radius:4px }
+.tk-option [aria-pressed=true] .tk-mark { color:var(--on); background:var(--solid); border-color:var(--solid) }
+.tk-option kbd { margin-left:auto }
+.tk-error { color:var(--bad) }
+.tk-runs { container-type:inline-size }
+.tk-run,.tk-step { width:100%; display:grid; grid-template-columns:52px minmax(90px,1.25fr) minmax(90px,1fr) auto auto; align-items:center; gap:12px; border:none; border-top:1px solid var(--line); background:transparent; padding:13px 6px; text-align:left; color:var(--ink); font-size:13px; line-height:1.5 }
+.tk-run:hover,.tk-step:hover,.tk-run[aria-current=true] { background:var(--tk-light); color:var(--accent) }
+.tk-step { grid-template-columns:auto 1fr auto }
+.tk-step small:not(.mono) { display:block; margin-top:2px }
+.tk-counts { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); border:1px solid var(--line); border-radius:var(--r); background:var(--paper); overflow:hidden }
+.tk-counts button { display:flex; gap:8px; align-items:center; justify-content:space-between; background:none; border:none; padding:12px clamp(8px,1.2vw,16px); color:var(--muted) }
+.tk-counts button+button { border-left:1px solid var(--line) }
+.tk-counts b,.tk-large { font-size:21px; font-variant-numeric:tabular-nums; color:var(--ink) }
+.tk-counts [data-tone=bad] b { color:var(--bad) }
+.tk-counts [data-tone=warn] b { color:var(--warn) }
+.tk-counts button:is([aria-pressed=true],:hover) { color:var(--accent); background:var(--tk-light); box-shadow:inset 0 -3px currentColor }
+.tk-counts button:focus-visible { outline-offset:-3px }
+.tk-meter,.tk-slots span { background:var(--soft); height:5px; border-radius:9px }
+.tk-meter { margin:9px 0 }
+.tk-meter span { display:block; height:100%; border-radius:inherit; background:var(--solid) }
+.tk-usage .tk-meta { font-size:12px; row-gap:4px }
+.tk-slots { display:flex; gap:5px }
+.tk-slots span { flex:1; height:12px; border:1px solid var(--line) }
+.tk-slots span:nth-child(-n+2) { background:var(--solid); border-color:var(--solid) }
+
+/* 开发控制台：左侧工具和属性，同一行读取编号、状态与版本 */
+.b .tk-page { --tk-gap:10px; --tk-pad:13px }
+.tk-tree { grid-template-columns:minmax(235px,28%) minmax(0,1fr) }
+.tk-tree > div:first-child > .tk-box > .btn,.tk-tree > div:first-child > .tk-stack > .tk-box > .btn { width:100%; justify-content:flex-start }
+.b .tk-heading { font:600 13px/1.5 var(--mono); color:var(--accent) }
+.b .tk-run { grid-template-columns:48px auto minmax(92px,1fr) minmax(90px,1fr) auto }
+.b .tk-run,.b .tk-step { padding:9px 5px; gap:8px }
+.b .tk-counts button { padding-block:7px }
+.b .tk-option > button { padding:9px 12px }
+.b .tk-tree .tk-fields,.b .tk-tree .tk-fields > label { display:grid; width:100% }
+.b .tk-box textarea,.b .tk-pre,.b .tk-meta dd { font-family:var(--mono) }
+.b .tk-tree .choice { flex-wrap:wrap }
+
+/* 纸页并排呈现正文和来源，执行日志对照触发事件 */
+.tk-sheet { grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); align-items:stretch; column-gap:clamp(24px,2.6vw,68px) }
+.tk-sheet > div+div { border-left:1px solid var(--line); padding-left:clamp(24px,2.6vw,68px) }
+.tk-ledger { display:grid; grid-template-columns:minmax(270px,32%) minmax(0,1fr); align-items:start; gap:28px; padding-top:14px; border-top:1px solid var(--line) }
+.tk-ledger .tk-runs { border-left:1px solid var(--line); padding-inline-start:24px }
+.tk-ledger .tk-run:first-child { border-top:none }
+.tk-index { padding:0; margin:0; list-style-position:inside; line-height:1.7; flex:1 }
+.tk-index li { padding:12px 0; border-bottom:1px solid var(--line) }
+.tk-index li::marker { color:var(--accent); font-family:var(--mono) }
+.tk-index li p { margin-left:22px }
+.c .tk-pair { align-items:stretch; column-gap:clamp(24px,3vw,70px) }
+.c .tk-page { --tk-gap:18px }
+.c .tk-box { border:0; border-top:1px solid var(--line); background:none; padding:18px 0 0; border-radius:0 }
+.c .tk-heading,.c .tk-page h2,.c .tk-option b { font-family:var(--serif); font-size:18px }
+.c .tk-num { font:italic 20px/1 Georgia,serif; color:var(--accent); margin-right:4px }
+.c .tk-text { font-size:16px; line-height:2 }
+.c .tk-callout { border-width:0 0 0 3px; border-radius:0 }
+.c .tk-run { grid-template-columns:86px 1.5fr 1fr auto; padding-block:17px }
+.c .tk-counts { border-width:1px 0; background:none; border-radius:0 }
+.c .tk-page[data-page=history] .tk-sheet { grid-template-columns:minmax(0,1fr) minmax(0,1fr); column-gap:20px }
+.c .tk-page[data-page=history] .tk-sheet > div+div { padding-left:20px }
+.c .tk-page .tk-sheet .tk-stack > .tk-box:first-child,.c .tk-sheet > div > .tk-box:first-child { border-top:0; padding-top:0 }
+.c .tk-page .tk-sheet .tk-stack > .tk-box + .tk-box { padding-top:20px }
+.c .tk-page .tk-choices { grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); align-items:stretch }
+.c .tk-option { background:none; border-radius:0; padding:8px 0 }
+.c .tk-page .tk-option:has([aria-pressed=true]) { border-color:var(--accent) }
+.c .tk-page .tk-option > button { align-items:start }
+.c .tk-option .tk-mark { margin-top:5px }
+.c .tk-page .tk-fields > .row { margin-left:auto }
+.c .tk-page .ui-field > span:first-child { font:600 15px/1.5 var(--serif) }
+
+/* 流程画布：路径和步骤在左，右侧保留上下文 */
+.tk-path { display:flex; flex-wrap:wrap; gap:14px; align-items:center; padding:12px 0 }
+.tk-path > span { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:13px }
+.tk-path > span+span::before { content:''; width:clamp(14px,3vw,46px); border-top:2px solid var(--tk-key); margin-right:4px }
+.tk-path i { display:grid; place-items:center; border:1px solid var(--tk-key); width:27px; height:27px; border-radius:50%; background:var(--paper); font-style:normal }
+.tk-path .tk-now { color:var(--accent); font-weight:bold }
+.tk-now i { background:var(--solid); color:var(--on); border-color:var(--solid) }
+.tk-past i { background:var(--tint); color:var(--ok) }
+.d .tk-run { display:flex; flex-wrap:wrap; gap:9px 13px; padding:13px; border-radius:var(--r); border:1px solid var(--line) }
+.d .tk-run > svg { color:var(--accent) }
+.d .tk-run time { margin-left:auto }
+.d .tk-run+.tk-run,.d .tk-option+.tk-option { margin-top:12px }
+.d .tk-counts { gap:10px; border:none; background:none; overflow:visible }
+.d .tk-counts button { background:var(--paper); border-radius:var(--r); border:1px solid var(--line); padding-inline:13px }
+.d .tk-counts button[aria-pressed=true] { border-color:var(--accent); background:var(--tint) }
+.d .tk-step { position:relative; border:none; padding-left:26px }
+.d .tk-step::before { content:''; position:absolute; width:10px; height:10px; top:calc(50% - 5px); left:4px; border:2px solid var(--accent); background:var(--paper); border-radius:50%; z-index:1 }
+.d .tk-step:not(:last-child)::after { content:''; position:absolute; top:50%; height:100%; left:8px; border-left:2px solid var(--tk-key) }
+
+/* 桌面队列，左侧切换对象，右侧处理或检查选中记录 */
+.e .tk-page { --tk-pad:clamp(14px,1.2vw,22px); --tk-gap:14px }
+.tk-desk { grid-template-columns:minmax(275px,32%) minmax(0,1fr); gap:clamp(15px,1.5vw,32px) }
+.tk-desk > div:first-child { position:sticky; top:0 }
+.tk-desk > div:first-child > .tk-box { background:var(--paper); box-shadow:0 3px 16px #553a8507 }
+.e .tk-run { grid-template-columns:1fr auto; padding:12px 14px; border:1px solid var(--line); border-radius:min(var(--r),10px) }
+.e .tk-run[aria-current=true],.e .tk-message:is([aria-pressed=true],[aria-current=true]) { color:var(--accent); border-color:var(--accent); background:var(--tk-light); box-shadow:inset 3px 0 var(--accent) }
+.e .tk-message { gap:3px; padding:11px 14px; border-radius:min(var(--r),10px) }
+.e .tk-runs :is(.tk-run,.tk-message)+:is(.tk-run,.tk-message) { margin-top:8px }
+.e .tk-option > button { padding:15px }
+.e .tk-page .ex-stage { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+.e .tk-page .ex-stage button { justify-content:center; padding:8px 6px }
+.e .tk-page .ex-stage button[aria-pressed=true] svg:last-child { display:none }
+.e .tk-page .tk-desk .tk-meta { grid-template-columns:max-content minmax(0,1fr) }
+.e .tk-desk .tk-usage { border-top:1px solid var(--line); padding-top:10px }
+.e .tk-usage .tk-meta { display:flex; flex-wrap:wrap; gap:6px 12px }
+.e .tk-usage .tk-meta dd { margin-right:10px }
+
+@container (max-width:870px) {
+  .tk-counts button { gap:4px; padding-inline:8px }
+  .tk-counts b { font-size:18px }
+  .tk-page .tk-filters { grid-template-columns:1fr; gap:8px }
+}
+@container (max-width:490px) {
+  .tk-page .tk-run { display:flex; flex-wrap:wrap; gap:5px 10px; align-items:center; font-size:12px }
+  .tk-page .tk-run time { margin-left:auto }
+  .tk-page .tk-queue .tk-run { justify-content:space-between }
+}

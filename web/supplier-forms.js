@@ -2,6 +2,7 @@ import {
   state as S, $, esc, input, select, option, check, modalForm, request, post, toast, byID,
   changed, navigateOrRefresh,
 } from './ui.js'
+import { sectionEditor } from './manage-forms.js'
 import { effortField, modelFields, readModelFields } from './model-options.js'
 
 export const protocols = {
@@ -28,12 +29,12 @@ export function clientRoute(provider, selected, openCode) {
 
 export function routeLabel({ protocol, clientProtocol }) {
   return clientProtocol
-    ? '按次转接 · ' + shortProtocol[clientProtocol] + ' → ' + shortProtocol[protocol]
-    : '原生直连 · ' + shortProtocol[protocol]
+    ? '按次转接 ' + shortProtocol[clientProtocol] + ' → ' + shortProtocol[protocol]
+    : '原生直连 ' + shortProtocol[protocol]
 }
 
 const protocolOptions = (values, chosen) => values.map((id) => option(id, protocols[id], chosen)).join('')
-const modelOptions = (s) => (s.catalog || []).map((m) => option(m.id, m.name ? m.id + ' · ' + m.name : m.id)).join('')
+const modelOptions = (s) => (s.catalog || []).map((m) => option(m.id, m.name ? m.id + '（' + m.name + '）' : m.id)).join('')
 
 export async function supplierEditor(s = {}, preferred) {
   const keys = await request('settings/keys')
@@ -44,7 +45,7 @@ export async function supplierEditor(s = {}, preferred) {
     [byID(S.providers, preferred)?.protocols[0] || 'responses'])
   const base = s.baseUrl || routes[0]?.baseUrl || ''
   const auth = s.auth || (legacy && overrides.claude?.auth) || 'api-key'
-  const authOptions = (value) => option('api-key', 'API Key · x-api-key', value) + option('bearer', 'Bearer · Authorization', value)
+  const authOptions = (value) => option('api-key', 'API Key（x-api-key）', value) + option('bearer', 'Bearer（Authorization）', value)
   const form = modalForm(
     s.id ? '编辑供应商' : '添加供应商',
     (!s.id ? `<div class="source-presets row wrap"><small>快速填写</small>${templates.map(([name], i) =>
@@ -52,11 +53,11 @@ export async function supplierEditor(s = {}, preferred) {
     input('name', '供应商名称', s.name, 'required autofocus placeholder="例如团队网关"') +
     input('baseUrl', '接口地址', base, 'required type="url" placeholder="https://api.example.com/v1" spellcheck="false"',
       '填写接口根地址，保存后自动获取模型。') +
-    `<div class="two-col">${select('primary', '主要协议', protocolOptions(Object.keys(protocols), enabled[0]))}
-    ${select('keyMode', '访问密钥',
+    select('primary', '主要协议', protocolOptions(Object.keys(protocols), enabled[0])) +
+    select('keyMode', '访问密钥',
       option('new', '输入新密钥', !s.id && !s.keyEnv ? 'new' : '') +
       option('ref', '引用已有密钥或环境变量', s.keyEnv ? 'ref' : '') +
-      option('none', '无需密钥', s.id && !s.keyEnv ? 'none' : ''))}</div>` +
+      option('none', '无需密钥', s.id && !s.keyEnv ? 'none' : '')) +
     input('apiKey', 'API 密钥', '', 'type="password" autocomplete="new-password" placeholder="粘贴密钥"', '单独保存在服务端，可在系统设置中管理。') +
     input('keyEnv', '密钥名称', s.keyEnv, 'list="known-keys" autocomplete="off" spellcheck="false" placeholder="例如 TEAM_API_KEY"') +
     `<datalist id="known-keys">${keys.map((key) => option(key.name, key.saved ? '已保存' : key.environment ? '环境变量' : '待配置')).join('')}</datalist>` +
@@ -72,7 +73,7 @@ export async function supplierEditor(s = {}, preferred) {
       ${S.providers.map((p) => {
         const ep = overrides[p.id] || {}
         return `<details name="supplier-client" data-client="${p.id}" ${preferred === p.id ? 'open' : ''}>
-          <summary>${esc(p.name)}${overrides[p.id] ? ' · 已单独设置' : ''}</summary>
+          <summary>${esc(p.name)}${overrides[p.id] ? '（已单独设置）' : ''}</summary>
           ${modelFields(p.id, { model: ep.models?.[0], modelOptions: ep.modelOptions }, '默认模型', 'known-models')}
           ${p.id === 'opencode' ? select('opencode-protocol', 'OpenCode 协议', '') : ''}
           ${p.id === 'claude' ? select('claude-auth', 'Claude Code 认证方式',
@@ -123,8 +124,14 @@ export async function supplierEditor(s = {}, preferred) {
       } finally {
         submit.textContent = '保存并获取模型'
       }
-    }, 'editor'
+    }, 'editor management-editor supplier-editor'
   )
+  sectionEditor(form, [
+    ['接口地址', 'network', '.source-presets, .field:has([name=name], [name=baseUrl])'],
+    ['协议与认证', 'plug', '.field:has([name=primary], [name=protocols], [name=auth])'],
+    ['访问密钥', 'keyboard', '.field:has([name=keyMode], [name=apiKey], [name=keyEnv]), #known-keys'],
+    ['模型与客户端', 'cube', '.field:has([name=defaultModel]), #known-models, .supplier-options'],
+  ])
   const fields = form.elements
   $('#modal').addEventListener('close', () => form.reset(), { once: true })
   const extra = [...form.querySelectorAll('[name=protocols]')]
@@ -160,7 +167,7 @@ export async function supplierEditor(s = {}, preferred) {
       fields.primary.value = choices[0]
       for (const box of extra) box.checked = choices.slice(1).includes(box.value)
       openCode.value = ''
-      update()
+      fields.primary.dispatchEvent(new Event('change', { bubbles: true }))
       if (!address) fields.baseUrl.focus()
     }
   }
@@ -204,7 +211,7 @@ export function modelEditor(s, id) {
       else if (!id || Object.keys(next).length > 1) models.push(next)
       const preferred = data.has('default') ? next.id : id === s.defaultModel ? '' : s.defaultModel
       await saveModels(s, models, preferred)
-    }
+    }, 'editor model-editor-dialog'
   )
   const { reasoning, reasoningEffort } = form.elements
   reasoning.onchange = () => {
@@ -220,11 +227,11 @@ export function applySupplier(s) {
     '应用「' + s.name + '」',
     '<p class="hint">选择要切换的客户端或代理配置。只影响新会话，已开始的调用继续使用原设置。</p>' +
     `<fieldset class="apply-targets"><legend>设为客户端默认供应商</legend>
-      ${clients.map((p) => check('clients', p.name + ' · ' + routeLabel(s.clients[p.id]) + (p.defaultSupplierId === s.id ? ' · 已使用' : ''), false,
+      ${clients.map((p) => check('clients', p.name + '　' + routeLabel(s.clients[p.id]) + (p.defaultSupplierId === s.id ? '（已使用）' : ''), false,
         `value="${p.id}" ${p.defaultSupplierId === s.id ? 'disabled' : ''}`)).join('')}</fieldset>` +
     (profiles.length ? `<fieldset class="apply-targets"><legend>固定到代理配置</legend>
-      ${profiles.map((p) => check('profiles', p.name + ' · ' + byID(clients, p.value.provider).name +
-        (p.value.supplierId === s.id ? ' · 已使用' : ''), false, `value="${esc(p.id)}"`)).join('')}</fieldset>` +
+      ${profiles.map((p) => check('profiles', p.name + '　' + byID(clients, p.value.provider).name +
+        (p.value.supplierId === s.id ? '（已使用）' : ''), false, `value="${esc(p.id)}"`)).join('')}</fieldset>` +
       select('choice', '所选代理配置的主模型', option('keep', '保留原模型', 'keep') +
         option('auto', '跟随启动方案或供应商默认模型') +
         (s.catalog?.length ? option('pick', '统一指定模型') : '')) +
@@ -238,7 +245,7 @@ export function applySupplier(s) {
       $('#modal').close()
       changed()
       toast('已应用到 ' + targets.clients.length + ' 个客户端、' + targets.profiles.length + ' 份代理配置')
-    }
+    }, 'editor apply-editor'
   )
   form.onchange = () => {
     const { choice, model } = form.elements

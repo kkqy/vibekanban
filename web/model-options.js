@@ -39,7 +39,7 @@ export function modelSummary(provider, values) {
   return (fields[provider] || [])
     .filter(([key]) => values?.[key])
     .map(([key, label]) => label + ' ' + (key === 'investigatorModel' && values[key] === 'inherit' ? '跟随主模型' : values[key]))
-    .join(' · ')
+    .join('，')
 }
 
 // 代理、启动方案和供应商按客户端共用一组控件。占位提示只展示继承值。
@@ -51,7 +51,7 @@ export function modelFields(provider, value, title = '主模型', sharedList) {
     const saved = value.modelOptions?.[key]
     if (key === 'reasoningEffort') return effortField(saved, label, '跟随模型目录')
     const action = key === 'investigatorModel'
-      ? `<small>${button('follow-main-model', '跟随主模型', '', 'text-btn')} · 仅接入供应商时生效</small>`
+      ? `<small>${button('follow-main-model', '跟随主模型', '', 'text-btn')}　仅接入供应商时生效</small>`
       : ''
     return field(key, label, `<input value="${esc(saved)}" ${attrs} data-model-option placeholder="自动">${action}`, help)
   })

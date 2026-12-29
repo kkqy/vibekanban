@@ -140,7 +140,7 @@ func (p *Plan) AgentReply(n Node, raw string) (values Values, summary string, is
 			d.Code = "output_type"
 			d.NodeID = n.ID
 			d.PortID = f.ID
-			d.Message = f.Name + " · " + d.Message
+			d.Message = "输出「" + f.Name + "」" + d.Message
 			return out, "", d
 		}
 	}

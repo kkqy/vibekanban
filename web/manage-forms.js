@@ -15,7 +15,53 @@ import {
   toast,
   button,
 } from './ui.js'
-import { markdown } from './detail.js'
+import { icon } from './icons.js'
+
+// 分区移动现有控件，切换栏目时保留输入内容和各字段的联动。
+export function sectionEditor(form, groups, host = form.querySelector('.form-body')) {
+  const panels = document.createElement('div')
+  panels.className = 'editor-sections'
+  const parts = groups.map(([title, glyph, selector], i) => {
+    const node = document.createElement('section')
+    const roots = [...host.children].filter(el => el.matches(selector))
+    const number = String(i + 1).padStart(2, '0')
+    const mark = ['c', 'd'].includes(S.style) ? number : icon(glyph, 16)
+    node.className = 'editor-part stack'
+    node.tabIndex = -1
+    node.innerHTML = `<h3><span>${mark}</span>${title}</h3>`
+    node.append(...roots)
+    panels.append(node)
+    return node
+  })
+  host.prepend(panels)
+  host.querySelector('[autofocus]')?.focus()
+  if (!['b', 'd', 'e'].includes(S.style)) return
+
+  const menu = document.createElement('div')
+  menu.className = 'editor-menu'
+  const single = S.style !== 'e'
+  function show(current) {
+    for (const [i, part] of parts.entries()) {
+      part.hidden = single && part !== current
+      menu.children[i].setAttribute('aria-current', current === part ? 'location' : 'false')
+    }
+  }
+  for (const part of parts) {
+    const entry = document.createElement('button')
+    entry.type = 'button'
+    entry.innerHTML = part.querySelector('h3').innerHTML
+    entry.onclick = () => {
+      show(part)
+      part.focus({ preventScroll: true })
+      part.scrollIntoView({ block: 'nearest' })
+    }
+    menu.append(entry)
+  }
+  panels.prepend(menu)
+  show(parts[0])
+  // 浏览器校验隐藏分区中的必填项时，先定位第一处错误再交给原生提示。
+  form.addEventListener('invalid', () => show(panels.querySelector('.editor-part:has(:invalid)')), true)
+}
 
 export const transports = { http: 'Streamable HTTP', sse: 'SSE', stdio: '标准输入输出' }
 const pairs = (values) =>
@@ -44,7 +90,7 @@ function serverInputs(server = {}) {
       '连接方式',
       Object.entries(transports)
         .map(([value, name]) =>
-          option(value, value === 'stdio' ? '本地命令 · stdio' : name, server.transport)
+          option(value, value === 'stdio' ? '本地命令（stdio）' : name, server.transport)
         )
         .join('')
     ) +
@@ -119,6 +165,11 @@ export function extensionEditor(kind, item) {
     },
     'editor management-editor'
   )
+  sectionEditor(form, [
+    ['基本信息', mcp ? 'plug' : 'skill', '.field:has([name=name], [name=description])'],
+    [mcp ? '连接配置' : '技能指令', mcp ? 'network' : 'file', '.field:has([name=transport], [name=content]), fieldset, small'],
+    ['默认启用', 'terminal', '.field:has(.enabled-clients)'],
+  ])
   const help = form.querySelector('.enabled-help')
   help.textContent = '不勾选时，仍可在代理配置中单独选择。'
   if (!mcp) return
@@ -138,11 +189,12 @@ export function extensionEditor(kind, item) {
 }
 
 export async function skillPreview(id) {
+  const { markdown } = await import('./detail.js')
   const item = await request('extensions/' + encodeURIComponent(id))
   showModal(
     esc(item.name),
     `<div class="modal-body stack"><p>${esc(item.description)}</p>${markdown(item.content)}
-    ${item.dir ? `<small>资源目录 · ${esc(item.dir)}</small>` : ''}</div>
+    ${item.dir ? `<small>资源目录　${esc(item.dir)}</small>` : ''}</div>
     <footer>${button('export-skill', '下载 SKILL.md', 'download')}${button('extension-edit', '编辑', 'edit', 'btn primary', `data-ext="${esc(id)}"`)}</footer>`,
     'editor'
   )

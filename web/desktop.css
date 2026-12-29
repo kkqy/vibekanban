@@ -1,0 +1,287 @@
+/* 项目、功能和工作区占用同一个桌面网格，切换布局时保留正在编辑的内容。 */
+html:has(#app-shell) {scrollbar-gutter:auto;background:var(--bg)}
+#app-shell {
+  display:grid;
+  height:100dvh;
+  min-height:440px;
+  grid-template:"side main" minmax(0,1fr) / 205px minmax(0,1fr);
+  background:var(--bg);
+}
+#app-navigation {display:contents}
+.app-work {grid-area:main;min-width:0;min-height:0;overflow:auto}
+#app-shell:has(.workspace.fullscreen) {grid-template:"main" 100% / 100%;--chrome-h:0px}
+#app-shell:has(.workspace.fullscreen) #app-navigation {display:none}
+.app-work:has(main.studio) {display:flex;flex-direction:column}
+.app-work,.app-sidebar,.project-tree,.recent-pages,.file-tree,.file-body,.modal-body {
+  scrollbar-width:thin;
+  scrollbar-color:color-mix(in srgb,var(--muted) 38%,transparent) transparent;
+}
+.nav-item,.side-brand,.project-head,.project-strip,.project-tabs,.workspace-id,.nav-utils,.nav-capacity,.function-bar,.all-projects,.current-project,.quick-open,.feature-link,.open-workspace,.console-status,.console-status>*,.run-context {
+  display:flex;align-items:center;gap:8px;min-width:0
+}
+#app-navigation nav {margin:0;order:initial;gap:3px;min-width:0;flex:none}
+#app-navigation .brand {font:740 17px/1 var(--sans);letter-spacing:-.044em;gap:9px;flex:none}
+#app-navigation .brand img {width:28px;height:28px}
+#app-navigation .brand:hover {color:var(--primary)}
+#app-navigation .nav-item,.all-projects {
+  position:relative;
+  justify-content:flex-start;
+  flex:none;
+  padding:9px 11px;
+  gap:8px;
+  border-radius:var(--control-radius);
+  color:var(--muted);
+  font-size:14px;
+  font-weight:520;
+  white-space:nowrap;
+  line-height:1.45;
+}
+#app-navigation .nav-item:hover,.workspace-id:hover,.all-projects:hover,.nav-capacity:hover,.current-project:hover,.feature-link:hover {
+  background:var(--soft);
+  color:var(--primary);
+}
+#app-navigation [aria-current=page],.workspace-id[aria-pressed=true] {background:var(--mint);color:var(--primary);font-weight:650}
+.pending-count {
+  margin-left:auto;
+  min-width:19px;
+  padding:1px 5px;
+  text-align:center;
+  font-size:12px;
+  line-height:1.45;
+  font-weight:680;
+  border-radius:6px;
+  background:var(--mint);
+  color:var(--primary);
+}
+#app-navigation [aria-current] .pending-count {background:var(--paper)}
+.project-mark {
+  display:inline-grid;place-items:center;flex:none;width:25px;height:25px;
+  border-radius:7px;background:var(--mint);color:var(--primary);font-size:13px;font-weight:700;
+}
+.project-mark[data-color="1"] {background:#e5f4ec;color:#22634b}
+.project-mark[data-color="2"] {background:#faeede;color:#8a4d14}
+.project-mark[data-color="3"] {background:#eae5ff;color:#5c439b}
+.workspace-id {gap:9px;padding:7px 8px;border-radius:7px;color:var(--muted);text-align:left}
+.workspace-id strong,.current-project strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:14px}
+.workspace-id[aria-pressed=true] .project-mark {background:var(--solid);color:var(--on-solid)}
+.all-projects {font-size:13px;gap:6px;padding:7px}
+.app-sidebar {
+  grid-area:side;
+  min-width:0;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  border-right:1px solid var(--line);
+  background:var(--paper);
+  padding:15px 12px 10px;
+  overflow:auto;
+}
+.side-brand,.project-head {justify-content:space-between;gap:5px;flex:none}
+.side-brand {margin:0 2px 10px 5px}
+.side-brand .icon-btn {width:26px;height:28px}
+.project-head {padding-block:9px 6px}
+.app-sidebar .project-tree {display:flex;flex:none;flex-direction:column;gap:4px;padding-bottom:15px}
+.app-sidebar .workspace-id {width:100%}
+.app-sidebar nav {flex-direction:column;align-items:stretch}
+#app-navigation .app-sidebar .nav-item {width:100%;padding:8px 10px;font-size:13px;gap:9px}
+.side-bottom {border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+.project-tree .project-links {border-left:1px solid var(--line);padding-left:8px}
+#app-navigation .project-tree .project-links {margin:2px 0 5px 19px;gap:2px}
+.nav-utils {margin-left:auto;gap:4px;flex:none}
+.nav-utils .icon-btn {width:30px;height:32px}
+.nav-capacity {font-size:12px;gap:5px;color:var(--muted);padding:7px;border-radius:6px;white-space:nowrap}
+.nav-capacity b {font:550 12px/1.55 var(--mono)}
+.nav-capacity svg {color:var(--primary)}
+.status-dot {width:6px;height:6px;border-radius:50%;background:var(--gold)}
+.status-dot.online {background:#26a974}
+.side-bottom .nav-utils {justify-content:space-between;margin-top:8px;gap:0}
+.side-bottom .nav-capacity {padding-inline:5px}
+.side-bottom .nav-utils:has(#logout) .nav-capacity>span:not(.status-dot) {display:none}
+.side-bottom .nav-capacity .status-dot.online {display:none}
+.project-strip,.function-bar {
+  min-width:0;
+  background:var(--paper);
+  padding:0 var(--gutter);
+  border-bottom:1px solid var(--line);
+}
+.project-strip {grid-area:top;gap:18px}
+.function-bar {grid-area:bar;gap:10px}
+.function-bar .system-links {margin-left:auto!important}
+.project-tabs {gap:4px}
+.project-tabs .workspace-id {max-width:clamp(130px,15vw,235px)}
+.project-tabs .all-projects {flex:none}
+.app-sidebar .all-projects {flex:0 1 auto}
+
+/* 侧栏工作台 */
+[data-style=a] .project-tree .workspace-id[aria-pressed=true] {background:var(--soft);color:var(--ink)}
+#app-shell.compact-sidebar {grid-template-columns:61px minmax(0,1fr)}
+.compact-sidebar .app-sidebar {padding-inline:7px}
+.compact-sidebar :is(.brand,.project-head .icon-btn,.nav-item span,.nav-item b,.workspace-id strong,.all-projects span,.nav-capacity b,.nav-capacity span,.nav-utils .icon-btn:not(#theme)) {display:none}
+.compact-sidebar #app-navigation :is(.project-head,.side-brand,.all-projects,.workspace-id,.nav-item,.nav-utils) {justify-content:center;margin-inline:0}
+.compact-sidebar #app-navigation .project-links {margin-left:0;border:0;padding:0}
+.compact-sidebar #app-navigation .nav-item {padding:8px}
+.compact-sidebar #app-navigation .nav-utils {flex-direction:column}
+.compact-sidebar .side-brand {margin-bottom:0}
+.compact-sidebar #app-navigation .project-head {padding-top:4px}
+
+/* 开发控制台 */
+[data-style=b] #app-shell {
+  grid-template:"top top" 48px "side recent" 36px "side main" minmax(0,1fr) "status status" 28px / 65px minmax(0,1fr);
+  font-size:13px;
+}
+[data-style=b] #app-navigation .brand {font-size:15px}
+[data-style=b] .project-strip {gap:14px}
+[data-style=b] .project-tabs {padding-left:11px;border-left:1px solid var(--line);gap:3px}
+[data-style=b] .project-tabs strong {font-size:13px}
+[data-style=b] .project-tabs .workspace-id {padding:6px 10px;gap:6px;border-radius:5px}
+[data-style=b] .project-tabs .project-mark,[data-style=b] .all-projects span {display:none}
+[data-style=b] .project-tabs .workspace-id::before {content:'';width:7px;height:7px;flex:none;border-radius:1px;background:currentColor;opacity:.65}
+[data-style=b] .app-sidebar {padding:6px 0}
+[data-style=b] #app-navigation .app-sidebar .nav-item {flex-direction:column;gap:4px;padding:8px 0;border-radius:0;border-left:2px solid transparent;font-size:12px}
+[data-style=b] #app-navigation .app-sidebar .nav-item[aria-current] {border-left-color:var(--primary)}
+[data-style=b] #app-navigation .system-links {margin-top:auto;border-top:1px solid var(--line);padding-top:5px}
+[data-style=b] .pending-count {position:absolute;right:5px;top:3px;min-width:14px;font-size:10px;padding:0 3px}
+.quick-open {
+  margin-left:auto;
+  flex:0 1 310px;
+  width:23vw;
+  min-width:130px;
+  border:1px solid var(--line);border-radius:5px;
+  color:var(--muted);background:var(--bg);padding:5px 8px;
+}
+.quick-open:hover {border-color:var(--primary)}
+.quick-open kbd {margin-left:auto;font-size:11px;padding:0 5px}
+#app-navigation .recent-pages {grid-area:recent;align-items:stretch;gap:0;background:var(--paper);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:thin}
+#app-navigation .recent-pages .nav-item {font-size:12px;padding:6px 16px;border-radius:0;gap:8px;border-right:1px solid var(--line)}
+#app-navigation .recent-pages .nav-item[aria-current] {background:var(--bg);box-shadow:inset 0 2px var(--primary)}
+#app-navigation .recent-pages svg {width:14px}
+.console-status {grid-area:status;gap:19px;background:var(--mint);color:var(--primary);font-size:12px;padding:0 15px}
+.console-status>span:first-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono)}
+.console-status>span:nth-child(2),.console-monitor {flex:none}
+.console-monitor {margin-left:auto}
+
+/* 横向清单、项目页签和双栏收件箱 */
+[data-style=c] #app-shell {grid-template:"top" 55px "bar" 44px "main" minmax(0,1fr) / minmax(0,1fr)}
+[data-style=c] :is(.project-strip,.function-bar) {margin-inline:var(--gutter);padding:0;background:var(--bg)}
+[data-style=c] .project-strip {border-bottom-color:var(--ink)}
+[data-style=c] .current-project {border-left:1px solid var(--line);padding:3px 0 3px 16px}
+.current-project strong {font:700 18px var(--serif);max-width:20vw}
+[data-style=c] #app-navigation :is(.brand,.nav-item) {font-family:var(--serif)}
+[data-style=c] .project-tabs .project-mark,[data-style=c] .function-bar svg {display:none}
+[data-style=c] #app-navigation .nav-item {align-self:stretch;border-radius:0;padding:0 3px}
+[data-style=c] #app-navigation .project-links,[data-style=c] #app-navigation .system-links {height:100%;gap:20px}
+[data-style=c] #app-navigation .nav-item[aria-current] {box-shadow:inset 0 -2px var(--primary);background:none}
+[data-style=d] #app-shell {grid-template:"top" 54px "bar" 44px "main" minmax(0,1fr) / minmax(0,1fr)}
+[data-style=d] .project-strip {padding-top:7px;align-items:stretch;border:0;background:var(--soft)}
+[data-style=d] .project-tabs .workspace-id {padding:9px 14px;border-radius:10px 10px 0 0}
+[data-style=d] .project-tabs .workspace-id[aria-pressed=true] {background:var(--paper)}
+[data-style=d] #app-navigation .nav-item {padding-block:7px}
+[data-style=e] #app-shell {grid-template:"side bar" 58px "side main" minmax(0,1fr) / 178px minmax(0,1fr)}
+[data-style=e] .app-sidebar {padding-top:18px}
+[data-style=e] .side-brand {margin-bottom:15px}
+[data-style=e] .project-head {border-top:1px solid var(--line)}
+[data-style=e] .app-sidebar .workspace-id {padding:9px;border-radius:9px}
+[data-style=e] #app-navigation .nav-item[aria-current] {color:var(--on-solid);background:var(--solid)}
+
+@media (max-width:1230px) {
+  [data-style=e] #app-shell {grid-template-columns:158px minmax(0,1fr)}
+  [data-style=e] .app-sidebar {padding-inline:9px}
+  [data-style=e] .side-brand {margin-inline:2px}
+  :is([data-style=e],[data-style=d]) #app-navigation .function-bar .nav-item {padding-inline:8px}
+  [data-style=d] .function-bar .system-links svg,.function-bar .nav-capacity>span:not(.status-dot) {display:none}
+  .project-tabs .workspace-id {max-width:124px}
+  [data-style=b] .project-strip {gap:9px}
+}
+@media (max-width:1100px) {
+  #app-navigation .function-bar .nav-item {font-size:13px}
+  [data-style=e] .nav-capacity .status-dot.online {display:none}
+  [data-style=b] .project-tabs .workspace-id {max-width:99px}
+  [data-style=b] .nav-utils .nav-capacity span:not(.status-dot) {display:none}
+  [data-style=d] .project-tabs .workspace-id {padding-inline:10px}
+}
+
+/* 工作区和操作控件 */
+.panel,dialog {border-radius:var(--radius)}
+.panel {padding:clamp(16px,1.42vw,23px)}
+.btn,.icon-btn,.text-btn,input:not([type=checkbox],[type=radio]),select,textarea,.search {border-radius:var(--control-radius)}
+.run-context {gap:8px 14px;flex-wrap:wrap}
+.run-context time {color:inherit}
+.welcome {background:var(--mint);border-color:var(--line);border-radius:var(--radius)}
+.welcome h2 {color:var(--ink)}
+.welcome p {color:var(--second)}
+[data-style=b] h1 {font-size:20px}
+[data-style=b] h2 {font-size:16px}
+[data-style=b] .btn {min-height:32px;font-size:13px}
+[data-style=b] .btn.compact {min-height:28px;font-size:12px}
+[data-style=b] .panel {padding:15px}
+[data-style=c] :is(h1,h2) {font-family:var(--serif);font-weight:730;letter-spacing:.012em}
+[data-style=c] .page-title {border-bottom:2px solid var(--ink);padding-bottom:12px}
+[data-style=c] .panel {box-shadow:none}
+[data-style=e] h1 {font-size:27px;font-weight:740}
+.project-finder .search {width:min(100%,380px)}
+.project-tiles {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr));gap:16px;margin-top:16px}
+.project-tile {min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:15px}
+.project-tile code {display:block;overflow-wrap:anywhere;border:none;background:none;padding:0}
+.project-tile .actions {margin-top:auto;gap:8px}
+.open-workspace strong {font-size:16px;overflow-wrap:anywhere;text-align:left}
+.open-workspace>:last-child {margin-left:auto;flex:none;color:var(--primary)}
+.open-workspace:hover strong {color:var(--primary)}
+.no-projects {padding-top:18px}
+.feature-finder {display:grid;gap:14px}
+.feature-link {padding:10px 12px;border-radius:var(--control-radius)}
+[data-style=c] .project-tiles {grid-template-columns:1fr;gap:0}
+[data-style=c] .project-tile {display:grid;grid-template-columns:minmax(150px,1fr) 1.4fr 1fr minmax(270px,auto);align-items:center;border-width:1px 0 0;background:none}
+[data-style=c] .project-tile .actions {grid-column:4;margin:0;justify-content:end}
+[data-style=b] .project-tiles {gap:8px}
+[data-style=e] .project-tiles {grid-template-columns:repeat(2,minmax(0,1fr))}
+
+/* 小型选项组与常规控件同宽，长名称可换行。 */
+select.choice-source,.choice-source + .direct-choices + svg {display:none}
+.direct-choices {
+  display:flex;align-items:stretch;flex-wrap:wrap;gap:5px;
+  min-width:0;max-width:100%;
+}
+.direct-choices button {
+  display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-width:0;max-width:100%;
+  border-radius:var(--control-radius);border:1px solid var(--edge);
+  background:var(--paper);color:var(--second);font-weight:520;font-size:13px;
+  min-height:34px;padding:6px 10px;line-height:1.45;white-space:normal;overflow-wrap:anywhere;
+}
+.direct-choices button:not(:disabled):hover {background:var(--soft);border-color:var(--primary);color:var(--primary)}
+.direct-choices button[aria-pressed=true] {border-color:var(--primary);background:var(--mint);color:var(--primary);font-weight:650}
+.direct-choices button:disabled {cursor:default}
+.direct-choices[aria-invalid=true] {outline:1px solid var(--red);outline-offset:2px}
+.direct-choices[aria-invalid=true]::after {content:"请选择一项";color:var(--red);font-size:12px;flex-basis:100%}
+[data-style=b] .direct-choices {gap:3px}
+[data-style=b] .direct-choices button {padding:4px 8px;min-height:30px;font-size:12px}
+[data-style=c] .direct-choices button {border-width:0 0 2px;background:none;border-radius:0}
+[data-style=d] .direct-choices button {border-radius:18px}
+[data-style=e] .direct-choices button[aria-pressed=true] {background:var(--solid);border-color:var(--solid);color:var(--on-solid)}
+label:has(>.choice-source) {cursor:default}
+.select-wrap:has(>.choice-source) {border:none;background:none;overflow:visible}
+.select-wrap:has(>.choice-source)>svg {display:none}
+@media (max-width:990px) {
+  /* 桌面分屏仍保留项目和功能两级导航，优先收紧装饰与间距。 */
+  :root {--gutter:12px}
+  #app-shell {min-width:760px;grid-template-columns:166px minmax(0,1fr)}
+  #app-navigation .side-brand .brand {font-size:14px;gap:6px}
+  .app-sidebar {padding-inline:8px}
+  .side-brand {margin-inline:0}
+  #app-navigation .project-tree .project-links {margin-left:12px}
+  #app-navigation .function-bar :is(.project-links,.system-links) {gap:4px}
+  #app-navigation .function-bar nav .nav-item {padding-inline:7px}
+  #app-navigation .function-bar .nav-item svg,.nav-capacity span:not(.status-dot) {display:none}
+  .project-strip {gap:10px}
+  .project-tabs .all-projects span {display:none}
+  .nav-utils {gap:0}
+  [data-style=b] .quick-open {min-width:96px;max-width:150px}
+  [data-style=b] .quick-open kbd {display:none}
+  .app-work main.frame:not(.studio) {padding-block:var(--gutter);min-height:100%}
+}
+@media (max-width:880px) {
+  #app-navigation .project-strip .brand b {display:none}
+  #app-navigation .project-strip .brand img {width:25px;height:25px}
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {transition-duration:0s!important;animation-duration:0s!important}
+}

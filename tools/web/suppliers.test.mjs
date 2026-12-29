@@ -12,11 +12,11 @@ test('原生优先，转接方向由客户端指向供应商主要协议', () =>
   const codex = { id: 'codex', protocols: ['responses'] }
   const direct = clientRoute(codex, ['openai', 'responses'])
   assert.deepEqual(direct, { protocol: 'responses' })
-  assert.equal(routeLabel(direct), '原生直连 · Responses')
+  assert.equal(routeLabel(direct), '原生直连 Responses')
   const relay = clientRoute(codex, ['anthropic', 'gemini'])
-  assert.equal(routeLabel(relay), '按次转接 · Responses → Messages')
+  assert.equal(routeLabel(relay), '按次转接 Responses → Messages')
   state.suppliers = [{ id: 'gateway', name: '网关', clients: { codex: relay } }]
-  assert.match(supplierOptions('codex'), /网关 · 按次转接/)
+  assert.match(supplierOptions('codex'), /网关（按次转接）/)
   const value = { provider: 'codex', supplierId: 'gateway' }
   assert.equal(agentSelection(value).needsModel, true)
   assert.equal(agentSelection({ ...value, model: 'model' }).needsModel, false)
@@ -95,4 +95,27 @@ test('蓝图主模型候选沿用代理引脚绑定，未知连线不误用项�
   assert.equal(callAgent(s, 'call').model, 'other')
   source.kind = 'session.agent'
   assert.equal(callAgent(s, 'call'), null)
+})
+
+test('并排查看供应商时，设置默认模型只更新操作所在栏', async (t) => {
+  const { supplierActions } = await import('../../web/suppliers.js')
+  state.id = 'first'
+  state.suppliers = [
+    { id: 'first', defaultModel: 'code' },
+    { id: 'second', models: [{ id: 'code', contextWindow: 8000 }] },
+  ]
+  const button = { closest: () => ({ dataset: { sourceId: 'second' } }) }
+  const modal = { close() {} }
+  globalThis.window = new EventTarget()
+  globalThis.document = {
+    querySelector: key => ({ '#modal': modal, '#toast': { setAttribute() {} } })[key],
+    body: { append() {} },
+  }
+  t.mock.method(globalThis, 'setTimeout', () => 0)
+  const send = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }))
+  await supplierActions['model-default']({ model: 'code' }, button)
+  const [url, { method, body }] = send.mock.calls[0].arguments
+  assert.equal(url, '/api/v1/suppliers/second/models')
+  assert.equal(method, 'PUT')
+  assert.deepEqual(JSON.parse(body), { models: state.suppliers[1].models, defaultModel: 'code' })
 })

@@ -11,7 +11,7 @@ import (
 // 跨版本重试使用禁用监听的历史副本，不改变当前图的事件入口或实时变量。
 func historicalCopy(tx *sql.Tx, failed Run, rev Revision) (string, error) {
 	id := uid()
-	name := fmt.Sprintf("%s · 历史 v%d 重试", rev.Blueprint.Name, rev.Version)
+	name := fmt.Sprintf("%s（重试历史版本 v%d）", rev.Blueprint.Name, rev.Version)
 	if _, err := tx.Exec("INSERT INTO blueprints VALUES(?,?,?,0,?,?)", id, failed.ProjectID, name, rev.Version, rev.Version); err != nil {
 		return "", err
 	}

@@ -282,7 +282,14 @@ func (b *Board) insertProject(tx *sql.Tx, p Project) (Project, error) {
 			err := tx.QueryRow("SELECT id FROM agent_profiles WHERE value_json=? ORDER BY updated_at LIMIT 1", encode(settings)).Scan(&p.DefaultProfileID)
 			if errors.Is(err, sql.ErrNoRows) {
 				p.DefaultProfileID = uid()
-				_, err = tx.Exec("INSERT INTO agent_profiles VALUES(?,?,?,?)", p.DefaultProfileID, "默认 · "+provider, encode(settings), ts)
+				name := provider
+				for _, client := range b.runner.Agents() {
+					if client.ID == provider && client.Name != "" {
+						name = client.Name
+						break
+					}
+				}
+				_, err = tx.Exec("INSERT INTO agent_profiles VALUES(?,?,?,?)", p.DefaultProfileID, name+" 默认配置", encode(settings), ts)
 			}
 			if err != nil {
 				return p, err

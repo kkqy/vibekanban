@@ -71,7 +71,7 @@ export function palette(s, bound) {
         for (const o of S.catalog.operations)
           add(
             { operationId: o.id },
-            kind === 'event.operation' ? o.name : '触发' + (o.target === 'task' ? '任务' : '项目') + '操作 · ' + o.name
+            kind === 'event.operation' ? o.name : '触发' + (o.target === 'task' ? '任务' : '项目') + '操作 ' + o.name
           )
         continue
       case 'event.task':
@@ -187,7 +187,7 @@ function library(list, open) {
   for (const [i, o] of list.entries()) {
     if (!groups.has(o.group)) groups.set(o.group, { style: o.style, buttons: [] })
     groups.get(o.group).buttons.push(`<button type="button" draggable="true" class="palette-item" data-index="${i}" title="${esc(o.name)}">
- <span class="palette-symbol bp-${o.style}">${nodeIcon(o.kind)}</span><span>${esc(o.name)}${o.join ? `<small>${esc(o.join.name)}${o.join.type ? ' · ' + esc(typeName(o.join.type)) : ''}</small>` : ''}</span></button>`)
+ <span class="palette-symbol bp-${o.style}">${nodeIcon(o.kind)}</span><span>${esc(o.name)}${o.join ? `<small>${esc(o.join.name)}${o.join.type ? ' ' + esc(typeName(o.join.type)) : ''}</small>` : ''}</span></button>`)
   }
   return (
     [...groups]
@@ -282,7 +282,7 @@ export async function showPicker(s, pos, tail, variableId) {
   popup.id = 'node-picker'
   const rect = holder.getBoundingClientRect()
   popup.innerHTML =
-    `<div class="row spread"><b>${tail ? '接到 · ' + esc(tail.pin.name) : '添加节点'}</b>${iconButton('close-picker', '关闭节点菜单', 'close')}</div>` +
+    `<div class="row spread"><b>${tail ? '接到 ' + esc(tail.pin.name) : '添加节点'}</b>${iconButton('close-picker', '关闭节点菜单', 'close')}</div>` +
     search +
     '<div class="pick-list"><small>正在加载…</small></div>'
   holder.append(popup)
@@ -364,7 +364,7 @@ export function variableList(s) {
             const scope = v.scope === 'run' ? '本次执行' : v.scope === 'branch' ? '当前分支' : '蓝图共享'
             const id = `data-id="${esc(v.id)}"`
             return `<section class="var-row" data-var="${esc(v.id)}" draggable="${!s.readonly}">
- <div class="row spread"><b>${esc(v.name)}</b><small>${scope} · ${esc(typeName(v.type, s.catalog))}</small></div>
+ <div class="row spread"><b>${esc(v.name)}</b><small>${scope} ${esc(typeName(v.type, s.catalog))}</small></div>
  <p>${esc(summary(v.type, val, s.catalog))}</p>
  <div class="row wrap">
  ${active ? (s.readonly ? '<small>当前共享值</small>' : button('variable-live', '当前值', '', 'text-btn', id)) : values && v.id in values ? '<small>当前值</small>' : '<small>初始值</small>'}

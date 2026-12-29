@@ -54,15 +54,15 @@ export function summary(type, value, catalog = S.catalog) {
   if (value == null) return '未提供'
   if (value?.resolve === 'projectAgent') return '跟随项目'
   if (value?.resolve === 'profile')
-    return '固定配置 · ' + (byID(S.profiles, value.profileId)?.name || '已移除')
+    return '固定配置 ' + (byID(S.profiles, value.profileId)?.name || '已移除')
   if (Array.isArray(value)) return value.length + ' 项'
   if (type === 'bool') return value ? '真' : '假'
   if (type === 'task') return value.title || '任务 #' + value.taskId
-  if (type === 'agent') return [providerName(value.provider), value.model].filter(Boolean).join(' · ')
-  if (type === 'session') return '会话 · ' + value.id.slice(0, 8)
+  if (type === 'agent') return [providerName(value.provider), value.model].filter(Boolean).join(' ')
+  if (type === 'session') return '会话 ' + value.id.slice(0, 8)
   if (type?.startsWith('enum:'))
     return definition(type, catalog)?.members.find((m) => m.value === value)?.name ?? String(value)
-  if (typeof value === 'object') return value.title || Object.values(value).map(String).join(' · ')
+  if (typeof value === 'object') return value.title || Object.values(value).map(String).join('，')
   return value === '' ? '空文本' : String(value)
 }
 
@@ -85,7 +85,7 @@ export function extensionChoices(kind, ids = []) {
   for (const id of ids.filter((id) => !byID(choices, id))) {
     wrap.insertAdjacentHTML(
       'beforeend',
-      `<label class="choice row"><input type="checkbox" name="${kind}" checked value="${esc(id)}">${esc(id)} · 已移除</label>`
+      `<label class="choice row"><input type="checkbox" name="${kind}" checked value="${esc(id)}">${esc(id)}（已移除）</label>`
     )
   }
   if (!wrap.childElementCount) wrap.innerHTML = '<small>暂无可选项，可在代理中心创建或导入。</small>'
@@ -102,7 +102,7 @@ export function profileOptions(selected, fixed = false) {
     .map((p) =>
       option(
         p.id,
-        (fixed ? '固定配置 · ' : '') + p.name + (p.value.provider === 'api' ? ' · 需更换代理' : ''),
+        (fixed ? '固定配置 ' : '') + p.name + (p.value.provider === 'api' ? '（需更换代理）' : ''),
         selected
       )
     )
@@ -112,7 +112,7 @@ export function profileOptions(selected, fixed = false) {
 export function providerCapabilities(provider) {
   if (!provider) return '<small>代理由运行时的输入决定，实际接入可在步骤详情中查看。</small>'
   const supported = (flag) => (flag ? '支持' : '不支持')
-  return `<details class="provider-capabilities"><summary>${esc(provider.name)} · 接入能力</summary>
+  return `<details class="provider-capabilities"><summary>${esc(provider.name)} 的接入能力</summary>
  <dl><dt>模型选择</dt><dd>${provider.customModel ? '可填写模型名' : '仅默认模型'}</dd>
  <dt>上下文</dt><dd>客户端自行管理与压缩</dd>
  <dt>会话续接</dt><dd>${provider.sessions ? '支持显式续接' : '此接入暂不支持续接'}</dd>
@@ -185,13 +185,13 @@ export function modelSuggestions() {
       if (effort) {
         const source = selection.launch?.modelOptions?.reasoningEffort ? '启动方案'
           : modelOptions.reasoningEffort ? '供应商' : m?.reasoningEffort ? '模型目录' : '客户端'
-        effort.options[0].textContent = '跟随' + source + (inherited ? ' · ' + effortLabel(inherited) : '')
+        effort.options[0].textContent = '跟随' + source + (inherited ? ' ' + effortLabel(inherited) : '')
       } else if (client?.id === 'codex' && inherited) details.push('推理强度 ' + effortLabel(inherited))
       if (m?.reasoning) details.push('支持推理')
       if (client?.id === 'gemini' && !supplier) details.push('当前调查模型由 Gemini CLI 原生设置管理')
       if (client?.id === 'opencode') details.push(supplier ? '直接填写供应商模型 ID' : '原生模型使用 provider/model 格式')
       info.hidden = !details.length
-      info.textContent = details.join(' · ')
+      info.textContent = details.join('，')
     }
     field.oninput()
   }
@@ -200,8 +200,8 @@ export function modelSuggestions() {
 export const supplierOptions = (client, selected) =>
   S.suppliers
     .filter((s) => s.clients[client])
-    .map((s) => option(s.id, s.name + (s.clients[client].clientProtocol ? ' · 按次转接' : '') +
-      (s.missingKey ? ' · 缺少密钥' : ''), selected))
+    .map((s) => option(s.id, s.name + (s.clients[client].clientProtocol ? '（按次转接）' : '') +
+      (s.missingKey ? '（缺少密钥）' : ''), selected))
     .join('')
 
 export function agentFields(initial = {}, managed = false) {
@@ -214,7 +214,7 @@ export function agentFields(initial = {}, managed = false) {
       'provider',
       '外部代理',
       (retired ? option('', '请选择外部代理', '', true) : '') +
-        S.providers.map((p) => option(p.id, p.name + (p.available ? '' : ' · 未配置'), provider)).join(''),
+        S.providers.map((p) => option(p.id, p.name + (p.available ? '' : '（未配置）'), provider)).join(''),
       'required'
     ) +
     (managed ? '<div class="profile-links two-col"></div><small class="profile-note" hidden></small>' : '') +
@@ -230,7 +230,7 @@ export function agentFields(initial = {}, managed = false) {
   const choices = {}
   for (const [key, name] of [
     ['mcp', 'MCP 服务'],
-    ['skill', 'Skills'],
+    ['skill', '技能'],
   ]) {
     const group = box('field')
     group.innerHTML = `<b>${name}</b>`
@@ -291,11 +291,11 @@ export function agentFields(initial = {}, managed = false) {
     if (managed) {
       const defaults = agentSelection({ provider: sel.value })
       const supplier =
-        option('', '跟随默认 · ' + (defaults.supplier?.name || '原生配置'), saved.supplierId) +
+        option('', '跟随默认配置 ' + (defaults.supplier?.name || '原生配置'), saved.supplierId) +
         option('native', '固定使用原生配置', saved.supplierId) +
         supplierOptions(sel.value, saved.supplierId)
       const launch =
-        option('', '跟随默认 · ' + (defaults.launch?.name || '自动查找'), saved.launchId) +
+        option('', '跟随默认配置 ' + (defaults.launch?.name || '自动查找'), saved.launchId) +
         option('native', '固定自动查找', saved.launchId) +
         (a?.launches.items || []).map((it) => option(it.id, it.name, saved.launchId)).join('')
       el.querySelector('.profile-links').innerHTML =
@@ -375,7 +375,7 @@ export function valueEditor(type, initial, label, opts = {}) {
         holder.querySelector('button').onclick = () => {
           initial = structuredClone(profile.value)
           sel.value = 'custom'
-          update()
+          sel.dispatchEvent(new Event('change', { bubbles: true }))
         }
       }
     }
@@ -397,7 +397,7 @@ export function valueEditor(type, initial, label, opts = {}) {
       name,
       label,
       option('', '请选择任务', target) +
-        tasks.map((t) => option(t.id, '#' + t.id + ' · ' + t.title, target)).join(''),
+        tasks.map((t) => option(t.id, '#' + t.id + ' ' + t.title, target)).join(''),
       'required'
     )
     el.read = () => {

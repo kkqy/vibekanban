@@ -1,3 +1,4 @@
+import { sectionEditor } from './manage-forms.js'
 import { projectSetup } from './project-setup.js'
 import { icon } from './icons.js'
 import {
@@ -28,17 +29,11 @@ import { agentFields, agentSelection, launchOptions, modelSuggestions, profileOp
 import { modelFields, readModelFields } from './model-options.js'
 
 function commandEditor(host, commands) {
-  const presets = [
-    ['自定义', '', ''],
-    ['Go · 测试', 'go', 'test\n./...'],
-    ['Go · 构建', 'go', 'build\n./...'],
-    ['Go · 格式化', 'go', 'fmt\n./...'],
-    ['Go · 静态检查', 'go', 'vet\n./...'],
-    ['npm · 测试', 'npm', 'test'],
-    ['npm · 构建', 'npm', 'run\nbuild'],
-    ['npm · 格式化', 'npm', 'run\nformat'],
-    ['npm · 静态检查', 'npm', 'run\nlint'],
-  ]
+  const presets = {
+    Go: ['test\n./...', 'build\n./...', 'fmt\n./...', 'vet\n./...'],
+    npm: ['test', 'run\nbuild', 'run\nformat', 'run\nlint'],
+  }
+  const purposes = ['测试', '构建', '格式化', '静态检查']
   host.innerHTML =
     '<div class="row spread"><b>项目命令</b>' +
     button('add-command', '添加命令', 'plus', 'text-btn') +
@@ -52,7 +47,9 @@ function commandEditor(host, commands) {
     row.dataset.id = cmd?.id || uid()
     row.innerHTML = `<summary>${icon('terminal', 16)}<span>${esc(cmd?.name || '新命令')}</span>${icon('down', 14)}</summary>
       <div class="stack command-fields">
-        <div class="two-col">${select('preset', '从预设填写', presets.map(([name], i) => option(i, name)).join(''))}${input('cmdName', '命令名称', cmd?.name, 'required placeholder="如，单元测试"')}</div>
+        ${select('tool', '工具', ['自定义', ...Object.keys(presets)].map(name => option(name, name)).join(''))}
+        ${select('purpose', '预设用途', purposes.map((name, i) => option(i, name)).join(''))}
+        ${input('cmdName', '命令名称', cmd?.name, 'required placeholder="如，单元测试"')}
         <div class="two-col">${input('program', '可执行程序', cmd?.program, 'required placeholder="如，go" spellcheck="false"')}${input('directory', '工作目录', cmd?.directory, 'placeholder="项目根目录" spellcheck="false"')}</div>
         ${area('args', '参数', (cmd?.args || []).join('\n'), 'rows="3" placeholder="每行填写一个参数" spellcheck="false"')}
         <div class="two-col">${input('timeout', '超时秒数', cmd?.timeout || '', 'type="number" min="0" step="1" placeholder="跟随全局时限"')}
@@ -63,15 +60,19 @@ function commandEditor(host, commands) {
     title.oninput = () => {
       row.querySelector('summary span').textContent = title.value.trim() || '新命令'
     }
-    get('preset').onchange = () => {
-      const [name, program, args] = presets[Number(get('preset').value)]
-      if (!program) return
-      title.value = name
+    const tool = get('tool')
+    const purpose = get('purpose')
+    purpose.closest('.field').hidden = true
+    tool.onchange = purpose.onchange = () => {
+      const args = presets[tool.value]
+      purpose.closest('.field').hidden = !args
+      if (!args) return
+      title.value = tool.value + ' ' + purposes[purpose.value]
       title.oninput()
-      get('program').value = program
-      get('args').value = args
+      get('program').value = tool.value === 'Go' ? 'go' : 'npm'
+      get('args').value = args[purpose.value]
     }
-    row.querySelector('button').onclick = () => row.remove()
+    row.querySelector('[data-do=remove-command]').onclick = () => row.remove()
     row.read = () => ({
       id: row.dataset.id,
       name: title.value.trim(),
@@ -81,7 +82,7 @@ function commandEditor(host, commands) {
       timeout: Number(get('timeout').value),
     })
     list.append(row)
-    if (!cmd) get('preset').focus()
+    if (!cmd) title.focus()
   }
   commands.forEach(append)
   host.querySelector('[data-do=add-command]').onclick = () => append()
@@ -90,6 +91,8 @@ function commandEditor(host, commands) {
 
 export function projectEditor(project) {
   const editing = !!project
+  const limit = project?.concurrency || 0
+  const mode = limit > 1 ? 'custom' : String(limit)
   const picker = select(
     'defaultProfileId',
     '默认代理',
@@ -98,19 +101,19 @@ export function projectEditor(project) {
   )
   const form = modalForm(
     editing ? '项目设置' : '新建项目',
-    '<section class="project-setup stack"></section><fieldset class="project-options stack">' +
+    (editing ? '' : '<div class="project-modes" role="group" aria-label="创建方式"></div>') +
+      '<section class="project-setup stack"></section><fieldset class="project-options stack">' +
       area('description', '项目说明', project?.description, 'rows="2" placeholder="可选，简要说明项目的用途和范围"') +
       picker +
-      input(
-        'concurrency', '项目代理并发上限', project?.concurrency ?? 0,
-        'type="number" min="0" step="1" required',
-        '填 0 跟随全局上限（当前 ' + state.data.concurrency + '），填 1 逐个执行，更大值允许并行。所有项目共用全局名额。'
-      ) +
+      select('limit', '项目代理并发上限',
+        option('0', '跟随全局', mode) + option('1', '逐个执行', mode) + option('custom', '自定义', mode), '',
+        '所有项目共用 ' + state.data.concurrency + ' 个运行名额。') +
+      input('concurrency', '最多同时运行', limit > 1 ? limit : 2, 'type="number" min="1" step="1" required') +
       '<section class="project-commands stack"></section>' +
-      '<p class="hint">代理将直接在项目目录工作。新项目会启用默认开发蓝图，可在蓝图页停用。</p></fieldset>',
+      '<p class="hint">代理将直接在项目目录工作。' + (editing ? '' : '新项目会启用默认开发蓝图，可在蓝图页停用。') + '</p></fieldset>',
     editing ? '保存设置' : '创建项目',
     async (data) => {
-      const body = { description: data.get('description'), commands: commands(), concurrency: Number(data.get('concurrency')) }
+      const body = { description: data.get('description'), commands: commands(), concurrency: Number(data.get('concurrency') || data.get('limit')) }
       if (editing || data.get('defaultProfileId'))
         body.defaultProfileId = data.get('defaultProfileId') || null
       const saved = await save(body)
@@ -123,10 +126,17 @@ export function projectEditor(project) {
       } else changed()
       toast(editing ? '项目设置已保存' : '已打开项目「' + saved.name + '」')
     },
-    'editor'
+    editing ? 'editor project-editor' : 'editor project-editor project-creator'
   )
+  const { limit: choice, concurrency } = form.elements
+  choice.onchange = () => {
+    concurrency.closest('.field').hidden = concurrency.disabled = choice.value !== 'custom'
+  }
+  choice.onchange()
   const save = projectSetup(form, project)
-  const commands = commandEditor(form.querySelector('.project-commands'), project?.commands || [])
+  const host = form.querySelector('.project-commands')
+  if (editing) form.querySelector('.form-error').before(host)
+  const commands = commandEditor(host, project?.commands || [])
 }
 
 export function taskEditor(task, status = 'todo') {
@@ -135,7 +145,7 @@ export function taskEditor(task, status = 'todo') {
   const selected = task?.status || status
   const auto = state.blueprints.some((b) => b.enabled)
   const form = modalForm(
-    task ? '编辑任务' : '新建任务 · ' + project.name,
+    task ? '编辑任务' : '在「' + project.name + '」新建任务',
     input('title', '任务标题', task?.title, 'required autofocus placeholder="如，订单列表支持导出 CSV"') +
       area('content', '任务内容', task?.content, 'rows="6" placeholder="写下需求、限制和验收方式"') +
       select('status', '任务状态', stages.map((col) => option(col.id, col.title, selected)).join('')) +
@@ -152,8 +162,9 @@ export function taskEditor(task, status = 'todo') {
         if (!Object.keys(body).length) return
         await patch('tasks/' + task.id, body)
       } else {
-        await post('projects/' + projectId + '/tasks', body)
+        const created = await post('projects/' + projectId + '/tasks', body)
         if (state.project?.id === projectId) {
+          if (state.style === 'e') state.focusTaskId = created.task.id
           state.search = ''
           state.archived = false
         }
@@ -161,7 +172,7 @@ export function taskEditor(task, status = 'todo') {
       changed(projectId)
       toast(task ? '任务已更新' : '已在「' + project.name + '」创建任务')
     },
-    'editor'
+    'editor task-editor'
   )
   const initial = task && new FormData(form)
   form.onkeydown = (e) => {
@@ -176,7 +187,7 @@ export function profileEditor(profile) {
   const form = modalForm(
     profile?.id ? '编辑代理配置' : '新建代理配置',
     input('name', '配置名称', profile?.name, 'required autofocus placeholder="日常审查"') +
-      '<div class="profile-control"></div><p class="hint">以上选择只影响看板附加的扩展。客户端还可能加载自己的配置。</p>',
+      '<div class="profile-control"></div><p class="hint extension-note">以上选择只影响看板附加的扩展。客户端还可能加载自己的配置。</p>',
     '保存配置',
     async (data) => {
       const body = { name: data.get('name'), value: fields.read() }
@@ -185,10 +196,18 @@ export function profileEditor(profile) {
       changed()
       toast('代理配置已保存')
     },
-    'editor'
+    'editor management-editor profile-editor'
   )
   const fields = agentFields(profile?.value, true)
   form.querySelector('.profile-control').append(fields)
+  fields.prepend(form.elements.name.closest('.field'))
+  fields.append(form.querySelector('.extension-note'))
+  sectionEditor(form, [
+    ['名称与客户端', 'robot', '.field:has([name=name], [name=provider]), .ability, p:not(.extension-note)'],
+    ['接入与启动', 'network', '.profile-links, .profile-note'],
+    ['模型与指令', 'cube', '.model-editor, .field:has([name=instructions])'],
+    ['附加扩展', 'plug', '.field:has(.choices), .extension-note'],
+  ], fields)
 }
 
 export async function saveLaunches(provider, launches) {
@@ -214,7 +233,7 @@ export function launchEditor(provider) {
       button('launch-new', '新增方案', 'plus', 'btn compact') +
       '</div><div class="launch-fields stack"></div>',
     '保存并应用',
-    () => saveLaunches(provider, launches)
+    () => saveLaunches(provider, launches), 'editor launch-editor'
   )
   const picker = form.elements.activeId
   const holder = form.querySelector('.launch-fields')
@@ -313,9 +332,9 @@ export async function answerRequest(id) {
   }
   const r = await request('runs/' + q.runId)
   const rev = await request('blueprints/' + r.run.blueprintId + '?version=' + r.run.version)
+  const ctx = `<small>${esc(byID(state.projects, q.projectId)?.name)} / ${esc(rev.blueprint.name)} v${r.run.version}${q.taskIds.length ? ' / 任务 #' + q.taskIds.join('、#') : ''}</small>`
   if (q.kind === 'buttons' || q.kind === 'breakpoint') {
     const paused = q.kind === 'breakpoint'
-    const ctx = `<small>${esc(byID(state.projects, q.projectId)?.name)} · ${esc(rev.blueprint.name)} · v${r.run.version}${q.taskIds.length ? ' · 任务 #' + q.taskIds.join('、#') : ''}</small>`
     const view = paused
       ? `<div class="stack"><b>观察值</b><pre class="path">${esc(q.value == null ? '未提供' : typeof q.value === 'string' ? q.value : JSON.stringify(q.value, null, 2))}</pre>${actionLink('run/' + q.runId + '/' + q.stepId, '检查执行数据', 'activity', 'text-btn')}</div>`
       : `<div class="answer-actions">${q.buttons.map((b, i) => `<button type="submit" class="btn${i === 0 ? ' primary' : ''}" data-option="${i}">${esc(b.name)}</button>`).join('')}</div>`
@@ -360,7 +379,7 @@ export async function answerRequest(id) {
  ${q.items.map((v, i) => `<div class="pick"><div class="row"><input id="pick-${i}" type="${q.multiple ? 'checkbox' : 'radio'}" name="indices" value="${i}" ${q.multiple ? '' : 'required'}><label for="pick-${i}">${esc(summary(q.itemType, v, rev.catalog))}</label></div>${v?.content ? `<p>${esc(v.content)}</p>` : ''}${v && typeof v === 'object' ? `<details><summary>查看完整内容</summary><pre class="path">${esc(JSON.stringify(v, null, 2))}</pre></details>` : ''}</div>`).join('')}</fieldset>`
   const form = modalForm(
     isInput ? '回答请求' : '选择条目',
-    `<small>${esc(byID(state.projects, q.projectId)?.name)} · ${esc(rev.blueprint.name)} · v${r.run.version}${q.taskIds.length ? ' · 任务 #' + q.taskIds.join('、#') : ''}</small><p>${esc(q.prompt)}</p><div class="arguments">${choices}</div>`,
+    ctx + `<p>${esc(q.prompt)}</p><div class="arguments">${choices}</div>`,
     '提交',
     async (data) => {
       const body = isInput ? { values: fields.read() } : { indices: data.getAll('indices').map(Number) }
@@ -377,7 +396,7 @@ export async function answerRequest(id) {
     const tip = legend.textContent
     form.onchange = () => {
       const count = form.querySelectorAll('input:checked').length
-      legend.textContent = tip + ' · 已选 ' + count + ' 项'
+      legend.textContent = tip + '，已选 ' + count + ' 项'
       form.querySelector('[type=submit]').disabled = count < q.min || count > q.max
     }
     form.onchange()
@@ -495,7 +514,7 @@ export function importForm(mode = 'scan') {
           used.add(item.target)
           return `<label class="preview-item"><input type="checkbox" value="${i}" ${!duplicate && !replace ? 'checked' : ''}>
           ${icon(item.kind === 'skill' ? 'skill' : 'plug', 18)}
-          <span><strong>${esc(item.name)}</strong> <small>${replace ? '覆盖已有配置' : item.kind === 'mcp' ? 'MCP' : 'Skill'}</small>
+          <span><strong>${esc(item.name)}</strong> <small>${replace ? '覆盖已有配置' : item.kind === 'mcp' ? 'MCP' : '技能'}</small>
           <span class="source">${esc(item.source)}</span></span></label>`
         })
         .join(

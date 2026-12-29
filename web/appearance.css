@@ -1,0 +1,89 @@
+/* 外观选择在浏览器里立即生效。缩略图展示各方案的页面结构和画布配色。 */
+.settings-tabs {
+  display:flex;
+  align-items:center;
+  gap:24px;
+  border-bottom:1px solid var(--line);
+  margin:0 0 var(--gutter);
+}
+.settings-tabs button {
+  flex:none;
+  font-weight:550;
+  padding:8px 0 12px;
+  margin-bottom:-1px;
+  color:var(--muted);
+  border-bottom:2px solid transparent;
+}
+.settings-tabs button:hover {color:var(--primary)}
+.settings-tabs [aria-pressed=true] {border-color:var(--primary);color:var(--primary);font-weight:680}
+.appearance-panel {display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.appearance-title {display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+.appearance-title:not(:first-child) {padding-top:20px;border-top:1px solid var(--line);margin-top:6px}
+.appearance-title small {font-size:13px}
+.layout-options,.blueprint-options {display:grid;gap:clamp(8px,1vw,20px)}
+.layout-options {grid-template-columns:repeat(5,minmax(0,1fr))}
+.blueprint-options {grid-template-columns:repeat(6,minmax(0,1fr))}
+.appearance-option {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  min-width:0;
+  padding:7px 7px 10px;
+  text-align:left;
+  background:var(--paper);
+  border-radius:var(--radius);
+  border:1px solid var(--edge);
+}
+.appearance-option:hover {border-color:color-mix(in srgb,var(--primary) 65%,var(--line));background:var(--soft)}
+.appearance-option[aria-pressed=true] {box-shadow:0 0 0 1px var(--primary);border-color:var(--primary);background:var(--mint)}
+.appearance-name {
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:3px;
+  padding:4px 5px 0;
+}
+.appearance-option small {line-height:1.55;padding-inline:5px}
+.appearance-name svg {color:var(--primary);stroke-width:2.8}
+.appearance-option[aria-pressed=false] .appearance-name svg {visibility:hidden}
+.appearance-option[aria-pressed=true] .appearance-name strong {color:var(--primary)}
+.layout-preview,.blueprint-preview {
+  width:100%;
+  border-radius:calc(var(--radius) * .55);
+  border:1px solid #8090ad26;
+  overflow:hidden;
+}
+.layout-preview {
+  max-height:170px;
+  background:var(--thumb-bg);
+  --thumb-paper:#fff;
+  --thumb-line:#dbe2ee;
+  --thumb-muted:#8691a1;
+}
+.thumb-a {--thumb-bg:#edf1fa;--thumb-accent:#3061dc}
+.thumb-b {--thumb-bg:#13161a;--thumb-paper:#24292e;--thumb-line:#3c4753;--thumb-muted:#8899a4;--thumb-accent:#80e2b5}
+.thumb-c {--thumb-bg:#fbf8f1;--thumb-muted:#8c7a65;--thumb-line:#ded4c4;--thumb-accent:#a34026}
+.thumb-d {--thumb-bg:#e5f1ec;--thumb-muted:#7b948c;--thumb-line:#d1e6dc;--thumb-accent:#087961}
+.thumb-e {--thumb-bg:#f2f0fa;--thumb-muted:#9d92b6;--thumb-line:#eae3fa;--thumb-accent:#6941c6}
+.blueprint-preview {background:var(--bp-bg) radial-gradient(var(--bp-grid) .85px,transparent 1px) 0 0/10px 10px}
+.blueprint-preview svg {width:100%;display:block;max-height:130px}
+#settings-runtime .subtitle {margin:0 0 16px}
+[data-style=b] .settings-tabs {gap:0}
+[data-style=b] .settings-tabs button {padding:8px 15px;border:1px solid var(--line);border-inline-end:0}
+[data-style=b] .settings-tabs button:last-child {border-right:1px solid var(--line)}
+[data-style=b] .settings-tabs [aria-pressed=true] {box-shadow:inset 0 2px var(--primary);background:var(--paper)}
+[data-style=c] .appearance-panel {background:none;box-shadow:none;border:0;padding:0}
+[data-style=d] .settings-tabs,[data-style=e] .settings-tabs {gap:6px;border-bottom:0}
+:is([data-style=d],[data-style=e]) .settings-tabs button {border-radius:var(--radius);padding:8px 14px;border:0;margin:0}
+:is([data-style=d],[data-style=e]) .settings-tabs button[aria-pressed=true] {background:var(--mint)}
+@media (max-width:1220px) {
+  .appearance-name {font-size:13px;padding-inline:2px}
+  .appearance-option small {padding-inline:2px}
+  .appearance-panel.panel {padding:15px}
+  .blueprint-options .appearance-option {padding:5px 5px 8px}
+}
+@media (max-width:1010px) {
+  .blueprint-options {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .layout-options {grid-template-columns:repeat(3,minmax(0,1fr))}
+}

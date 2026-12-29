@@ -1,0 +1,253 @@
+.adm {
+  --adm-space:clamp(12px,1.4vw,var(--pad));
+  --adm-gap:clamp(9px,1.1vw,var(--gap));
+  --adm-tint:color-mix(in srgb,var(--accent) 24%,var(--line));
+  overflow-wrap:anywhere;container:admin / inline-size
+}
+.adm-stack,.adm-panel,.adm-paper {display:flex;flex-direction:column;gap:var(--adm-gap);min-width:0}
+.adm-panel {border:1px solid var(--line);border-radius:var(--r);background:var(--paper);padding:var(--adm-space)}
+.adm-work,.adm-collection,.adm-console,.adm-cols {display:grid;align-items:start;gap:var(--gap);grid-template-columns:minmax(0,1fr) clamp(244px,28%,440px)}
+.adm-cols {grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--adm-gap)}
+.adm-work>*,.adm-collection>*,.adm-console>*,.adm-cols>*,.adm-entry>*,.adm-stack>* {min-width:0}
+.adm-row {gap:7px}
+.adm-section>h3,.adm-review>h3,.adm-files>b {display:flex;align-items:center;gap:9px}
+.adm-step,.adm-mark {flex:none;width:30px;height:30px;display:grid;place-items:center;background:var(--tint);border-radius:min(9px,var(--r));color:var(--accent)}
+.adm-mark {width:38px;height:38px}
+.adm-note {display:flex;align-items:flex-start;gap:8px;border-radius:min(9px,var(--r));padding:10px 12px;font-size:13px;color:var(--accent);background:var(--tint)}
+.adm-note.warn,.adm-note.bad {color:var(--warn);background:color-mix(in srgb,currentColor 8%,var(--paper))}
+.adm-note.bad {color:var(--bad)}
+.adm-note svg {margin-top:2px}
+.adm-check,.adm-toggle {display:inline-flex;align-items:center;gap:6px;padding:6px 9px;min-height:32px;border:1px solid var(--line);border-radius:min(8px,var(--r));font-size:13px}
+.adm-check:has(input:disabled) {opacity:.55;cursor:default}
+.adm-check:has(input:checked),.adm-toggle[aria-pressed=true] {color:var(--accent);background:var(--tint);border-color:var(--adm-tint)}
+.adm-toggle:hover,.adm-check:hover {border-color:var(--accent)}
+.adm-search {position:relative;display:flex;align-items:center;flex:1 1 230px;max-width:clamp(310px,30cqi,620px);min-width:0}
+.adm-search svg {position:absolute;left:11px;color:var(--muted)}
+.adm .adm-search input[type=search] {padding-left:35px}
+.adm-code {display:block;white-space:pre-wrap;font-size:13px;padding:10px 12px;background:var(--soft);border-radius:min(8px,var(--r));overflow-wrap:anywhere}
+.adm-more {padding-block:9px;border-block-start:1px solid var(--line);font-size:13px}
+.adm-more summary {color:var(--accent);font-weight:560}
+.adm-more[open] summary {margin-bottom:10px}
+.adm-facts {display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);align-items:baseline;font-size:13px;gap:0 16px}
+.adm-facts dt,.adm-facts dd {padding:6px 0}
+.adm-facts dt {color:var(--muted)}
+.adm-facts dd {font-weight:550}
+.adm-review {gap:12px;background:color-mix(in srgb,var(--tint) 26%,var(--paper))}
+.adm-review .adm-facts {border-block-start:1px solid var(--line);padding-top:8px}
+.adm-review dd {text-align:right}
+.adm-end>.btn.primary {flex:none}
+.adm-collection {grid-template-columns:clamp(258px,32%,496px) minmax(0,1fr)}
+.adm-list {gap:0;padding:0}
+.adm-list-head {padding:12px var(--adm-space)}
+.adm-item {display:flex;align-items:center;gap:10px;width:100%;padding:14px var(--adm-space);border-top:1px solid var(--line)}
+.adm-item:hover {background:var(--soft)}
+.adm-item[aria-pressed=true] {background:var(--tint);box-shadow:inset 3px 0 var(--accent)}
+.adm-item[aria-pressed=true] .adm-mark {color:var(--on);background:var(--solid)}
+.adm-item>.badge {flex:none}
+.adm-item>svg {color:var(--muted)}
+.adm-caption {flex:1;min-width:0}
+.adm-caption small,.adm-model small,.adm-metrics small {display:block;color:var(--muted);font-size:12px}
+.adm-inspect .adm-facts {background:var(--soft);border-radius:min(var(--r),10px);padding:9px 14px}
+.adm-matrix {padding:0;gap:0;overflow:hidden}
+.adm-matrix .adm-ext-body {display:grid;align-items:center;grid-template-columns:minmax(0,.92fr) minmax(0,1.28fr) minmax(214px,.8fr);gap:12px;padding:14px var(--adm-space);border-top:1px solid var(--line)}
+.adm-ext-body {display:flex;flex-direction:column;gap:var(--adm-gap)}
+.adm-ext-name>p {margin-top:4px}
+.adm-matrix .adm-ext-header {border:0;background:var(--soft);color:var(--muted);padding-block:10px;font-size:12px}
+.adm-tools {grid-column:1/-1}
+.adm-import,.adm-target {padding-block:8px;border-bottom:1px solid var(--line)}
+.adm-import {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.adm-model {display:grid;grid-template-columns:minmax(0,1.1fr) minmax(115px,.8fr) max-content;align-items:center;gap:10px;border-top:1px solid var(--line);padding:10px 0;font-size:13px}
+.adm-model>.adm-stack {gap:2px}
+.adm-model-data {font-variant-numeric:tabular-nums}
+.adm-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.adm-metrics>div {padding:12px 14px;background:var(--soft);border-radius:min(var(--r),10px)}
+.adm-metrics strong {display:block;font-size:21px;font-variant-numeric:tabular-nums}
+.adm-bar {height:8px;border-radius:5px;background:var(--adm-tint)}
+.adm-bar span {display:block;width:96.4%;height:100%;background:var(--solid);border-radius:inherit}
+.adm-jumps {display:flex;gap:8px}
+.adm-jumps button {display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:550;font-size:13px;color:var(--muted)}
+.adm-jumps button[aria-current=location] {color:var(--accent);background:var(--tint)}
+.adm progress {width:100%;accent-color:var(--solid)}
+.adm-suggest {display:grid;gap:4px;max-height:220px;overflow:auto}
+.adm-suggest input {position:sticky;top:0}
+.adm-suggest button {padding:7px 10px;border-radius:min(var(--r),8px)}
+.adm-suggest button:hover {background:var(--tint)}
+.adm-profiles {gap:0;overflow:hidden;padding:0}
+.adm-profile-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(210px,1.2fr);gap:6px 12px;align-items:start;border-top:1px solid var(--line);padding:13px var(--adm-space);font-size:13px}
+.adm-profile-header {background:var(--soft);color:var(--muted);border:none;font-size:12px;padding-block:10px}
+.adm-profile-row .adm-more {grid-column:1/-1;padding:0;border:0;font-size:12px}
+.adm-profile-row .adm-more[open] {padding-top:4px}
+.adm-profile-row>div>p {margin-top:3px}
+/* 管理入口在工作区中保留项目归属，全局操作在表单中说明作用范围。 */
+.adm-tabs {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:var(--gap)}
+.adm-tabs>.tabset {margin:0;flex:1}
+.adm-tabs>.btn {font-size:13px;color:var(--accent)}
+.adm .choice button {flex:0 1 auto}
+.adm-fields,.adm-pane-pair {display:grid;gap:var(--gap);grid-template-columns:minmax(0,1fr)}
+.adm-inspect {container:adm-detail / inline-size}
+.adm-fields>* {align-self:stretch}
+.adm-pane-pair>* {min-width:0}
+.adm-section:focus {outline:none}
+.adm-section>.adm-stack {min-width:0}
+.adm-section,.adm-entry {container:adm-part / inline-size}
+.adm-lock,.adm-inspect,.adm-list {position:sticky;top:8px}
+.adm-lock,.adm-list {max-height:calc(100dvh - var(--chrome-h,100px) - 24px);overflow:auto}
+.adm-lock>.adm-review {flex:none}
+.adm-inspect {padding:clamp(16px,1.7cqi,32px)}
+.adm-inspect .adm-facts dt,.adm-inspect .adm-facts dd {padding-block:9px}
+.adm-inspect .adm-ext-name {display:grid;gap:4px}
+.adm-inspect .adm-ext-name strong {font-size:18px}
+.adm-list .adm-item {text-align:left;min-width:0}
+.adm-inspect .adm-model .adm-row {min-width:0}
+.adm-model .adm-row b {overflow-wrap:anywhere}
+.adm-matrix .adm-ext-body>* {min-width:0}
+.adm-matrix .adm-ext-name {display:flex;align-items:baseline;gap:3px 12px;flex-wrap:wrap}
+.adm-matrix .adm-ext-name>p:last-child {flex-basis:100%;margin:0}
+@container adm-part (max-width:440px) {
+  .adm-cols {grid-template-columns:minmax(0,1fr)}
+  .adm-metrics>div {padding:10px}
+}
+@container adm-detail (max-width:550px) {
+  .adm-model {grid-template-columns:minmax(0,1fr) auto}
+  .adm-model>.adm-row {grid-column:1/-1}
+}
+@container adm-detail (min-width:815px) {
+  .adm-clients .adm-inspect .adm-pane-pair {grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr);gap:24px}
+  .adm-inspect .adm-ext-body {display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:start}
+  .adm-inspect .adm-ext-body>.adm-row:last-of-type {grid-column:2}
+  .adm-agents .adm-inspect .adm-facts,.adm-keys .adm-inspect .adm-facts {grid-template-columns:fit-content(20%) minmax(0,1fr) fit-content(20%) minmax(0,1fr)}
+}
+@container adm-detail (min-width:1000px) {
+  .adm-suppliers .adm-inspect .adm-pane-pair {grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:26px}
+  .adm-inspect .adm-pane-pair>div+div {border-left:1px solid var(--line);padding-left:22px}
+}
+@container admin (max-width:950px) {
+  .adm-item {padding:11px;gap:7px}
+  .adm-item .adm-mark {display:none}
+  .adm-matrix .adm-ext-body {grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(158px,.72fr)}
+  .adm-profile-row {grid-template-columns:minmax(0,.9fr) minmax(0,1fr) minmax(0,1fr) 177px}
+}
+/* 工作台宽屏时并排放置表单分区，摘要和操作随右栏滚动。 */
+.a .adm-end,.d .adm-end {justify-content:flex-start;gap:8px}
+.a .adm-end>.btn.primary,.d .adm-end>.btn.primary {width:100%}
+.a .adm-inspect> .adm-stack {gap:18px}
+@container admin (min-width:1200px) {
+  .a .adm-fields,.e .adm-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .a .adm-fields.adm-count-3>section:last-child,.e .adm-fields.adm-count-3>section:last-child {grid-column:1/-1}
+  .a .adm-fields.adm-count-1,.e .adm-fields.adm-count-1 {grid-template-columns:minmax(0,1fr)}
+  .a .adm-profile-row {grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(300px,1.1fr)}
+}
+@container admin (min-width:1770px) {
+  .a .adm-fields.adm-count-3,.e .adm-fields.adm-count-3 {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .a .adm-fields.adm-count-3>section:last-child,.e .adm-fields.adm-count-3>section:last-child {grid-column:auto}
+}
+/* 控制台把属性树、值编辑器和生效值放在同一行。 */
+.b .adm {--adm-space:12px;--adm-gap:10px}
+.b .adm-collection {grid-template-columns:clamp(248px,28%,430px) minmax(0,1fr);gap:0}
+.b .adm-console {grid-template-columns:clamp(170px,18%,290px) minmax(0,1fr) clamp(230px,26%,430px);align-items:stretch;border:1px solid var(--line);background:var(--paper);gap:0}
+.b .adm-files {border-right:1px solid var(--line);background:var(--soft);padding-block:10px}
+.b .adm-files b {padding:2px 14px 12px}
+.b .adm-jumps {flex-direction:column;gap:1px;border-left:1px solid var(--line);margin-left:20px}
+.b .adm-jumps button {padding:7px 9px}
+.b .adm-jumps button[aria-current=location] {box-shadow:inset 2px 0 var(--accent)}
+.b .adm-console .adm-section {border:0;padding:18px;gap:18px}
+.b .adm-console .adm-end {margin-top:auto;border-top:1px solid var(--line);padding:10px 16px;justify-content:flex-end}
+.b .adm-review {border:0;border-left:1px solid var(--line);border-radius:0;background:var(--soft);padding:16px}
+.b .adm-review h3 {font-size:13px;color:var(--accent)}
+.b .adm-review dd {color:var(--accent)}
+.b .adm-list-head {background:var(--soft);padding:7px 10px}
+.b .adm-item {padding:9px 10px;gap:7px;font-size:13px}
+.b .adm-mark,.b .adm-step {width:20px;height:20px;background:transparent}
+.b .adm-item>.adm-mark,.b .adm-item>svg {display:none}
+.b .adm-index {color:var(--muted);font-size:11px}
+.b .adm-inspect {margin-left:-1px;padding:16px}
+.b .adm-facts dd,.b .adm-code,.b .adm-model-data,.b .adm-metrics strong {font-family:var(--mono)}
+.b .adm-facts dt,.b .adm-facts dd,.b .adm-inspect .adm-facts dt,.b .adm-inspect .adm-facts dd {padding-block:5px}
+.b .adm-toggle,.b .adm-check {padding:4px 7px;min-height:27px;font-size:12px}
+.b .adm-matrix .adm-ext-body {padding-block:9px}
+@container adm-part (min-width:640px) {
+  .b .adm-section>.adm-stack>.ui-field,.d .adm-section>.adm-stack>.ui-field {display:grid;grid-template-columns:clamp(126px,20%,210px) minmax(0,1fr);align-items:start;gap:5px 14px}
+  .b .adm-section>.adm-stack>.ui-field>:first-child,.d .adm-section>.adm-stack>.ui-field>:first-child {padding-top:7px}
+  .b .adm-section>.adm-stack>.ui-field>small,.d .adm-section>.adm-stack>.ui-field>small {grid-column:2}
+}
+/* 纸页按栏对照。编辑、摘要和操作沿同一版心的左右边缘对齐。 */
+.c .adm-paper {gap:0;width:100%}
+.c .adm-lead {display:flex;justify-content:space-between;align-items:center;gap:20px;margin-block:0 17px}
+.c .adm-lead>p {font-size:14px;flex:1}
+.c .adm-lead>.adm-end {flex-shrink:0}
+.c .adm-fields,.c .adm-ledger {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;background:var(--line);padding-block:1px;column-gap:1px;row-gap:1px}
+.c .adm-count-3 {grid-template-columns:repeat(3,minmax(0,1fr))}
+.c .adm-count-1 {grid-template-columns:minmax(0,1fr)}
+.c .adm-entry,.c .adm-section {background:var(--bg);padding:clamp(15px,1.6vw,30px);border:0;border-radius:0;display:flex;flex-direction:column;gap:17px;min-width:0}
+.c .adm-section>h3,.c .adm-entry h2 {font:700 20px/1.45 var(--serif)}
+.c .adm-step,.c .adm-index {color:var(--accent);font:italic 24px/1.25 Georgia,serif;background:none}
+.c .adm-index {display:flex;align-items:center;gap:14px}
+.c .adm-index::after {content:"";flex:1;height:1px;background:var(--line)}
+.c .adm-mark {display:none}
+.c .adm-entry>.adm-stack,.c .adm-entry>.adm-ext-body {flex:1;gap:16px}
+.c .adm-entry>.adm-stack>.adm-row:last-child,.c .adm-entry>.adm-ext-body>.adm-row:last-child {margin-top:auto}
+.c .adm-entry .adm-facts {gap:0 12px;border-block:1px solid var(--line);padding-block:7px}
+.c .adm-entry .adm-facts dd {text-align:right}
+.c .adm-toggle,.c .adm-check {border:0;border-bottom:1px solid var(--line);border-radius:0}
+.c .adm-proof {padding:16px 0}
+.c .adm-proof>.adm-stack {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.62fr);align-items:start;gap:20px}
+.c .adm-proof>.adm-stack>:only-child {grid-column:1/-1}
+.c .adm-proof .adm-facts {grid-template-columns:repeat(3,auto minmax(0,1fr));gap:0 12px}
+.c .adm-keys .adm-ledger {grid-template-columns:minmax(0,1fr)}
+.c .adm-keys .adm-entry {display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;padding:12px 0}
+.c .adm-keys .adm-entry>.adm-stack {display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.25fr) minmax(165px,.56fr);align-items:center}
+.c .adm-keys .adm-entry .adm-facts {border:0;padding:0;grid-template-columns:fit-content(32%) minmax(0,1fr)}
+.c .adm-keys .adm-entry .adm-facts>* {padding:2px 0;text-align:left}
+.c .adm-keys .adm-entry>.adm-stack>.adm-row:last-child {margin:auto 0;justify-content:flex-end}
+.c .adm-entry .adm-model {grid-template-columns:minmax(0,1fr) auto}
+.c .adm-entry .adm-model>.adm-row {grid-column:1/-1}
+@container admin (min-width:1340px) {
+  .c .adm-ledger.adm-count-4,.c .adm-fields.adm-count-4 {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .c .adm-suppliers .adm-ledger.adm-count-4 {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .c .adm-suppliers .adm-entry .adm-model {grid-template-columns:minmax(0,1fr) minmax(115px,.8fr) max-content}
+  .c .adm-suppliers .adm-entry .adm-model>.adm-row {grid-column:auto}
+}
+@container admin (min-width:1900px) {
+  .c .adm-suppliers .adm-ledger.adm-count-4 {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .c .adm-suppliers .adm-entry .adm-model {grid-template-columns:minmax(0,1fr) auto}
+  .c .adm-suppliers .adm-entry .adm-model>.adm-row {grid-column:1/-1}
+}
+/* 画布用直达节点与右侧检查器联动。 */
+.d .adm-jumps {align-items:stretch;margin-bottom:var(--gap);gap:22px}
+.d .adm-jumps button {position:relative;flex:1;background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:11px}
+.d .adm-jumps button::before {content:"";height:2px;background:var(--adm-tint);position:absolute;left:-23px;width:22px}
+.d .adm-jumps button:first-child::before {display:none}
+.d .adm-jumps button span {color:var(--accent);background:var(--tint);border-radius:50%;min-width:26px;height:26px;display:grid;place-items:center;font:600 12px var(--mono)}
+.d .adm-jumps button[aria-current=location] {color:var(--accent);border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
+.d .adm-jumps button[aria-current=location] span {color:var(--on);background:var(--solid)}
+.d .adm-collection {grid-template-columns:clamp(342px,40%,665px) minmax(0,1fr)}
+.d .adm-list {background:radial-gradient(var(--line) 1px,transparent 1px) 0 0/14px 14px;padding:12px;gap:10px}
+.d .adm-list-head {padding:0 3px}
+.d .adm-item {border:1px solid var(--line);border-radius:var(--r);padding:12px;background:var(--paper)}
+.d .adm-item[aria-pressed=true] {border-color:var(--accent);box-shadow:0 0 0 2px var(--tint)}
+.d .adm-chain {display:flex;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted);gap:5px;margin-top:6px}
+.d .adm-chain span {background:var(--soft);border-radius:5px;padding:2px 5px}
+.d .adm-chain svg {color:var(--accent)}
+.d .adm-review {border-top:3px solid var(--solid)}
+/* 收件箱将待处理项置顶，左栏定位，右栏连续编辑。 */
+.e .adm-collection,.e .adm-focus {display:grid;grid-template-columns:clamp(284px,29%,500px) minmax(0,1fr);align-items:start;gap:clamp(15px,1.6cqi,30px)}
+.e .adm-focus>.adm-stack:last-child {border:1px solid var(--line);background:var(--paper);border-radius:var(--r);overflow:hidden;gap:0}
+.e .adm-section {border:none;border-radius:0;gap:14px}
+.e .adm-section>h3 {font-size:17px}
+.e .adm-section:focus {box-shadow:inset 4px 0 var(--accent);background:color-mix(in srgb,var(--tint) 32%,var(--paper))}
+.e .adm-fields {gap:1px;background:var(--line)}
+.e .adm-end {padding:14px var(--adm-space);border-top:1px solid var(--line);justify-content:flex-end}
+.e .adm-jumps {flex-direction:column;gap:4px}
+.e .adm-jumps button {border-radius:10px;font-size:14px;padding:11px 14px}
+.e .adm-jumps button svg:last-child {margin-left:auto}
+.e .adm-jumps button[aria-current=location] {box-shadow:inset 3px 0 var(--accent)}
+.e .adm-review {background:var(--paper);box-shadow:none}
+.e .adm-list {background:none;border:none;gap:7px}
+.e .adm-list-head {padding:4px 8px}
+.e .adm-item {border:1px solid var(--line);border-radius:var(--r);background:var(--paper);padding:15px}
+.e .adm-item[aria-pressed=true] {background:var(--tint);border-color:var(--adm-tint);box-shadow:none}
+.e .adm-toggle,.e .adm-check,.e .adm .btn.mini {min-height:34px;border-radius:9px}
+.e .adm-target {padding-block:11px}
+.e .adm-inspect {box-shadow:0 4px 20px #48306808}
+.e .adm-inspect>.adm-stack {gap:20px}
+.e .adm-inspect>.adm-stack>.adm-row:last-child {border-top:1px solid var(--line);padding-top:16px;justify-content:flex-end}

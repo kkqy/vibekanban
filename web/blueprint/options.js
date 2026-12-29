@@ -147,7 +147,7 @@ function fieldOptions(type, current, mode) {
       if (mode === 'sort') return sortable(f.type)
       return true
     })
-    .map((f) => option(JSON.stringify(f.path), f.name + ' · ' + typeName(f.type), JSON.stringify(current)))
+    .map((f) => option(JSON.stringify(f.path), f.name + ' ' + typeName(f.type), JSON.stringify(current)))
     .join('')
 }
 

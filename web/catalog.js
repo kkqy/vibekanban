@@ -24,7 +24,6 @@ import {
   changed,
   confirmAction,
 } from './ui.js'
-import { projectPicker } from './board.js'
 import { fieldsEditor, typeName, valueEditor } from './fields.js'
 
 const tabs = {
@@ -32,68 +31,104 @@ const tabs = {
   operations: ['操作', '新建操作', 'op-new'],
   types: ['类型', '新建类型', 'type-new'],
 }
+// 同一项目收到实时更新时，保留正在查看的条目与搜索词。
+let directory = {}
 export function catalogPage() {
-  const [, label, key] = tabs[S.page]
-  const content = S.page === 'blueprints' ? blueprints() : S.page === 'operations' ? operations() : types()
-  return `<div class="page-title"><h1>蓝图</h1><div class="actions wrap">${S.page === 'blueprints' ? button('verification-new', '开发验收模板', 'check') : ''}${button(key, label, 'plus', 'btn primary')}</div></div>
- <div class="toolbar">${projectPicker()}<div class="tabs">${Object.entries(tabs)
-   .map(([k, [text]]) => `<a href="#${k}" ${k === S.page ? 'aria-current="page"' : ''}>${text}</a>`)
-   .join('')}</div></div>
- ${content}`
+  const [name, label, key] = tabs[S.page]
+  const blue = S.page === 'blueprints'
+  const ops = S.page === 'operations'
+  const split = S.style === 'b' || S.style === 'e'
+  if (directory.page !== S.page || directory.project !== S.project.id)
+    directory = { page: S.page, project: S.project.id, query: '' }
+
+  function item(t, i, builtin = false) {
+    const attr = `data-id="${esc(t.id)}"`
+    const edit = blue ? 'blueprint/' + t.id : ops ? 'op-edit' : 'type-edit'
+    const fields = ops ? t.params : t.kind === 'enum' ? t.members : t.fields
+    const values = fields?.map((f) => [f.name, f.type ? typeName(f.type) : f.value])
+    const info = blue ? versionLabel(t)
+      : ops ? t.params.length + ' 个参数，' + (t.listenerCount ? t.listenerCount + ' 个有效入口' : '未关联有效蓝图')
+      : values.map(([k, v]) => k + (t.kind === 'enum' ? ' = ' : ' ') + v).join('，')
+    const glyph = blue ? 'network' : ops ? t.target === 'task' ? 'file' : 'folder' : t.kind === 'enum' ? 'list' : 'cube'
+    const tag = blue ? t.enabled ? '已启用' : '已停用'
+      : ops ? t.target === 'task' ? '任务' : '项目'
+      : t.kind === 'enum' ? '枚举' : '结构体'
+    const marks = `<span class="badge ${blue && t.enabled ? 'done' : ''}">${tag}</span>
+      ${builtin ? '<small>内置只读</small>' : t.builtinKey ? '<small>内置</small>' : ''}${t.pinned ? '<small>已固定</small>' : ''}`
+    const action = (k, text, image) => button(k, text, image, 'btn compact', attr)
+    let actions = ''
+    if (blue)
+      actions = actionLink(edit, '编辑', 'edit', 'btn compact') +
+        action('toggle', t.enabled ? '停用' : '启用', t.enabled ? 'pause' : 'play') +
+        action('rename', '改名', 'settings') +
+        actionLink('history?blueprintId=' + t.id, t.activeRuns ? t.activeRuns + ' 次执行中' : '执行记录', 'history', 'text-btn')
+    else if (ops)
+      actions = (t.target === 'project' ? button('trigger', '执行', 'bolt', 'btn compact', `data-op="${esc(t.id)}"`) : '') +
+        action(edit, '编辑', 'edit') + action('op-copy', '复制到项目', 'copy') +
+        (t.builtinKey ? action('op-reset', '恢复内置定义', 'refresh') : '') +
+        (t.listenerCount ? actionLink('history?events=1&operationId=' + t.id, '触发记录', 'history', 'text-btn')
+          : actionLink('blueprints', '关联蓝图', 'network', 'text-btn'))
+    else if (!builtin) actions = action(edit, '编辑类型', 'edit')
+    const path = blue ? ['生效版 v' + t.activeVersion, ...(t.savedVersion !== t.activeVersion ? ['待生效 v' + t.savedVersion] : []), t.activeRuns ? t.activeRuns + ' 次执行中' : '空闲']
+      : ops ? [tag + '操作', t.name, t.listenerCount ? '蓝图入口' : '等待接入']
+      : [tag, t.name, builtin ? '内置' : '项目类型']
+    const trail = `<span class="catalog-trail">${path.map((v) => '<span>' + esc(v) + '</span>').join(icon('right', 14))}</span>`
+    const intro = `<span class="catalog-symbol">${S.style === 'c' ? String(i + 1).padStart(2, '0') : icon(glyph, 19)}</span>
+      <span class="catalog-text"><span class="row wrap"><b>${esc(t.name)}</b>${marks}</span>
+      <span class="${blue && t.activeVersion !== t.savedVersion ? 'notice' : 'hint'}">${esc(info)}</span></span>`
+    const head = split ? `<button type="button" class="catalog-label" data-pick>${intro}${icon('right', 16)}</button>`
+      : blue ? `<a class="catalog-label" href="#${esc(edit)}">${intro}</a>`
+      : builtin ? `<div class="catalog-label">${intro}</div>` : button(edit, intro, '', 'catalog-label', attr)
+    const controls = actions ? `<div class="actions wrap">${actions}</div>` : ''
+    return `<article class="panel catalog-entry" data-entry="${esc(t.id)}">
+      ${head}${S.style === 'd' ? trail : ''}
+      ${split ? `<template><div class="row wrap"><h2>${esc(t.name)}</h2>${marks}</div>${trail}
+        ${blue || ops ? '<p>' + esc(info) + '</p>' : ''}
+        ${values?.length ? `<dl>${values.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('')}</dl>` : ''}
+        ${controls}</template>` : controls}</article>`
+  }
+  const list = blue ? S.blueprints : ops ? S.catalog.operations : [...S.catalog.types, ...S.builtins]
+  const hint = blue ? '停用后不再接收新事件，已开始的执行会继续。'
+    : ops ? '每个操作都能作为蓝图中的同名事件入口。定义和修改操作不会触发执行。'
+    : '自定义类型可以在操作参数、变量、请求表单和代理输出中重复使用。'
+  return `<div class="page-title"><h1>${name}目录</h1><div class="actions wrap">${blue ? button('verification-new', '开发验收模板', 'check') : ''}${button(key, label, 'plus', 'btn primary')}</div></div>
+    <div class="toolbar catalog-tools spread wrap"><div class="tabs">${Object.entries(tabs)
+      .map(([k, [text]]) => `<a href="#${k}" ${k === S.page ? 'aria-current="page"' : ''}>${text}</a>`).join('')}</div>
+      <label class="search">${icon('search', 16)}<input id="catalog-filter" type="search" placeholder="搜索${name}" aria-label="搜索${name}" value="${esc(directory.query)}"></label>
+    </div>
+    <div class="catalog-directory">
+      <div class="catalog-list">${list.map((t, i) => item(t, i, !blue && !ops && i >= S.catalog.types.length)).join('')}</div>
+      ${split ? '<section class="panel stack catalog-detail" aria-live="polite"></section>' : ''}
+      <div class="catalog-empty" hidden>${list.length ? empty('search', '没有匹配项', '请换一个关键词。') : empty(blue ? 'network' : 'bolt', '还没有' + name, blue ? '用事件、动作和数据连线安排工作。' : '')}</div>
+    </div><p class="hint catalog-hint">${hint}</p>`
 }
 
-function blueprints() {
-  const list = S.blueprints
-  if (!list.length) return empty('network', '还没有蓝图', '用事件、动作和数据连线安排工作。')
-  return `<div class="stack">${list
-    .map((h) => {
-      const attr = `data-id="${h.id}"`
-      return `<article class="panel catalog-row">
- <span class="ext-icon ${h.enabled ? 'skill' : ''}">${icon('network', 22)}</span>
- <div class="stack"><div class="row wrap"><a href="#blueprint/${h.id}"><h2>${esc(h.name)}</h2></a>
- <span class="badge ${h.enabled ? 'done' : ''}">${h.enabled ? '已启用' : '已停用'}</span></div>
- <p class="${h.savedVersion !== h.activeVersion ? 'notice' : 'hint'}">${versionLabel(h)}</p></div>
- <div class="actions wrap">
- ${actionLink('history?blueprintId=' + h.id, h.activeRuns ? h.activeRuns + ' 次执行中' : '执行记录', 'history', 'text-btn')}
- ${button('toggle', h.enabled ? '停用' : '启用', h.enabled ? 'pause' : 'play', 'btn compact', attr)}
- ${actionLink('blueprint/' + h.id, '编辑', 'edit', 'btn compact')}
- ${iconButton('rename', '修改蓝图名称', 'settings', attr)}
- </div></article>`
-    })
-    .join('')}</div>`
-}
-function operations() {
-  return `<p class="subtitle">每个操作都能作为蓝图中的同名事件入口。定义和修改操作不会触发执行。</p>
- <div class="stack">${
-   S.catalog.operations
-     .map((o) => {
-       const attr = `data-id="${o.id}"`
-       return `<article class="panel catalog-row"><span class="ext-icon mcp">${icon(o.target === 'task' ? 'file' : 'folder', 20)}</span>
-  <div class="stack"><div class="row wrap"><h2>${esc(o.name)}</h2><span class="badge">${o.target === 'task' ? '任务' : '项目'}</span>${o.builtinKey ? '<small>内置</small>' : ''}${o.pinned ? '<small>已固定</small>' : ''}</div>
-  <p class="hint">${o.params.length + ' 个参数'} · ${o.listenerCount ? o.listenerCount + ' 个有效入口' : '未关联有效蓝图 ' + actionLink('blueprints', '去编辑', '', 'text-btn')}</p></div>
-  <div class="actions wrap">${o.listenerCount ? actionLink('history?events=1&operationId=' + o.id, '触发记录', 'history', 'text-btn') : ''}
-  ${o.target === 'project' ? button('trigger', '执行', 'bolt', 'btn compact', `data-op="${o.id}"`) : ''}
-  ${button('op-edit', '编辑', 'edit', 'btn compact', attr)}
-  ${iconButton('op-copy', '复制到项目', 'copy', attr)}${o.builtinKey ? iconButton('op-reset', '恢复内置定义', 'refresh', attr) : ''}</div></article>`
-     })
-     .join('') || empty('bolt', '还没有操作')
- } </div>`
-}
-
-function types() {
-  const items = (list, builtin) =>
-    `<div class="agent-grid">${list
-      .map((t) => {
-        const members =
-          t.kind === 'enum'
-            ? t.members.map((m) => m.name + ' = ' + m.value)
-            : t.fields.map((f) => f.name + ' · ' + typeName(f.type))
-        return `<article class="panel stack"><div class="row"><h3>${esc(t.name)}</h3><span class="badge">${t.kind === 'enum' ? '枚举' : '结构体'}</span>
- <span class="space"></span>${builtin ? '' : iconButton('type-edit', '编辑类型', 'edit', `data-id="${t.id}"`)}</div><p class="hint">${esc(members.join('，'))}</p></article>`
-      })
-      .join('')}</div>`
-  return `<p class="subtitle">自定义类型可以在操作参数、变量、请求表单和代理输出中重复使用。</p>${items(S.catalog.types)}
- <div class="section-title"><h2>内置复合类型与枚举</h2></div>${items(S.builtins, true)}`
+export function bindCatalog() {
+  const search = document.querySelector('#catalog-filter')
+  const root = document.querySelector('.catalog-directory')
+  const rows = [...root.querySelectorAll('[data-entry]')]
+  const detail = root.querySelector('.catalog-detail')
+  function pick(row) {
+    directory.selected = row.dataset.entry
+    for (const entry of rows) entry.querySelector('[data-pick]').setAttribute('aria-pressed', entry === row)
+    detail.replaceChildren(row.querySelector('template').content.cloneNode(true))
+  }
+  if (detail) {
+    for (const row of rows) row.querySelector('[data-pick]').onclick = () => pick(row)
+  }
+  search.oninput = () => {
+    directory.query = search.value
+    const term = directory.query.trim().toLowerCase()
+    for (const row of rows) row.hidden = !row.querySelector('.catalog-text').textContent.toLowerCase().includes(term)
+    const visible = rows.filter((row) => !row.hidden)
+    root.querySelector('.catalog-empty').hidden = !!visible.length
+    root.querySelector('.catalog-list').hidden = !visible.length
+    if (detail) {
+      detail.hidden = !visible.length
+      if (visible.length) pick(visible.find((row) => row.dataset.entry === directory.selected) || visible[0])
+    }
+  }
+  search.oninput()
 }
 
 function blueprintForm(h) {
@@ -115,19 +150,63 @@ function blueprintForm(h) {
   )
 }
 
+// 切换步骤只改变可见性，动态字段仍由原表单读写和校验。
+function catalogForm(title, sections, label, submit) {
+  const stepped = ['b', 'd', 'e'].includes(S.style)
+  const controls = sections.map(([text], i) => `<button type="button"><span>0${i + 1}</span>${text}</button>`).join('')
+  const content = sections.map(([text, body], i) => `<section class="catalog-section stack">
+    <h3>${stepped ? '' : '<span>0' + (i + 1) + '</span>'}${text}</h3>${body}</section>`).join('')
+  const form = modalForm(title, (stepped ? '<div class="catalog-steps">' + controls + '</div>' : '') + content, label, submit, 'editor catalog-form')
+  if (!stepped) return form
+  const steps = [...form.querySelectorAll('.catalog-steps button')]
+  const panels = [...form.querySelectorAll('.catalog-section')]
+  const save = form.querySelector('[type=submit]')
+  let active = 0
+  function selectStep(index) {
+    active = index
+    steps.forEach((step, i) => {
+      step.setAttribute('aria-pressed', i === active)
+      panels[i].hidden = i !== active
+    })
+    if (S.style === 'e') {
+      save.textContent = active === steps.length - 1 ? label : '下一步'
+      form.querySelector('.catalog-back').hidden = !active
+    }
+    form.querySelector('.form-body').scrollTop = 0
+  }
+  if (S.style === 'e') {
+    save.insertAdjacentHTML('beforebegin', '<button class="btn catalog-back" type="button">上一步</button>')
+    form.querySelector('.catalog-back').onclick = () => selectStep(active - 1)
+    save.onclick = (e) => {
+      if (active === steps.length - 1) return
+      e.preventDefault()
+      const invalid = panels[active].querySelector(':invalid')
+      if (invalid) invalid.reportValidity()
+      else selectStep(active + 1)
+    }
+  }
+  steps.forEach((step, i) => { step.onclick = () => selectStep(i) })
+  form.addEventListener('invalid', (event) => {
+    if (event.target === form.querySelector(':invalid'))
+      selectStep(panels.indexOf(event.target.closest('.catalog-section')))
+  }, true)
+  selectStep(0)
+  return form
+}
+
 function operationForm(op) {
-  const form = modalForm(
+  const form = catalogForm(
     op ? '编辑操作' : '新建操作',
-    input('name', '操作名称', op?.name, 'required autofocus placeholder="如，总结项目功能"') +
+    [['基本信息', input('name', '操作名称', op?.name, 'required autofocus placeholder="如，总结项目功能"') +
       select(
         'target',
         '使用位置',
         option('project', '项目操作', op?.target) + option('task', '任务操作', op?.target),
         op ? 'disabled' : ''
       ) +
-      check('pinned', '固定到项目工具栏或任务卡片', op?.pinned) +
-      '<div id="params"></div>' +
-      '<small>修改参数名称会保留原有连线。变更参数类型后，请在相关蓝图中重新连接并保存。</small>',
+      check('pinned', '固定到项目工具栏或任务卡片', op?.pinned)],
+     ['操作参数', '<div id="params"></div>' +
+      '<small>修改参数名称会保留原有连线。变更参数类型后，请在相关蓝图中重新连接并保存。</small>']],
     '保存操作',
     async (data) => {
       const body = {
@@ -140,8 +219,7 @@ function operationForm(op) {
       else await post(projectPath('operations'), body)
       changed(S.project.id)
       toast('操作已保存，可在蓝图中添加同名事件')
-    },
-    'editor'
+    }
   )
   const fields = fieldsEditor(op?.params)
   form.querySelector('#params').append(fields)
@@ -225,19 +303,19 @@ function enumForm(t) {
 }
 
 function typeForm(t) {
-  const form = modalForm(
+  const form = catalogForm(
     t ? '编辑类型' : '新建类型',
-    input('name', '类型名称', t?.name, 'required autofocus') +
+    [['基本信息', input('name', '类型名称', t?.name, 'required autofocus') +
       select(
         'kind',
         '类型种类',
         option('struct', '结构体', t?.kind) + option('enum', '枚举', t?.kind),
         t ? 'disabled' : ''
-      ) +
-      '<div class="type-fields"></div>' +
+      )],
+     ['类型定义', '<div class="type-fields"></div>' +
       (t
         ? '<small>更换字段类型、增减字段或修改枚举值会创建新类型，原类型和连线保留。建议同时改名以便区分。</small>'
-        : ''),
+        : '')]],
     '保存类型',
     async (data) => {
       const kind = sel.value
@@ -251,8 +329,7 @@ function typeForm(t) {
         : await post(projectPath('types'), value)
       changed(S.project.id)
       toast(t && result.id !== t.id ? '已建立新类型，原类型已保留' : '类型已保存')
-    },
-    'editor'
+    }
   )
   const sel = form.elements.kind
   let fields
@@ -270,14 +347,14 @@ function verificationForm() {
       <footer>${button('close', '取消')}${button('project-edit', '打开项目设置', 'settings', 'btn primary')}</footer>`)
     return
   }
-  modalForm(
-    '开发验收模板 · ' + project.name,
-    '<p class="hint">用户添加未完成任务后，开发代理实现需求。项目测试和独立审查都通过，卡片才进入已完成。</p>' +
-      input('name', '蓝图名称', '开发与自动验收', 'required') +
-      select('commandId', '测试命令', project.commands.map((c) => option(c.id, c.name)).join('')) +
-      select('reviewerId', '审查代理', option('', '跟随项目') + S.profiles.map((p) => option(p.id, p.name)).join(''), '', '每次审查都开启新会话。') +
-      input('repairs', '最多修复次数', 2, 'type="number" min="0" step="1" required', '测试或审查未通过时，在开发会话中修复并重新验收。填 0 则直接退回未完成。') +
-      '<p class="notice">创建后默认停用。启用前请先停用「默认开发」，以免同一需求开发两次。</p>',
+  catalogForm(
+    '开发验收模板',
+    [['基本信息', '<p class="hint">用户添加未完成任务后，开发代理实现需求。项目测试和独立审查都通过，卡片才进入已完成。</p>' +
+      input('name', '蓝图名称', '开发与自动验收', 'required')],
+     ['测试与独立审查', select('commandId', '测试命令', project.commands.map((c) => option(c.id, c.name)).join('')) +
+      select('reviewerId', '审查代理', option('', '跟随项目') + S.profiles.map((p) => option(p.id, p.name)).join(''), '', '每次审查都开启新会话。')],
+     ['未通过时', input('repairs', '最多修复次数', 2, 'type="number" min="0" step="1" required', '测试或审查未通过时，在开发会话中修复并重新验收。填 0 则直接退回未完成。') +
+      '<p class="notice">创建后默认停用。启用前请先停用「默认开发」，以免同一需求开发两次。</p>']],
     '创建并查看',
     async (data) => {
       const h = await post('projects/' + project.id + '/verification-blueprint', {

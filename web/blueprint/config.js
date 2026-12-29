@@ -96,6 +96,7 @@ function promptEditor(c, args, text = false) {
     box.setRangeText('⟦' + pick.value + '⟧', box.selectionStart, box.selectionEnd, 'end')
     box.focus()
     pick.value = ''
+    pick.dispatchEvent(new Event('input', { bubbles: true }))
   }
   el.read = () => {
     const fields = args.read()
@@ -164,7 +165,7 @@ function toolEditor(c) {
       return host.lastElementChild.querySelector('select')
     }
     for (const [key, prop] of Object.entries(t.inputSchema?.properties || {})) {
-      const select = bind(prop, '参数 · ' + key, c.inputTypes?.[key])
+      const select = bind(prop, '参数 ' + key, c.inputTypes?.[key])
       if (select) inputTypes.push([key, select])
     }
     outputType = bind(t.outputSchema, '工具返回值', c.outputType)
@@ -255,6 +256,7 @@ function nodeConfig(n) {
           before.value = before.value || after.value
           after.value = ''
         }
+        for (const field of [before, after]) field.dispatchEvent(new Event('input', { bubbles: true }))
       }
       event.onchange()
       break
@@ -266,7 +268,7 @@ function nodeConfig(n) {
           'operationId',
           '操作',
           S.catalog.operations
-            .map((o) => option(o.id, (o.target === 'task' ? '任务 · ' : '项目 · ') + o.name, c.operationId))
+            .map((o) => option(o.id, (o.target === 'task' ? '任务 ' : '项目 ') + o.name, c.operationId))
             .join(''),
           'required'
         )
@@ -292,7 +294,7 @@ function nodeConfig(n) {
         view.hidden = !cmd
         if (cmd)
           view.textContent =
-            [cmd.program, ...(cmd.args || [])].join(' ') + '\n工作目录 · ' + (cmd.directory || '项目根目录')
+            [cmd.program, ...(cmd.args || [])].join(' ') + '\n工作目录 ' + (cmd.directory || '项目根目录')
       }
       chosen.onchange()
       break
@@ -391,7 +393,7 @@ function nodeConfig(n) {
       type.onchange = () => {
         pick.innerHTML = properties(type.value)
           .map((f) =>
-            option(JSON.stringify(f.path), f.name + ' · ' + typeName(f.type), JSON.stringify(c.path))
+            option(JSON.stringify(f.path), f.name + ' ' + typeName(f.type), JSON.stringify(c.path))
           )
           .join('')
       }
@@ -515,7 +517,7 @@ export function configureNode(s, id) {
   const node = byID(s.g.nodes, id)
   if (!node) return
   const form = modalForm(
-    '配置 · ' + s.layout[id].name,
+    '配置 ' + s.layout[id].name,
     (node.kind === 'event.operation'
       ? ''
       : input('label', '显示名称', node.label, 'placeholder="留空使用默认名称"')) +
@@ -557,20 +559,21 @@ export function callAgent(s, id) {
   return v
 }
 
-export function ruleForm(s, id, port) {
+export function ruleForm(s, id, port, mode) {
   const node = byID(s.g.nodes, id)
   const path = node?.config?.path
   const target = node?.kind === 'variable.set' && port.id === 'value' ? path?.at(-1) : port.id
   const ext = ['mcpIds', 'skillIds'].includes(target) && port.type === 'text[]' ? target.slice(0, -3) : ''
   const inherit = ext && node?.kind === 'agent.call'
   const form = modalForm(
-    '输入 · ' + port.name + ' · ' + typeName(port.type),
+    '设置输入「' + port.name + '」（' + typeName(port.type) + '）',
     '<div class="slot"></div>' +
       (inherit ? '<small>指定空列表会清空本次调用的选择。代理配置保持不变。</small>' : ''),
     '应用到画布',
     () => s.change((g) => setRule(g, pair(id, port), rule.read()), [id])
   )
-  const rule = ruleEditor(port.type, port.rule, '未收到连线值时', {
+  // 点击节点上的加号直接填值。从检查面板打开时仍展示原有规则。
+  const rule = ruleEditor(port.type, mode === 'default' ? {} : port.rule, '未收到连线值时', {
     extension: ext,
     multiline: port.type === 'text' && !['model', 'name', 'title', 'path'].includes(port.id),
   })
@@ -593,6 +596,7 @@ export function ruleForm(s, id, port) {
     }
   }
   place(form, '.slot', rule)
+  rule.querySelector('.value-control > .field > :is(input,textarea):enabled')?.focus()
 }
 
 export function variableForm(s, id) {
@@ -671,7 +675,7 @@ export function liveForm(s, id) {
   }
   if (hasSession(v.type, s.catalog)) {
     return modalForm(
-      '当前值 · ' + v.name,
+      '当前值 ' + v.name,
       `<p>${esc(summary(v.type, current.value, s.catalog))}</p><small>清空共享变量后，其他引用仍可继续使用原会话。</small>`,
       '恢复初始值',
       reset
@@ -679,13 +683,13 @@ export function liveForm(s, id) {
   }
   const props = [{ path: [], name: '整个变量', type: v.type }, ...properties(v.type, true, s.catalog)]
   const form = modalForm(
-    '当前值 · ' + v.name,
+    '当前值 ' + v.name,
     '<p class="notice running">保存后立即影响所有执行下一次对该变量的读取。</p>' +
       (props.length > 1
         ? select(
             'property',
             '写入范围',
-            props.map((f, i) => option(i, f.name + ' · ' + typeName(f.type, s.catalog))).join('')
+            props.map((f, i) => option(i, f.name + ' ' + typeName(f.type, s.catalog))).join('')
           )
         : '') +
       '<div class="slot"></div>' +
@@ -757,9 +761,9 @@ export function boundaryForm(s, id) {
         .map((p, i) => {
           const label =
             (p.direction === 'in' ? '输入' : '输出') +
-            ' · ' +
+            ' ' +
             (p.type ? typeName(p.type) : '执行') +
-            ' · ' +
+            ' ' +
             p.targets.map((t) => s.layout[t[0]].name).join('、')
           return `<section class="definition">${input('pin-' + i, label, p.name, 'required')}
  <div class="row spread">${check('hide-' + i, '隐藏', p.hidden)}
@@ -813,7 +817,7 @@ export function boundaryForm(s, id) {
     const choices = origins
       .filter((v, i) => origins.findIndex((t) => same(t, v)) === i)
       .map((t) =>
-        option(JSON.stringify(t), s.layout[t[0]].name + ' · ' + portAt(s.layout[t[0]], 'out:' + t[1]).name)
+        option(JSON.stringify(t), s.layout[t[0]].name + ' ' + portAt(s.layout[t[0]], 'out:' + t[1]).name)
       )
       .join('')
     panel.innerHTML =

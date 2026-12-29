@@ -1,24 +1,9 @@
-/* 项目导航与三列看板 */
+/* 工作区表单和看板 */
 .wrap,
 .toolbar,
 .op-list,
 .card-bottom .actions {
   flex-wrap: wrap;
-}
-.bar {
-  gap: clamp(16px, 3vw, 54px);
-}
-nav a {
-  position: relative;
-  padding-inline: clamp(7px, 1vw, 16px);
-}
-.counter {
-  font-size: 11px;
-  background: var(--gold-bg);
-  color: var(--gold);
-  padding: 1px 5px;
-  border-radius: 6px;
-  font-weight: 650;
 }
 .stack,
 .field,
@@ -181,29 +166,6 @@ nav a {
 }
 .section-title h2 {
   font-size: 18px;
-}
-.project-switch {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-.project-switch .select-wrap {
-  margin-right: 0;
-}
-.project-switch select {
-  font-size: 15px;
-  color: var(--ink);
-  font-weight: 640;
-  max-width: min(250px, 40vw);
-}
-.project-switch .icon-btn {
-  width: 30px;
-  height: 30px;
-}
-.project-switch + .op-list {
-  padding-left: 12px;
-  border-left: 1px solid var(--line);
 }
 .op-list .btn,
 .card-bottom .btn,
@@ -601,43 +563,7 @@ nav a {
 .form-body > .notice {
   margin: 0;
 }
-@media (max-width: 1120px) {
-  .bar {
-    gap: 12px;
-  }
-  nav {
-    gap: 2px;
-  }
-  nav a {
-    gap: 5px;
-  }
-  .bar-end .shortcuts,
-  .divider {
-    display: none;
-  }
-  .project-switch select {
-    max-width: 190px;
-  }
-}
-@media (min-width: 801px) and (max-width: 955px) {
-  .bar-end .connection span + span {
-    display: none;
-  }
-  nav a svg {
-    display: none;
-  }
-}
 @media (max-width: 800px) {
-  .bar {
-    gap: 10px;
-  }
-  nav {
-    gap: 3px;
-  }
-  nav a {
-    padding: 7px 4px;
-    font-size: 13px;
-  }
   .toolbar {
     gap: 10px;
   }
@@ -672,20 +598,6 @@ nav a {
   .welcome p {
     max-width: 100%;
   }
-  nav a {
-    flex-direction: column;
-    font-size: 12px;
-    padding: 6px 2px;
-    gap: 4px;
-  }
-  nav a svg {
-    width: 18px;
-  }
-  .counter {
-    position: absolute;
-    right: 1px;
-    top: 0;
-  }
   .toolbar {
     display: flex;
   }
@@ -698,19 +610,10 @@ nav a {
   .toolbar [data-do='archive-view'] {
     order: 3;
   }
-  .toolbar .project-switch {
-    flex: 1 0 100%;
-  }
   .toolbar .op-list {
     flex-basis: 100%;
     padding-left: 0;
     border: 0;
-  }
-  .project-switch .select-wrap {
-    flex: 1;
-  }
-  .project-switch select {
-    max-width: 100%;
   }
   .toolbar .tabs {
     margin-left: 0;
@@ -768,22 +671,6 @@ nav a {
   .pick,
   .options {
     padding: 8px;
-  }
-}
-@media (max-width: 420px) {
-  .bar-end .connection span + span {
-    display: none;
-  }
-}
-@media (max-width: 365px) {
-  .brand {
-    font-size: 16px;
-  }
-  .bar-end {
-    gap: 2px;
-  }
-  nav a {
-    font-size: 11px;
   }
 }
 

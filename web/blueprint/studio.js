@@ -13,7 +13,6 @@ import {
   post,
   projectPath,
   badge,
-  option,
   showModal,
   confirmAction,
 } from '../ui.js'
@@ -32,6 +31,7 @@ import {
 } from './document.js'
 import { renderPalette, variableList, showPicker, closePicker } from './palette.js'
 import { setupCanvas } from './canvas.js'
+import { nodeIcon, stepLabel } from './cards.js'
 import { configureNode, variableForm, liveForm } from './config.js'
 import { inspect, inspectActions, timeline } from './inspector.js'
 import { graphChanges, revisionView, versionPanel } from './versions.js'
@@ -53,6 +53,8 @@ function structure(s) {
       'studio-tool',
       `title="${name}" aria-label="${name}" ${attr}`
     )
+  const horizontal = S.style === 'c' || S.style === 'd'
+  const index = `<div id="node-index" class="${horizontal ? 'studio-index' : 'side-scroll'}" aria-label="定位节点" ${horizontal ? '' : 'hidden'}></div>`
   const panelHead = (name, image, side) => `<div class="side-head">
     <div class="panel-grip"><b>${icon(image, 17)}${name}</b><i class="bp-grip"></i></div>
     ${iconButton('dock', '停靠面板', 'dock')}${iconButton(side, '关闭面板', 'close')}
@@ -65,16 +67,19 @@ function structure(s) {
   <div class="studio-tools" role="group" aria-label="蓝图工具">
     ${tool('side', steps, glyph, 'aria-pressed="false" data-panel="0" aria-controls="library"')}
     ${tool('side', '变量', 'cube', 'aria-pressed="false" data-panel="1" aria-controls="library"')}
+    ${tool(horizontal ? 'toggle-index' : 'side', '定位节点', 'target', `aria-pressed="${horizontal}" data-panel="2" aria-controls="node-index"`)}
     ${tool('right', right, 'list', 'aria-pressed="false" aria-controls="inspector"')}
     ${s.readonly ? '' : `<a class="studio-tool" href="#history?blueprintId=${esc(s.bid)}" title="执行记录" aria-label="执行记录">${icon('clock', 17)}<span>执行记录</span></a>`}
     <div class="space"></div>
     ${tool('fullscreen', '网页全屏', 'fullscreen', 'aria-pressed="false"')}
   </div>
+  ${horizontal ? index : ''}
   <div id="workspace" class="workspace">
     <aside id="library" aria-label="${steps}">
       ${panelHead(steps, glyph, 'left')}
       <div id="${s.preview ? 'versions' : s.detail ? 'timeline' : 'palette'}" class="side-scroll"></div>
       <div id="variables" class="side-scroll stack" hidden></div>
+      ${horizontal ? '' : index}
     </aside>
     <section id="viewport" aria-label="蓝图画布">
       <div id="graph"></div><div id="minimap" aria-hidden="true" hidden></div>
@@ -106,10 +111,9 @@ function structure(s) {
         <b>画布操作</b>
         <p>拖动空白处平移，滚轮缩放。点击节点查看详情。</p>
         ${s.readonly ? '' : '<p>双击空白处添加节点，双击节点编辑配置。拖出引脚可连接或添加匹配的节点。</p><p>按住 Shift 拖动框选，按 Delete 删除所选内容。</p>'}
-        <div><i class="pin exec"></i> 白色箭头决定执行顺序</div>
+        <div><i class="pin exec"></i> 箭头决定执行顺序</div>
         <div><i class="pin"></i> 彩色引脚传递数据，方形表示数组</div>
       </div>
-      <div class="jump">${icon('target', 16)}<select name="locate" aria-label="定位节点"></select></div>
       <div id="blank-graph" hidden>${icon('workflow', 38)}<h2>${s.readonly ? '没有可显示的节点' : '从一个事件开始'}</h2>
        ${s.readonly ? '' : '<p>打开节点库，或双击空白处添加节点。</p>' + button('add', '添加节点', 'plus', 'btn primary')}</div>
       <div id="issues" hidden></div>
@@ -118,7 +122,8 @@ function structure(s) {
       ${panelHead(right, 'list', 'right')}
       <div id="inspection" class="side-scroll stack"></div>
     </aside>
-  </div>`
+  </div>
+  ${S.style === 'b' ? '<div id="studio-console"></div>' : ''}`
 }
 
 function editTools(s) {
@@ -134,24 +139,33 @@ function editTools(s) {
 function header(s) {
   const h = s.head
   const pending = h.activeVersion !== h.savedVersion
-  $('.graph-title h1').textContent = h.name
+  const title = $('.graph-title h1')
+  title.textContent = title.title = h.name
+  const summary = $('#studio-console')
+  if (summary) {
+    const latest = s.detail && s.steps.at(-1)
+    summary.innerHTML = icon('terminal', 16) +
+      (latest
+        ? button('step', esc('#' + latest.id + '  ' + s.layout[latest.nodeId].name + '  ' + stepLabel(s.layout[latest.nodeId].kind, latest)), 'activity', 'text-btn', `data-step="${latest.id}"`)
+        : `<span>${s.g.nodes.length} 个节点</span><span>${s.g.edges.length} 条连线</span><span>${s.g.variables.length} 个变量</span>`) +
+      (!s.readonly ? button('validate', s.issues.length ? s.issues.length + ' 处问题' : '检查问题', 'check', 'text-btn') : '')
+  }
   $('#enabled').innerHTML = s.detail
     ? badge(s.detail.run.status)
     : `<small class="${h.enabled ? 'is-enabled' : ''}">${h.enabled ? '已启用' : '已停用'}</small>`
   const status = $('#version')
   status.classList.toggle('pending', pending)
   if (s.preview) {
-    status.textContent = '只读预览 v' + s.version + ' · ' + versionLabel(h)
+    status.textContent = '只读预览 v' + s.version +
+      (pending || s.version !== h.activeVersion ? '，' + versionLabel(h) : '')
     $('#studio-actions').innerHTML =
       actionLink('blueprint/' + s.bid, '返回编辑器', 'edit', 'btn compact') +
       (s.version !== h.savedVersion ? button('restore', '恢复为新版本', 'undo', 'btn primary compact') : '')
   } else if (s.detail) {
     const r = s.detail.run
-    status.textContent = r.finishedAt
-      ? '历史执行 v' + r.version + ' · ' + (pending ? versionLabel(h) : '当前生效 v' + h.activeVersion)
-      : '正在查看运行版 v' +
-        r.version +
-        (pending ? ' · 已保存 v' + h.savedVersion + ' · 全部节点退出后自动切换' : '')
+    status.title = '执行 #' + r.id
+    status.textContent = (r.finishedAt ? '回放' : '执行') + ' #' + r.id.slice(0, 8) + '，版本 v' + r.version +
+      (pending ? '，' + versionLabel(h) : r.version !== h.activeVersion ? '，当前生效 v' + h.activeVersion : '')
     let actions = r.finishedAt ? '' : button('stop', '停止执行', 'stop', 'btn compact red')
     actions += button('stop-chain', '停止整条事件链', 'stop', 'btn compact red')
     if (r.status === 'failed')
@@ -169,18 +183,7 @@ function header(s) {
     $('#studio-actions').innerHTML =
       actions + actionLink('blueprint/' + s.bid, '编辑蓝图', 'edit', 'btn compact')
   } else {
-    const prefix = '正在编辑 v' + s.version + ' · '
-    status.textContent =
-      prefix +
-      (pending
-        ? '当前运行 v' +
-          h.activeVersion +
-          ' · 新触发仍使用 v' +
-          h.activeVersion +
-          ' · 已保存 v' +
-          h.savedVersion +
-          '，空闲后生效'
-        : versionLabel(h))
+    status.textContent = (pending || s.version !== h.activeVersion ? '正在编辑 v' + s.version + '，' : '') + versionLabel(h)
     $('#dirty').textContent = s.saved !== snap(s.g) ? '未保存' : ''
     $('#studio-actions').innerHTML =
       (h.busy
@@ -212,7 +215,7 @@ function header(s) {
     .map((d) =>
       button(
         'locate',
-        esc((s.layout[d.nodeId]?.name || '蓝图') + ' · ' + d.message),
+        esc((s.layout[d.nodeId]?.name || '蓝图') + ' ' + d.message),
         'error',
         'issue',
         `data-id="${esc(d.nodeId)}"`
@@ -255,21 +258,20 @@ function reveal(panel, show) {
   workspace.classList.toggle('with-' + panel, open)
   if (open && window.innerWidth < 880)
     workspace.classList.remove('with-' + (panel === 'left' ? 'right' : 'left'))
+  const panels = document.querySelectorAll('#library > .side-scroll')
   for (const tab of document.querySelectorAll('.studio-tools [data-do=side]')) {
-    const current = tab.dataset.panel === ($('#variables').hidden ? '0' : '1')
+    const current = !panels[tab.dataset.panel].hidden
     tab.setAttribute('aria-pressed', current && workspace.classList.contains('with-left'))
   }
   $('.studio-tools [data-do=right]').setAttribute('aria-pressed', workspace.classList.contains('with-right'))
 }
 
 function setSide(panel) {
-  const variables = panel === '1'
   const tab = $('.studio-tools [data-panel="' + panel + '"]')
   const open = tab.getAttribute('aria-pressed') !== 'true'
   $('#library').setAttribute('aria-label', tab.title)
   $('#library .panel-grip b').innerHTML = tab.innerHTML
-  $('#library .side-scroll').hidden = variables
-  $('#variables').hidden = !variables
+  document.querySelectorAll('#library > .side-scroll').forEach((el, i) => { el.hidden = i !== Number(panel) })
   reveal('left', open)
 }
 
@@ -301,14 +303,18 @@ function setupPanels(s) {
       }
     }
   }
-  if (s.preview || (s.detail && window.innerWidth >= 880)) {
-    if (window.innerWidth >= 880) dock($(s.preview ? '#library' : '#inspector'))
-    reveal(s.preview ? 'left' : 'right', true)
-  }
-  const locate = $('.jump select')
-  locate.onchange = () => {
-    s.focus(locate.value)
-    locate.value = ''
+  const wide = workspace.clientWidth >= 930
+  if (s.preview) {
+    if (wide) dock($('#library'))
+    reveal('left', true)
+  } else if (wide) {
+    dock($('#inspector'))
+    // 编辑时先展示完整画布，选择节点后再打开属性。执行页保留步骤详情。
+    if (s.detail) reveal('right', true)
+    if ((S.style === 'b' || S.style === 'e') && workspace.clientWidth >= 1180) {
+      dock($('#library'))
+      setSide(s.detail ? '0' : '2')
+    }
   }
 }
 
@@ -363,10 +369,12 @@ export async function openStudio(root, page, id, tab, data) {
   function draw(fit = false, menu = false) {
     if (!byID(s.g.composites, s.inside)) s.inside = null
     s.canvas.draw()
-    const locate = $('.jump select')
-    locate.innerHTML =
-      option('', '定位节点') + s.g.nodes.map((n) => option(n.id, s.layout[n.id]?.name || n.kind)).join('')
-    locate.disabled = !s.g.nodes.length
+    const index = $('#node-index')
+    index.innerHTML = s.g.nodes.map((n, i) => {
+      const name = esc(s.layout[n.id]?.name || n.kind)
+      const label = `<small>${i + 1}</small>${nodeIcon(n.kind)}<span>${name}</span>`
+      return button('locate', label, '', 'visit', `data-id="${esc(n.id)}" aria-pressed="${s.ids.includes(n.id)}" title="${name}"`)
+    }).join('') || '<small>暂无节点</small>'
     if (fit) s.canvas.fit(true)
     if (!readonly && menu) renderPalette(s)
     if (s.detail) timeline(s)
@@ -377,6 +385,8 @@ export async function openStudio(root, page, id, tab, data) {
   function selected(ids, edge) {
     s.ids = ids
     s.edge = edge
+    for (const entry of $('#node-index').querySelectorAll('button'))
+      entry.setAttribute('aria-pressed', ids.includes(entry.dataset.id))
     if (s.detail) {
       const node = s.view.nodes.get(ids[0])
       const latest = s.steps.findLast((st) => (node?.members || ids).includes(st.nodeId))
@@ -569,6 +579,11 @@ export async function openStudio(root, page, id, tab, data) {
     side: ({ panel }) => {
       setSide(panel)
       s.canvas.adjust()
+    },
+    'toggle-index': () => {
+      const index = $('#node-index')
+      index.hidden = !index.hidden
+      $('[data-do=toggle-index]').setAttribute('aria-pressed', !index.hidden)
     },
     fullscreen,
     multi: () => {
