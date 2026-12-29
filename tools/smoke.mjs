@@ -16,7 +16,13 @@ async function api(path, data) {
 }
 for (const path of [
   '/blueprint/studio.js',
+  '/blueprint/replay.js',
+  '/blueprint/node-config.js',
+  '/blueprint/call-config.js',
   '/blueprint/versions.js',
+  '/detail.js',
+  '/output.js',
+  '/files.js',
   '/documents.js',
   '/documents-editor.js',
   '/document-options.js',
@@ -92,6 +98,10 @@ for (const rid of [...change.events[0].runIds, ...dispatch.runIds]) {
   assert.equal(detail.run.status, 'completed')
   if (rid === dispatch.runIds[0]) {
     const step = detail.steps.at(-1)
+    const summary = await api('runs/' + rid + '?summary=true')
+    assert.equal(summary.stepCount, detail.steps.length)
+    assert.equal(summary.canvasSteps.at(-1).id, step.id)
+    assert.deepEqual((await api('runs/' + rid + '/steps?around=' + step.id)).items, detail.steps)
     const result = await api('runs/' + rid + '/steps/' + step.id)
     assert.equal(result.outputs.text, '发行检查')
   }

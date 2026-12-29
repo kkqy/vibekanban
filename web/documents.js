@@ -1,7 +1,7 @@
 import { icon } from './icons.js'
 import {
   state as S, $, esc, date, empty, toast, byID, projectPath, request, post, patch, changed,
-  modalForm, showModal, input, option, select, confirmAction, navigateOrRefresh,
+  modalForm, showModal, input, option, select, confirmAction, navigateOrRefresh, documentRoute,
 } from './ui.js'
 import { openDocument, star } from './documents-editor.js'
 import { folderPaths, moveOptions } from './document-options.js'
@@ -9,15 +9,15 @@ import { folderPaths, moveOptions } from './document-options.js'
 const workspaces = new Map()
 let current
 
-export function closeDocumentEditor() {
+export function closeEditor() {
   current?.destroy()
   current = null
 }
 
-export function renderDocuments(main) {
+export function render(main) {
   const pid = S.project.id
   if (current?.pid !== pid || !current.panel.isConnected) {
-    closeDocumentEditor()
+    closeEditor()
     if (!workspaces.has(pid)) workspaces.set(pid, {
       folder: '', expanded: new Set(), sessions: new Map(), collapsed: false,
     })
@@ -120,7 +120,7 @@ function mount(main, pid, workspace) {
   function leaf(doc) {
     const title = esc(doc.title)
     return `<a class="docs-row docs-leaf" data-kind="doc" data-id="${esc(doc.id)}" data-parent="${esc(doc.folderId)}"
-      href="#documents/${esc(doc.id)}" draggable="${results == null && !favorites}" title="${title}"
+      href="#${esc(documentRoute(pid,doc.id))}" draggable="${results == null && !favorites}" title="${title}"
       ${S.id === doc.id ? 'aria-current="page"' : ''}>
       ${icon('file',16)}<span>${title}</span>${doc.favorite ? star : ''}${sessions.get(doc.id)?.dirty ? '<i aria-label="未保存"></i>' : ''}</a>`
   }
@@ -152,7 +152,7 @@ function mount(main, pid, workspace) {
     if (S.id) return
     const title = favorites ? '我的收藏' : list ? '搜索结果' : folder ? paths.get(folder) : '最近更新'
     const docs = list ?? (folder ? leaves(folder) : S.documents.toSorted((a,b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
-    const items = docs.map(d => `<a class="docs-entry" href="#documents/${esc(d.id)}">
+    const items = docs.map(d => `<a class="docs-entry" href="#${esc(documentRoute(pid,d.id))}">
       ${icon('file',19)}<span><b>${esc(d.title)}</b><small>${esc(paths.get(d.folderId))}</small></span>
       ${d.favorite ? star : ''}<small>v${d.version}</small><time>${date(d.updatedAt)}</time></a>`).join('')
     const dirs = list || !folder ? '' : subfolders(folder).map(f =>
@@ -197,7 +197,7 @@ function mount(main, pid, workspace) {
           expanded.add(item.id)
           workspace.folder = item.id
           changed(pid)
-        } else location.hash = 'documents/' + item.id
+        } else location.hash = documentRoute(pid,item.id)
       })
   }
 
@@ -262,13 +262,13 @@ function mount(main, pid, workspace) {
     }
     toast(`已导入 ${count} 篇文档`)
     clearFilter()
-    location.hash = 'documents/' + first.id
+    location.hash = documentRoute(pid,first.id)
   }
 
   async function trash() {
     const items = await request(base + '?deleted=true')
     showModal('回收站', `<div class="modal-body docs-trash">${items.map(item =>
-      `<div class="row"><a class="docs-entry" href="#documents/${esc(item.id)}">${icon('file',16)}
+      `<div class="row"><a class="docs-entry" href="#${esc(documentRoute(pid,item.id))}">${icon('file',16)}
         <span><b>${esc(item.title)}</b><small>${date(item.deletedAt)} 删除</small></span></a>
         <button class="btn compact" data-restore="${esc(item.id)}">恢复</button></div>`).join('') || empty('trash','回收站为空')}</div>`)
     $('.docs-trash').onclick = async e => {
@@ -278,7 +278,7 @@ function mount(main, pid, workspace) {
         const item = await patch(base + '/' + button.dataset.restore,{action:'restore'})
         $('#modal').close()
         clearFilter()
-        navigateOrRefresh('documents/' + item.id,pid)
+        navigateOrRefresh(documentRoute(pid,item.id),pid)
         toast('文档已恢复')
       } catch (err) { toast(err.message,true) }
     }
@@ -308,7 +308,7 @@ function mount(main, pid, workspace) {
       case 'root':
         clearFilter()
         selectFolder('')
-        if (S.id) location.hash = 'documents'
+        if (S.id) location.hash = documentRoute(pid)
         break
     }
     draw()
@@ -370,7 +370,7 @@ function mount(main, pid, workspace) {
       try {
         doc = await request(base + '/' + S.id)
       } catch (err) {
-        view.innerHTML = empty('file','无法打开文档',esc(err.message),'<a class="btn" href="#documents">返回文档中心</a>')
+        view.innerHTML = empty('file','无法打开文档',esc(err.message),`<a class="btn" href="#${esc(documentRoute(pid))}">返回文档中心</a>`)
         return
       }
     }

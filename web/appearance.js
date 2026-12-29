@@ -1,17 +1,17 @@
 import { icon } from './icons.js'
 
-export const styles = {
+const styles = {
   a: ['侧栏工作台', '在项目下展开功能'],
   b: ['开发控制台', '用页签切换最近的工作'],
   c: ['横向清单', '按行对齐任务和说明'],
   d: ['项目页签', '上排选项目，下排选功能'],
   e: ['双栏收件箱', '对照队列和任务详情'],
 }
-export const blueprints = {
+const blueprints = {
   original: '原版',
   ...Object.fromEntries(Object.entries(styles).map(([key, [name]]) => [key, name])),
 }
-export const editorThemes = {
+const editorThemes = {
   follow: '跟随界面',
   'github-light': 'GitHub Light',
   'github-dark': 'GitHub Dark',

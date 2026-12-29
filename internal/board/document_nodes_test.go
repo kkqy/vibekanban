@@ -40,7 +40,7 @@ func TestDocumentReadSnapshotAndEditConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(b.CreateBlueprint(p.ID, "修订", true, g))
-	id := must(b.TriggerWithDocument(op.ID, 0, doc.ID, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{DocumentID: doc.ID})).RunIDs[0]
 	waitRun(t, b, id, "completed")
 	current := must(b.Document(p.ID, doc.ID))
 	if current.Content != "旧正文＋追加" || current.Version != 2 {
@@ -90,25 +90,25 @@ func TestDocumentOperationRemapsNestedDefaults(t *testing.T) {
 	op := must(b.SaveOperation(source.ID, "", bp.Operation{Name: "对照", Target: "document", Params: []bp.Field{
 		{ID: "input", Name: "资料", Type: "struct:" + typ.ID, Rule: object{"default": value}},
 	}}, false))
-	if _, err := b.CopyOperation(op.ID, target.ID, nil); err == nil {
+	if _, err := b.CopyOperation(op.ID, target.ID, nil, nil); err == nil {
 		t.Fatal("跨项目复制应重新选择默认文档")
 	}
-	copied := must(b.CopyOperationWithDocuments(op.ID, target.ID, nil, map[string]string{first.ID: other.ID}))
-	if _, err := b.TriggerWithDocument(copied.ID, 0, first.ID, nil); err == nil {
+	copied := must(b.CopyOperation(op.ID, target.ID, nil, map[string]string{first.ID: other.ID}))
+	if _, err := b.Trigger(copied.ID, TriggerInput{DocumentID: first.ID}); err == nil {
 		t.Fatal("不能在其他项目中触发文档操作")
 	}
-	if _, err := b.TriggerWithDocument(copied.ID, 0, other.ID, object{"input": value}); err == nil {
+	if _, err := b.Trigger(copied.ID, TriggerInput{DocumentID: other.ID, Args: object{"input": value}}); err == nil {
 		t.Fatal("不能在结构体内传入其他项目的文档")
 	}
 	must(b.ChangeDocument(target.ID, other.ID, DocumentChange{Action: "edit", Title: new("最新标题"), BaseVersion: other.Version}))
-	d := must(b.TriggerWithDocument(copied.ID, 0, other.ID, nil))
+	d := must(b.Trigger(copied.ID, TriggerInput{DocumentID: other.ID}))
 	event := must(b.Event(d.EventID))["event"].(object)
 	doc := event["args"].(object)["input"].(object)["refs"].([]any)[0].(object)
 	if doc["id"] != other.ID || doc["title"] != "最新标题" || doc["projectId"] != target.ID {
 		t.Fatal("默认值应按目标文档标识取触发时的快照", doc)
 	}
 	must(b.ChangeDocument(target.ID, other.ID, DocumentChange{Action: "delete"}))
-	if _, err := b.TriggerWithDocument(copied.ID, 0, other.ID, nil); err == nil {
+	if _, err := b.Trigger(copied.ID, TriggerInput{DocumentID: other.ID}); err == nil {
 		t.Fatal("不能触发回收站中文档的操作")
 	}
 }
@@ -138,7 +138,7 @@ func TestInventoryUsesDocumentWithoutFileAndLinksBothTaskLists(t *testing.T) {
 	p := sampleProject(t, b)
 	doc := must(b.ChangeDocument(p.ID, "", DocumentChange{Action: "create", Title: new("需求"), Content: new("用户可以按日期查询和导出订单")}))
 	op := must(b.Catalog(p.ID)).Operations[0]
-	id := must(b.Trigger(op.ID, 0, object{"requirements": bp.Decode[object](doc.Document)})).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{Args: object{"requirements": bp.Decode[object](doc.Document)}})).RunIDs[0]
 	call := runner.next(t)
 	if !strings.Contains(call.Prompt, doc.Content) {
 		t.Fatal("项目盘点没有读取所选文档", call.Prompt)
@@ -175,7 +175,7 @@ func TestDocumentEditRequiresOriginalVersionAndPreservesOmittedContent(t *testin
 	{"kind":"exec","from":["invalid","fail"],"to":["rename","in"]},
 	{"kind":"data","from":["create","document"],"to":["rename","document"]},
 	{"kind":"data","from":["create","version"],"to":["rename","baseVersion"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, id, "completed")
 	steps := must(b.RunDetail(id))["steps"].([]Step)
 	if len(steps) != 4 || steps[2].ExitPort != "fail" || steps[3].ExitPort != "next" {

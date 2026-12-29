@@ -62,19 +62,16 @@ func authenticate(cfg config, mux *http.ServeMux) http.Handler {
 		http.SetCookie(w, cookie)
 	}
 	deny := func(w http.ResponseWriter, status int, code, message string) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(map[string]string{"code": code, "error": message})
+		writeJSON(w, status, map[string]string{"code": code, "error": message})
 	}
 
 	mux.HandleFunc("GET /api/v1/auth/session", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		local := isLocal(r)
 		user := ""
 		if !local {
 			user = cfg.User
 		}
-		json.NewEncoder(w).Encode(map[string]any{"local": local, "username": user})
+		writeJSON(w, http.StatusOK, map[string]any{"local": local, "username": user})
 	})
 	mux.HandleFunc("POST /api/v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		if !isLocal(r) {

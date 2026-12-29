@@ -258,19 +258,18 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if !ok {
 			return errors.New("没有可触发的操作")
 		}
-		var tid int64
-		var documentID string
+		input := TriggerInput{Args: in}
 		if op.Target == "task" || op.Target == "document" {
 			target, _ := in[op.Target].(object)
 			if op.Target == "task" {
-				tid = numberID(target["id"])
+				input.TaskID = numberID(target["id"])
 			} else {
-				documentID = bp.Text(target["id"])
+				input.DocumentID = bp.Text(target["id"])
 			}
-			in = maps.Clone(in)
-			delete(in, op.Target)
+			input.Args = maps.Clone(in)
+			delete(input.Args, op.Target)
 		}
-		d, err := b.emit(tx, r.ProjectID, p.Catalog, op, tid, documentID, in, origin)
+		d, err := b.emit(tx, r.ProjectID, p.Catalog, op, input, origin)
 		if err != nil {
 			return err
 		}

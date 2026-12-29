@@ -1,4 +1,4 @@
--- VibeKanban 基础结构 v4，依次应用 sessions.sql（v5）、automation.sql（v6）和 documents.sql（v7）。
+-- VibeKanban 基础结构 v4，依次应用 sessions.sql（v5）、automation.sql（v6）、documents.sql（v7）和 runtime_indexes.sql（v8）。
 -- 由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
 -- 连接打开时在事务外启用 foreign_keys 和 WAL。旧 tasks、events 仅供历史读取。
 -- 时间为 UTC 毫秒。表外生成的不透明 ID 使用 TEXT，任务、步骤和日志使用递增整数。

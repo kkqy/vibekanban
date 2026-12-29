@@ -24,7 +24,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	first := must(b.ChangeTask(p.ID, 0, object{"title": "订单", "status": "done"}, false)).Task.ID
 	second := must(b.ChangeTask(p.ID, 0, object{"title": "客户", "status": "done"}, false)).Task.ID
 	ask := func(tid int64, text string) string {
-		return must(b.Trigger(op.ID, tid, object{"message": text})).RunIDs[0]
+		return must(b.Trigger(op.ID, TriggerInput{TaskID: tid, Args: object{"message": text}})).RunIDs[0]
 	}
 	profile := must(profile(b.db, p.DefaultProfileID))
 	profile.Value["instructions"] = "只讨论需求"
@@ -38,7 +38,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	}
 	start.summary("任务拆解")
 	waitRun(t, b, initial, "completed")
-	links := must(b.TaskDetail(first))["sessions"].([]object)
+	links := must(b.TaskDetail(first, true))["sessions"].([]object)
 	if len(links) != 1 || links[0]["name"] != "需求讨论" || links[0]["provider"] != "claude" || links[0]["updatedAt"] == "" {
 		t.Fatal("任务详情应显示关联的会话", links)
 	}
@@ -123,9 +123,9 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	 {"id":"event","kind":"event.operation","config":{"operationId":"OPERATION"}},
 	 {"id":"remove","kind":"task.session.remove","inputs":{"task":{"default":{"resolve":"task","taskId":CARD}},"name":{"default":"需求讨论"}}}],
 	 "edges":[{"kind":"exec","from":["event","next"],"to":["remove","in"]}]}`, "CARD", encode(first)))
-	waitRun(t, b, must(b.Trigger(unlink.ID, 0, nil)).RunIDs[0], "completed")
+	waitRun(t, b, must(b.Trigger(unlink.ID, TriggerInput{})).RunIDs[0], "completed")
 	s := must(readSession(b.db, p.ID, ref))
-	if s.NativeID != one.SessionID || len(must(b.TaskDetail(first))["sessions"].([]object)) != 0 {
+	if s.NativeID != one.SessionID || len(must(b.TaskDetail(first, true))["sessions"].([]object)) != 0 {
 		t.Fatal("移除关联不应删除会话")
 	}
 	restart := ask(first, "重新开始")
@@ -157,7 +157,7 @@ func TestSessionSurvivesOutputFailureAndVariableReset(t *testing.T) {
 	 {"kind":"data","from":["load","value"],"to":["list","item0"]},
 	 {"kind":"data","from":["list","value"],"to":["pick","items"]},
 	 {"kind":"data","from":["pick","value"],"to":["ask","session"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	start := runner.next(t)
 	start.respond("已通过")
 	for range 2 {
@@ -205,7 +205,7 @@ func TestUpgradeV4KeepsLegacyTextPinsInactive(t *testing.T) {
 	downgradeTestBoard(t, b, "DROP TABLE task_sessions; DROP TABLE sessions; PRAGMA user_version=4;")
 	current := must(Open(t.Context(), b.dataDir, runner))
 	defer current.Close()
-	id := must(current.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(current.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	for range 2 {
 		c := runner.next(t)
 		if c.SessionID != "" {

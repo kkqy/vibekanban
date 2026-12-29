@@ -1,6 +1,6 @@
 import { state as S, esc, byID, statusNames, targetNames } from '../ui.js'
 import { icon } from '../icons.js'
-import { mathNames, comparisons } from './options.js'
+import { nodeDefinition } from './options.js'
 import { summary, typeName, hasSession } from '../fields.js'
 import { keyOf, portAt, source, pair, properties } from './document.js'
 
@@ -151,8 +151,7 @@ export function stepLabel(kind, step) {
   return step.requestId ? '待回答' : '待汇合'
 }
 function nodeState(s, n, singleExit) {
-  const ids = n.members || [n.id]
-  const steps = s.steps.filter((st) => ids.includes(st.nodeId) || ids.includes(st.error?.nodeId))
+  const steps = n.steps || []
   const active = steps.filter((st) => !st.finishedAt)
   if (active.length) {
     const st = active.at(-1)
@@ -166,7 +165,7 @@ function nodeState(s, n, singleExit) {
   }
   const failure = steps.findLast((st) => st.error)
   if (failure) return ['error', stepLabel(n.kind, failure)]
-  if (s.issues.some((d) => ids.includes(d.nodeId))) return ['error', '需修改']
+  if (s.issues.some((d) => n.id === d.nodeId || n.members?.includes(d.nodeId))) return ['error', '需修改']
   if (steps.length) {
     const phase = steps.at(-1).phase
     if (singleExit && phase === 'succeeded') return ['done']
@@ -235,11 +234,11 @@ function caption(s, n) {
     case 'mcp.call':
       return conf.tool || '工具调用'
     case 'math':
-      return mathNames[conf.op]
+      return nodeDefinition(n.kind).opNames[conf.op]
     case 'project.command':
       return byID(S.project?.commands || [], conf.commandId)?.name || '请选择命令'
     case 'compare':
-      return typeName(conf.type, s.catalog) + ' ' + comparisons[conf.op]
+      return typeName(conf.type, s.catalog) + ' ' + nodeDefinition(n.kind).opNames[conf.op]
     case 'pick':
     case 'switch':
       return '匹配 ' + typeName(conf.keyType, s.catalog)
@@ -408,7 +407,7 @@ export function nodeShape(s, n) {
   const [state, label] = nodeState(s, n, exec.out.length === 1)
   const status = label ? `<span class="bp-status">${esc(label)}</span>` : ''
   const title = `<b title="${esc(n.name)}">${esc(n.name || n.kind)}</b>`
-  const original = n.label && n.category === 'action' && S.nodes.find((item) => item.kind === n.kind)?.name
+  const original = n.label && n.category === 'action' && nodeDefinition(n.kind)?.name
   const sub = esc(original || caption(s, n))
   let kind = n.category
   let html

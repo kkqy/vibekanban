@@ -37,16 +37,6 @@ export const state = {
   builtins: [],
   nodes: [],
 }
-export const pages = {
-  board: ['看板', 'board'],
-  documents: ['文档', 'file'],
-  files: ['文件', 'folder'],
-  blueprints: ['蓝图', 'network'],
-  requests: ['待处理', 'inbox'],
-  history: ['执行记录', 'history'],
-  agents: ['代理中心', 'robot'],
-  suppliers: ['供应商', 'layers'],
-}
 export const stages = [
   { id: 'todo', title: '未完成', icon: 'todo' },
   { id: 'doing', title: '进行中', icon: 'running' },
@@ -89,6 +79,15 @@ export const providerName = (id) =>
   byID(state.providers, id)?.name || (id === 'api' ? '旧版 API 代理（已停用）' : id || '未配置')
 export const graphName = (id) => byID(state.blueprints, id)?.name || '蓝图'
 export const projectName = (id) => byID(state.projects, id)?.name || '项目'
+// 标签页独立选项目。只有新标签尚未选择时才用浏览器最近打开的项目。
+export function selectProject(id) {
+  sessionStorage.setItem('vk-project', id)
+  localStorage.setItem('vk-project', id)
+  if (state.project?.id !== id) {
+    state.search = ''
+    state.archived = false
+  }
+}
 export const uid = () => crypto.getRandomValues(new Uint32Array(2)).join('-')
 export const versionLabel = (h) =>
   h.activeVersion === h.savedVersion
@@ -102,11 +101,15 @@ export function navigateOrRefresh(route, projectId) {
   if (location.hash === '#' + route) changed(projectId)
   else location.hash = route
 }
-export const jsonText = (v) => esc(JSON.stringify(v, null, 2))
+export function jsonPanel(title, value, open = false) {
+  return `<details class="values" ${open ? 'open' : ''}><summary>${esc(title)}</summary><pre class="path">${esc(JSON.stringify(value, null, 2))}</pre></details>`
+}
 export const request = (path, method = 'GET', body) => api('v1/' + path, method, body)
 export const post = (path, body) => request(path, 'POST', body)
 export const patch = (path, body) => request(path, 'PATCH', body)
 export const projectPath = (path) => `projects/${state.project.id}/${path}`
+export const documentRoute = (projectId, id) =>
+  'documents' + (id ? '/' + id : '') + '?projectId=' + encodeURIComponent(projectId)
 export const option = (value, label, selected, disabled = false) =>
   `<option value="${esc(value)}" ${selected === value ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`
 export const agentMark = (id) =>

@@ -257,6 +257,100 @@ func TestOperationEventAndListeners(t *testing.T) {
 	}
 }
 
+func TestActiveStepsAcrossHistoryPages(t *testing.T) {
+	c := newAPIClient(t)
+	path := c.project("并发等待")
+	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "核对", Target: "project"}, 201)
+	nodes := []bp.Node{{ID: "wait", Kind: "ui.confirm"}}
+	var edges []bp.Edge
+	// 同一状态的执行超过历史列表默认的 50 条。每个入口只留一个等待步骤。
+	for i := range 51 {
+		id := fmt.Sprintf("entry%d", i)
+		nodes = append(nodes, entry(id, op.ID))
+		edges = append(edges, link(id, "wait"))
+	}
+	h := c.addGraph(path, "批量核对", true, nodes, edges...)
+	d := request[board.Dispatch](c, "POST", "operations/"+op.ID+"/trigger", bp.Values{}, 202)
+	for _, id := range d.RunIDs {
+		c.wait(id, "waiting")
+	}
+	url := "blueprints/" + h.ID + "/active-steps?version="
+	steps := request[[]board.ActiveStep](c, "GET", url+"1", nil, 200)
+	seen := map[string]bool{}
+	for _, s := range steps {
+		if s.NodeID != "wait" || s.Phase != "waiting" || s.RequestID == "" || seen[s.RunID] || !slices.Contains(d.RunIDs, s.RunID) {
+			t.Fatal(s)
+		}
+		seen[s.RunID] = true
+	}
+	if len(seen) != 51 || len(request[[]board.ActiveStep](c, "GET", url+"2", nil, 200)) != 0 {
+		t.Fatalf("活动步骤缺失或跨版本显示，v1 共 %d 个", len(seen))
+	}
+}
+
+func TestRunReplayAcrossStepPages(t *testing.T) {
+	c := newAPIClient(t)
+	path := c.project("执行回放")
+	op := request[bp.Operation](c, "POST", path+"operations", bp.Operation{Name: "批量展示", Target: "project"}, 201)
+	c.addGraph(path, "核对并展示", true, []bp.Node{
+		entry("start", op.ID), {ID: "wait", Kind: "ui.confirm"},
+		{ID: "loop", Kind: "for", Inputs: map[string]bp.Values{"start": {"default": 1}, "end": {"default": 26}, "step": {"default": 1}}},
+		{ID: "show", Kind: "ui.show", Inputs: map[string]bp.Values{"text": {"default": "已核对"}}},
+	}, link("start", "wait"),
+		bp.Edge{Kind: "exec", From: bp.Endpoint{"wait", "confirm"}, To: bp.Endpoint{"loop", "in"}},
+		bp.Edge{Kind: "exec", From: bp.Endpoint{"loop", "body"}, To: bp.Endpoint{"show", "in"}})
+	start := func() runView {
+		d := request[board.Dispatch](c, "POST", "operations/"+op.ID+"/trigger", bp.Values{}, 202)
+		return c.wait(d.RunIDs[0], "waiting")
+	}
+	first := start()
+	url := "runs/" + first.Run.ID
+	type summary struct {
+		Steps, CanvasSteps    []board.Step
+		StepCount, ErrorCount int
+		Branches              []bp.Values
+	}
+	live := request[summary](c, "GET", url+"?summary=true", nil, 200)
+	if live.Steps != nil || !reflect.DeepEqual(live.CanvasSteps, first.Steps) || len(live.Branches) != 1 || live.Branches[0]["waitingFor"] != "confirm" {
+		t.Fatal("等待时应保留请求和活动分支", live)
+	}
+	// 另一执行先占用一段编号，随后本次执行继续生成超过一页的步骤。
+	gap := start().Steps[0].ID
+	wait := first.Steps[1]
+	request[any](c, "POST", "requests/"+wait.RequestID+"/answer", board.Answer{Action: "submit", Indices: []int{0}}, 200)
+	all := c.wait(first.Run.ID, "completed").Steps
+	done := request[summary](c, "GET", url+"?summary=true", nil, 200)
+	if len(all) != 55 || done.StepCount != len(all) || done.ErrorCount != 0 || len(done.Branches) != 0 ||
+		!reflect.DeepEqual(done.CanvasSteps, []board.Step{all[0], all[1], all[53], all[54]}) {
+		t.Fatal("回放应保留每个节点最近的到达", done)
+	}
+
+	check := func(query string, want []board.Step, before, after bool) {
+		t.Helper()
+		page := request[struct {
+			Items               []board.Step
+			HasBefore, HasAfter bool
+		}](c, "GET", url+"/steps"+query, nil, 200)
+		if !reflect.DeepEqual(page.Items, want) || page.HasBefore != before || page.HasAfter != after {
+			t.Fatalf("分页 %s 与完整记录不符，得到 %+v", query, page)
+		}
+	}
+	check("", all[5:], true, false)
+	check("?after=0&limit=3", all[:3], false, true)
+	check(fmt.Sprintf("?after=%d&limit=3", wait.ID), all[2:5], true, true)
+	check(fmt.Sprintf("?before=%d&limit=3", gap), all[:2], false, true)
+	check(fmt.Sprintf("?around=%d&limit=3", all[2].ID), all[1:4], true, true)
+	check(fmt.Sprintf("?around=%d&limit=3", all[54].ID), all[52:], true, false)
+	check(fmt.Sprintf("?nodeId=loop&around=%d&limit=1", all[2].ID), all[2:3], false, true)
+	check("?errors=true", []board.Step{}, false, false)
+	request[any](c, "GET", fmt.Sprintf("%s/steps?around=%d", url, gap), nil, 404)
+	request[any](c, "GET", fmt.Sprintf("%s/steps?around=%d&nodeId=loop", url, wait.ID), nil, 404)
+	request[any](c, "GET", "runs/missing/steps", nil, 404)
+	for _, query := range []string{"before=1&after=0", "after=0&around=1", "before=0", "after=-1", "around=x", "limit=0", "limit=101"} {
+		request[any](c, "GET", url+"/steps?"+query, nil, 400)
+	}
+}
+
 func TestTaskRequestsKeepSeparateTargetsAndAnswers(t *testing.T) {
 	c := newAPIClient(t)
 	path := c.project("任务交互")
@@ -315,12 +409,17 @@ func TestTaskRequestsKeepSeparateTargetsAndAnswers(t *testing.T) {
 		t.Fatal(cancel)
 	}
 	for i, want := range targets {
+		path := fmt.Sprintf("tasks/%d", want.task.ID)
 		view := request[struct {
 			Card    board.Card
 			Results []bp.Values
-		}](c, "GET", fmt.Sprintf("tasks/%d", want.task.ID), nil, 200)
+		}](c, "GET", path, nil, 200)
 		if !reflect.DeepEqual(view.Card.Task, want.task) || len(view.Results) != i || len(view.Card.Requests) != 0 {
 			t.Fatal(view)
+		}
+		summary := request[bp.Values](c, "GET", path+"?summary=true", nil, 200)
+		if _, ok := summary["results"]; ok || summary["resultCount"] != float64(len(view.Results)) {
+			t.Fatal("任务摘要只应返回成果数", summary)
 		}
 	}
 }

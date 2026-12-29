@@ -7,6 +7,7 @@ const {
   normalize,
   boundaries,
   visibleGraph,
+  assignSteps,
   selectionCopy,
   paste,
   connect,
@@ -36,6 +37,23 @@ test('组合只给同侧可见的重名分支编号，保留原始名称和内�
   )
   assert.deepEqual(shown[1].targets, [['c', 'fail']])
   assert.equal(ports[2].name, '失败')
+})
+
+test('步骤同时标记动作和错误来源，折叠组合与实时刷新不重复累计', () => {
+  const pair = { id: 'pair', members: ['a', 'b'], ports: [] }
+  const g = normalize({ nodes: ['a', 'b', 'c'].map((id) => ({ id, at: [0, 0] })), composites: [pair] })
+  const first = { nodeId: 'a', error: { nodeId: 'b' } }
+  const second = { nodeId: 'c', error: { nodeId: 'a' } }
+  const view = visibleGraph(g, {})
+  assignSteps(view, [first, second])
+  assert.deepEqual(view.nodes.get('pair').steps, [first, second])
+  assert.deepEqual(view.nodes.get('c').steps, [second])
+  assignSteps(view, [second])
+  assert.deepEqual(view.nodes.get('pair').steps, [second])
+  const inside = visibleGraph(g, {}, 'pair')
+  assignSteps(inside, [first, second])
+  assert.deepEqual(inside.nodes.get('a').steps, [first, second])
+  assert.deepEqual(inside.nodes.get('b').steps, [first])
 })
 
 test('合并输入只合并外观，展开后仍有两份独立的真实连线与默认值', () => {

@@ -45,6 +45,22 @@ type legacyEvent struct {
 	Text    string    `json:"text"`
 }
 
+// 下标是升级后的版本。空库从完整的 v4 结构开始，之后与旧库共用升级脚本。
+var migrations = [...]string{
+	2: `ALTER TABLE projects ADD COLUMN commands_json TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE steps ADD COLUMN wake_at INTEGER;
+  CREATE INDEX steps_wake ON steps(wake_at) WHERE phase='waiting' AND wake_at IS NOT NULL;`,
+	3: "CREATE TABLE agent_launches (provider TEXT PRIMARY KEY, settings_json TEXT NOT NULL)",
+	4: `CREATE TABLE suppliers (id TEXT PRIMARY KEY,body TEXT NOT NULL);
+  CREATE TABLE agent_defaults (provider TEXT PRIMARY KEY, supplier_id TEXT NOT NULL REFERENCES suppliers(id));`,
+	5: design.SessionSchema,
+	6: design.AutomationSchema,
+	7: design.DocumentSchema,
+	8: design.RuntimeIndexes,
+}
+
+const schemaVersion = len(migrations) - 1
+
 func (b *Board) migrate() error {
 	if _, err := b.writer.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return err
@@ -56,57 +72,31 @@ func (b *Board) migrate() error {
 	if err := b.writer.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version == 7 {
+	if version == schemaVersion {
 		return nil
 	}
-	if version < 0 || version > 7 {
+	if version < 0 || version > schemaVersion {
 		return fmt.Errorf("不支持数据库版本 %d", version)
 	}
 	return b.update(func(tx *sql.Tx) error {
+		from := version
 		if version == 0 {
-			if _, err := tx.Exec(design.Schema); err != nil {
+			if _, err := tx.Exec(design.BaseSchema); err != nil {
 				return err
 			}
-			if b.legacy {
-				if err := b.migrateLegacy(tx); err != nil {
-					return fmt.Errorf("迁移旧看板失败 %w", err)
-				}
-			}
-		} else {
-			if version == 1 {
-				if _, err := tx.Exec(`ALTER TABLE projects ADD COLUMN commands_json TEXT NOT NULL DEFAULT '[]';
-				ALTER TABLE steps ADD COLUMN wake_at INTEGER;
-				CREATE INDEX steps_wake ON steps(wake_at) WHERE phase='waiting' AND wake_at IS NOT NULL;`); err != nil {
-					return err
-				}
-			}
-			// 已有代理配置、历史会话和不可变的图版本保持原样。
-			if version < 3 {
-				if _, err := tx.Exec("CREATE TABLE agent_launches (provider TEXT PRIMARY KEY, settings_json TEXT NOT NULL)"); err != nil {
-					return err
-				}
-			}
-			if version < 4 {
-				if _, err := tx.Exec(`CREATE TABLE suppliers (id TEXT PRIMARY KEY,body TEXT NOT NULL);
-					CREATE TABLE agent_defaults (provider TEXT PRIMARY KEY, supplier_id TEXT NOT NULL REFERENCES suppliers(id));`); err != nil {
-					return err
-				}
-			}
-			if version < 5 {
-				if _, err := tx.Exec(design.SessionSchema); err != nil {
-					return err
-				}
-			}
-			if version < 6 {
-				if _, err := tx.Exec(design.AutomationSchema); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.Exec(design.DocumentSchema); err != nil {
+			from = 4
+		}
+		for _, upgrade := range migrations[from+1:] {
+			if _, err := tx.Exec(upgrade); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec("PRAGMA user_version=7")
+		if version == 0 && b.legacy {
+			if err := b.migrateLegacy(tx); err != nil {
+				return fmt.Errorf("迁移旧看板失败 %w", err)
+			}
+		}
+		_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion))
 		return err
 	})
 }

@@ -33,7 +33,8 @@ import { renderPalette, variableList, showPicker, closePicker } from './palette.
 import { setupCanvas } from './canvas.js'
 import { nodeIcon, stepLabel } from './cards.js'
 import { configureNode, variableForm, liveForm } from './config.js'
-import { inspect, inspectActions, timeline } from './inspector.js'
+import { inspect, inspectActions } from './inspector.js'
+import { setupReplay } from './replay.js'
 import { graphChanges, revisionView, versionPanel } from './versions.js'
 
 const drafts = new Map()
@@ -237,21 +238,16 @@ function header(s) {
 
 async function liveState(s) {
   if (s.preview) return
-  const live = request('blueprints/' + s.bid + '/variables')
-  if (s.readonly) s.steps = s.detail.steps
-  else {
-    s.steps = []
-    if (s.head.busy && s.head.activeVersion === s.version) {
-      const path = 'runs?projectId=' + S.project.id + '&blueprintId=' + s.bid + '&status='
-      const sets = await Promise.all(['queued', 'running', 'waiting'].map((status) => request(path + status)))
-      const runs = await Promise.all(sets.flatMap((group) => group.items.map((r) => request('runs/' + r.id))))
-      s.steps = runs.flatMap((d) =>
-        d.steps.filter((st) => !st.finishedAt).map((st) => ({ ...st, runId: d.run.id }))
-      )
-    }
-  }
-  s.live = await live
-  if (s.readonly && (s.version !== s.head.activeVersion || s.detail.run.finishedAt)) s.live = []
+  const path = 'blueprints/' + s.bid
+  const active = s.head.activeVersion === s.version
+  const shared = s.g.variables.some((v) => v.scope !== 'run' && v.scope !== 'branch')
+  const showValues = shared && (!s.detail || (active && !s.detail.run.finishedAt))
+  const [live, steps] = await Promise.all([
+    showValues ? request(path + '/variables') : [],
+    s.detail ? s.detail.canvasSteps : active && s.head.busy ? request(path + '/active-steps?version=' + s.version) : [],
+  ])
+  s.live = live
+  s.steps = steps
 }
 function reveal(panel, show) {
   const workspace = $('#workspace')
@@ -333,6 +329,11 @@ async function describe(s, graph) {
   return post(projectPath('ports'), s.readonly ? { graph, catalog: s.catalog } : { graph })
 }
 
+async function loadLayout(s) {
+  const [layout] = await Promise.all([describe(s, s.g), liveState(s)])
+  s.layout = layout
+}
+
 export async function openStudio(root, page, id, tab, data) {
   const preview = page === 'blueprint' && !!tab
   const readonly = page === 'run' || preview
@@ -365,8 +366,8 @@ export async function openStudio(root, page, id, tab, data) {
   }
   root.innerHTML = structure(s)
   setupPanels(s)
-  const [layout] = await Promise.all([describe(s, s.g), liveState(s)])
-  s.layout = layout
+  await loadLayout(s)
+  if (s.detail) s.replay = setupReplay(s)
   function draw(fit = false, menu = false) {
     if (!byID(s.g.composites, s.inside)) s.inside = null
     s.canvas.draw()
@@ -378,22 +379,19 @@ export async function openStudio(root, page, id, tab, data) {
     }).join('') || '<small>暂无节点</small>'
     if (fit) s.canvas.fit(true)
     if (!readonly && menu) renderPalette(s)
-    if (s.detail) timeline(s)
     variableList(s)
     header(s)
     inspect(s)
   }
-  function selected(ids, edge) {
+  function selected(ids, edge, visit) {
     s.ids = ids
     s.edge = edge
     for (const entry of $('#node-index').querySelectorAll('button'))
       entry.setAttribute('aria-pressed', ids.includes(entry.dataset.id))
     if (s.detail) {
-      const node = s.view.nodes.get(ids[0])
-      const latest = s.steps.findLast((st) => (node?.members || ids).includes(st.nodeId))
-      s.stepId = latest?.id
+      s.visit = visit ?? s.view.nodes.get(ids[0])?.steps.at(-1)
       variableList(s)
-      timeline(s)
+      s.replay.selected()
     }
     $('#inspection').scrollTop = 0
     if (ids.length || edge != null) {
@@ -412,26 +410,18 @@ export async function openStudio(root, page, id, tab, data) {
   s.enter = (id) => {
     s.inside = id
     s.ids = []
-    s.stepId = null
+    s.visit = null
     s.edge = null
     draw(true)
+    s.replay?.selected()
   }
-  s.focus = (id) => {
+  s.focus = (id, visit) => {
     if (!id) return
     const c = s.g.composites.find((c) => c.members.includes(id))
     if (!s.view.nodes.has(id) && s.inside !== c?.id) s.enter(c?.id)
     s.canvas.select([id])
-    selected([id])
+    selected([id], null, visit)
     s.canvas.center(id)
-  }
-  s.chooseStep = (step) => {
-    const st = byID(s.steps, step)
-    if (!st) return
-    s.focus(st.nodeId)
-    s.stepId = step
-    variableList(s)
-    timeline(s)
-    inspect(s)
   }
   s.configure = (id) => configureNode(s, id)
 
@@ -569,6 +559,12 @@ export async function openStudio(root, page, id, tab, data) {
   }
   const actions = {
     ...inspectActions(s),
+    ...s.replay?.actions,
+    'show-errors': () => {
+      if ($('.studio-tools [data-panel="0"]').getAttribute('aria-pressed') !== 'true') setSide('0')
+      s.canvas.adjust()
+      return s.replay.actions['step-filter']({ filter: 'errors' })
+    },
     left: () => {
       reveal('left', false)
       s.canvas.adjust()
@@ -580,6 +576,7 @@ export async function openStudio(root, page, id, tab, data) {
     side: ({ panel }) => {
       setSide(panel)
       s.canvas.adjust()
+      if (panel === '0') return s.replay?.selected()
     },
     'toggle-index': () => {
       const index = $('#node-index')
@@ -714,25 +711,30 @@ export async function openStudio(root, page, id, tab, data) {
         await versionPanel(s)
       return
     }
+    const finished = s.detail?.run.finishedAt
     if (readonly) s.detail = extra
     else if (snap(s.catalog) !== snap(S.catalog)) {
       s.catalog = S.catalog
-      s.layout = await describe(s, s.g)
-      draw(false, true)
+      await loadLayout(s)
+      return draw(false, true)
     }
     await liveState(s)
     header(s)
-    variableList(s)
     s.canvas.states()
-    if (!readonly && s.ids.length) inspect(s)
-    if (readonly) {
-      timeline(s)
-      if (step !== tab) {
-        tab = step
-        s.chooseStep(Number(step))
-      }
-      inspect(s)
+    if (readonly && step !== tab) {
+      tab = step
+      if (step) return s.replay.choose(Number(step))
+      s.canvas.select([])
+      return selected([])
     }
+    if (readonly) {
+      // 已结束的步骤不会再更新，概览中的重试记录仍可能增加。
+      if (finished && s.visit) return
+      s.visit = byID(s.steps, s.visit?.id) || s.visit || s.view.nodes.get(s.ids[0])?.steps.at(-1)
+      if (!finished) s.replay.refresh()
+    }
+    variableList(s)
+    if (readonly || s.ids.length) inspect(s)
   }
   s.destroy = () => {
     if (!readonly && s.saved !== snap(s.g))
@@ -750,6 +752,9 @@ export async function openStudio(root, page, id, tab, data) {
   }
   draw(true, true)
   if (preview) await versionPanel(s)
-  else if (readonly && tab) s.chooseStep(Number(tab))
+  else if (s.detail) {
+    if (tab) await s.replay.choose(Number(tab))
+    else await s.replay.selected()
+  }
   return s
 }

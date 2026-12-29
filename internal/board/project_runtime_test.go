@@ -24,11 +24,11 @@ func TestProjectConcurrencySkipsFullProjects(t *testing.T) {
 	other := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "串行调用", simpleAgentGraph)
 	independent, _ := operationGraph(t, b, other.ID, "独立调用", simpleAgentGraph)
-	first := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	first := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	a := runner.next(t)
-	second := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	second := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	awaitStep(t, b, second, "call", "ready")
-	third := must(b.Trigger(independent.ID, 0, nil)).RunIDs[0]
+	third := must(b.Trigger(independent.ID, TriggerInput{})).RunIDs[0]
 	c := runner.next(t)
 	if c.Dir != other.Path || b.ActiveAgents() != 2 {
 		t.Fatal("串行项目占用了另一个项目的名额")
@@ -70,7 +70,7 @@ func TestBreakpointHoldsQueuedSessionAndChangingDirectoryInvalidatesIt(t *testin
  {"kind":"data","from":["start","session"],"to":["two","session"]},
  {"kind":"exec","from":["fork","c"],"to":["confirm","in"]},
  {"kind":"exec","from":["confirm","confirm"],"to":["pause","in"]}]}`, "CARD", encode(card.ID)))
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	runner.next(t).summary("开始")
 	first := runner.next(t)
 	waiting := "two"
@@ -88,7 +88,7 @@ func TestBreakpointHoldsQueuedSessionAndChangingDirectoryInvalidatesIt(t *testin
 	}
 	must(b.SaveProject(p.ID, object{"concurrency": 1}))
 	other, _ := operationGraph(t, b, p.ID, "独立调用", simpleAgentGraph)
-	testID := must(b.Trigger(other.ID, 0, nil)).RunIDs[0]
+	testID := must(b.Trigger(other.ID, TriggerInput{})).RunIDs[0]
 	first.summary("已回答")
 	next := runner.next(t)
 	if next.SessionID != "" {
@@ -140,7 +140,7 @@ func TestRetryFailedBranchRejectsTimer(t *testing.T) {
  "edges":[{"kind":"exec","from":["e","next"],"to":["fork","in"]},
  {"kind":"exec","from":["fork","a"],"to":["work","in"]},
  {"kind":"exec","from":["fork","b"],"to":["delay","in"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	runner.next(t).fail()
 	awaitStep(t, b, id, "work", "failed")
 	awaitStep(t, b, id, "delay", "waiting")

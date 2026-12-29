@@ -131,6 +131,9 @@ func (n Node) IsAgentCall() bool { return n.Kind == "agent.call" || n.Kind == "s
 // 图配置和运行值使用同一种 JSON 表示，只在需要具名字段时解码。
 func Decode[T any](v any) T {
 	var out T
+	if v == nil {
+		return out
+	}
 	b, err := json.Marshal(v)
 	if err == nil {
 		_ = json.Unmarshal(b, &out)

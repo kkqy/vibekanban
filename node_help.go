@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json/v2"
+	"slices"
 	"sync"
 
 	"github.com/kkqy/vibekanban/docs/design"
@@ -46,9 +47,16 @@ var nodeHelp = sync.OnceValues(func() ([]nodeHelpEntry, error) {
 	library := bp.Library()
 	entries := make([]nodeHelpEntry, len(library))
 	for _, d := range library {
+		// 在画布外打开手册也能按运算名称搜索，无需再请求节点库。
+		article := articles[d.Kind]
+		for _, op := range d.Config["op"] {
+			if !slices.Contains(article.Keywords, op.Label) {
+				article.Keywords = append(article.Keywords, op.Label)
+			}
+		}
 		entries[d.Menu.Order] = nodeHelpEntry{
 			Kind: d.Kind, Name: d.Name, Group: d.Menu.Group, Category: d.Category,
-			Ports: d.Ports, nodeArticle: articles[d.Kind],
+			Ports: d.Ports, nodeArticle: article,
 		}
 	}
 	// 组合由画布折叠生成，没有可在节点库直接添加的预设。

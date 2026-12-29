@@ -1,6 +1,6 @@
 # VibeKanban 实施设计
 
-本文说明当前 Go 单体、SQLite 和内嵌 Web 界面如何落实[产品需求](prd.md)。最初的实施计划基于仓库 `cf7090b` 和 PRD 第 1 至 12 节。[架构复审](design/architecture-review.md)分别记录以 `27acd7b` 为基线的第一阶段实测和[第二阶段六项改进](design/architecture-review.md#第二阶段六项改进)的收益与代价。安装与使用见 [README](../README.md) 和[配置说明](configuration.md)。
+本文说明当前 Go 单体、SQLite 和内嵌 Web 界面如何落实[产品需求](prd.md)。最初的实施计划基于仓库 `cf7090b` 和 PRD 第 1 至 12 节。[架构复审](design/architecture-review.md)保留各阶段的实测和取舍。[第三阶段](design/architecture-review.md#第三阶段)涵盖蓝图并行状态、按需加载、数据库索引、文档备份和后续建议。安装与使用见 [README](../README.md) 和[配置说明](configuration.md)。
 
 **第一条交付链路**从手工新增一张未完成任务开始，默认开发蓝图调用项目代理，按结果移动卡片，在同一张卡上打开本次执行。把蓝图停用后再加卡，只有看板发生变化。参见[自动化测试](../internal/board/board_test.go)和[发行检查](../tools/smoke.mjs)。
 
@@ -76,10 +76,11 @@ flowchart LR
 
 | 实施位置 | 关键入口 | 职责 |
 | --- | --- | --- |
-| [节点库](../internal/blueprint/library.go)、[编译](../internal/blueprint/compile.go)和[引脚](../internal/blueprint/ports.go) | `Library`、`Compile`、`Describe` | 提供菜单和引脚描述，建立事件入口、执行后继和数据来源索引 |
+| [节点库](../internal/blueprint/library.go)、[编译](../internal/blueprint/compile.go)和[引脚](../internal/blueprint/ports.go) | `Library`、`Layout`、`Describe`、`Compile` | 节点库提供创建预设与[固定选项](../internal/blueprint/options.go)。按节点族定义引脚，草稿预览与编译共用。编译时建立事件入口、执行后继和数据来源索引 |
 | [版本保存](../internal/board/blueprints.go)和[计划缓存](../internal/board/plan_cache.go) | `prepareRevision`、`saveRevision`、`activateIfIdle`、`plan` | 用户保存时在写事务外编译和编码，提交时重读活动状态。空闲即生效，忙时等整图空闲后切到最新保存版。按蓝图 ID 与版本保留最近使用的 128 份编译计划 |
 | [求值](../internal/blueprint/eval.go) | `ResolveInputs`、`Prompt`、`Outputs` | 对一次动作取参做缓存，保存函数取值轨迹，按类型解释回复 |
-| [分发](../internal/board/events.go) | `dispatchEvent` | 与手工或自动写入共用事务。持久化触发快照，按生效版本创建执行和初始步骤 |
+| [分发](../internal/board/events.go) | `Trigger`、`emit`、`dispatchEvent` | 手工与蓝图操作共用 `TriggerInput`。在写入事务中持久化触发快照，按生效版本创建执行和初始步骤 |
+| [任务与执行查询](../internal/board/history.go) | `TaskDetail`、`ActiveSteps`、`RunSummary`、`RunSteps`、`RunDetail` | 任务抽屉按需取成果。蓝图编辑器按版本读取活动步骤，执行画布读取摘要，时间线和节点到达记录按步骤编号分页。原完整详情接口继续可用 |
 | [调度](../internal/board/scheduler.go) | `claim`、`perform` | 按可用名额认领步骤，组织取参和执行，提交结果并推进 |
 | [节点执行](../internal/board/nodes.go)和[外部调用](../internal/board/external.go) | `resolve`、`local`、`external` | 解析节点输入，在事务内执行本地动作。启动代理与工具前先提交调用记录，再于事务外调用 |
 | [本机转接](../internal/agent/relay.go) | `startRelay` | 仅在客户端与供应商协议不匹配时监听 `127.0.0.1` 的随机端口，每次使用独立临时凭据。按保存的地址和选定模型转发生成请求，不跟随重定向，不记录请求和响应正文。客户端退出或任务取消时关闭 |

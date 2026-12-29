@@ -1,6 +1,6 @@
 import {
   $, state as S, actionLink, button, input, option, select, modalForm, confirmAction,
-  request, post, toast, navigateOrRefresh,
+  request, post, toast, navigateOrRefresh, selectProject,
 } from './ui.js'
 import { profileOptions } from './fields.js'
 
@@ -111,9 +111,7 @@ function restoreForm() {
       if (missing.size)
         body.profileBindings = Object.fromEntries([...missing].map((id) => [id, data.get('profile-' + id)]))
       const project = await post('projects/restore', body)
-      localStorage.setItem('vk-project', project.id)
-      S.search = ''
-      S.archived = false
+      selectProject(project.id)
       $('#modal').close()
       navigateOrRefresh('board')
       toast('已恢复到「' + project.name + '」，蓝图已停用')

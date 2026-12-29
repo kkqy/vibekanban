@@ -25,14 +25,14 @@ func TestEventHistoryGroupsRunsAcrossPages(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	p := sampleProject(t, b)
 	op := must(b.SaveOperation(p.ID, "", bp.Operation{Name: "分发", Target: "project"}, false))
-	empty := must(b.Trigger(op.ID, 0, nil))
+	empty := must(b.Trigger(op.ID, TriggerInput{}))
 	must(b.CreateBlueprint(p.ID, "两个入口", true, bp.Graph{Format: 1, Nodes: []bp.Node{
 		{ID: "a", Kind: "event.operation", Config: object{"operationId": op.ID}},
 		{ID: "b", Kind: "event.operation", Config: object{"operationId": op.ID}},
 	}}))
 	want := map[string][]string{empty.EventID: {}}
 	for range 2 {
-		d := must(b.Trigger(op.ID, 0, nil))
+		d := must(b.Trigger(op.ID, TriggerInput{}))
 		want[d.EventID] = d.RunIDs
 	}
 	filter := Filter{Operation: op.ID, Limit: 2}
@@ -80,7 +80,7 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 	}
 	must(b.CreateBlueprint(pr.ID, "审查", true, g))
 	m := must(b.ChangeTask(pr.ID, 0, object{"title": "订单", "status": "done"}, false))
-	d := must(b.Trigger("review", m.Task.ID, object{}))
+	d := must(b.Trigger("review", TriggerInput{TaskID: m.Task.ID}))
 	id := d.RunIDs[0]
 	planner := runner.next(t)
 	planner.outputs(`{"points":["编码","分页"]}`)
@@ -113,7 +113,7 @@ func TestParallelTeamSharesSlotsAndIntegratesResults(t *testing.T) {
 		t.Fatal("等待用户不应占用代理")
 	}
 	q := must(b.Requests(pr.ID, m.Task.ID, id, true))[0]
-	card := must(b.TaskDetail(m.Task.ID))["card"].(Card)
+	card := must(b.TaskDetail(m.Task.ID, true))["card"].(Card)
 	if len(card.Requests) != 1 || card.Requests[0] != q["id"] {
 		t.Fatal("任务详情应关联当前待处理请求", card.Requests)
 	}
@@ -151,14 +151,14 @@ func TestRestartRetainsJoinRequestAndPendingVersion(t *testing.T) {
 	p := sampleProject(t, b)
 	op, h := operationGraph(t, b, p.ID, "检查", joinGraph)
 	start := func() Run {
-		d := must(b.Trigger(op.ID, 0, object{}))
+		d := must(b.Trigger(op.ID, TriggerInput{}))
 		return waitRun(t, b, d.RunIDs[0], "waiting")
 	}
 	r1 := start()
 	blank := bp.Graph{Format: 1}
-	must(b.UpdateBlueprint(h.ID, nil, nil, &blank))
+	h = must(b.SaveBlueprint(h.ID, h.SavedVersion, blank))
 	r2 := start()
-	must(b.UpdateBlueprint(h.ID, nil, nil, &blank))
+	must(b.SaveBlueprint(h.ID, h.SavedVersion, blank))
 	must(b.Stop(r1.ID))
 	q := must(b.Requests(p.ID, 0, r2.ID, true))[0]
 	if q["fields"] != nil {
@@ -186,7 +186,7 @@ func TestRestartRetainsJoinRequestAndPendingVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRun(t, b, r2.ID, "completed")
-	if must(b.Revision(h.ID, 0)).Blueprint.ActiveVersion != 3 || len(must(b.Trigger(op.ID, 0, object{})).RunIDs) != 0 {
+	if must(b.Revision(h.ID, 0)).Blueprint.ActiveVersion != 3 || len(must(b.Trigger(op.ID, TriggerInput{})).RunIDs) != 0 {
 		t.Fatal("空闲后未直接切到 v3")
 	}
 	if len(must(b.Revision(h.ID, 1)).Graph.Nodes) == 0 {
@@ -206,9 +206,9 @@ func TestRestartRecoversQueueWithoutRepeatingInterruptedWork(t *testing.T) {
 	b := must(Open(t.Context(), dir, runner))
 	p := sampleProject(t, b)
 	op, h := operationGraph(t, b, p.ID, "启动", retryGraph)
-	r1 := must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
+	r1 := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	runner.next(t)
-	r2 := must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
+	r2 := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	awaitStep(t, b, r2, "work", "ready")
 	if b.ActiveAgents() != 1 || len(runner) > 0 {
 		t.Fatal("并发额度没有生效")
@@ -229,7 +229,7 @@ func TestRestartRecoversQueueWithoutRepeatingInterruptedWork(t *testing.T) {
 	original := must(b.plan(b.db, h.ID, 1))
 	blank := bp.Graph{Format: 1}
 	for range planLimit {
-		h = must(b.UpdateBlueprint(h.ID, nil, nil, &blank))
+		h = must(b.SaveBlueprint(h.ID, h.SavedVersion, blank))
 		must(b.plan(b.db, h.ID, h.SavedVersion))
 	}
 	if b.plans.get(planKey{h.ID, 1}) != nil {
@@ -290,7 +290,7 @@ func TestVariableWritesDoNotMutateConstantsOrLoseProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := must(b.CreateBlueprint(p.ID, "审查", true, g))
-	id := must(b.Trigger(op.ID, 0, object{"modelName": "模型乙"})).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{Args: object{"modelName": "模型乙"}})).RunIDs[0]
 	call := r.next(t)
 	if call.Model != "模型乙" || call.Agent != "codex" {
 		t.Fatal(call.Request)
@@ -311,7 +311,7 @@ func TestMergeRecognizesOneChangedAncestorAndRejectsDivergentValues(t *testing.T
 	b, _ := openBoard(t, 2)
 	p := sampleProject(t, b)
 	op, _ := operationGraph(t, b, p.ID, "复用输出", joinGraph)
-	run := must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
+	run := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, run, "waiting")
 	// 三次到达的前两次更新同一结果，第三次从原来的结果另起分支。
 	err := b.update(func(tx *sql.Tx) error {
@@ -358,7 +358,7 @@ func TestNestedForeachResumeContinuesOnlyUnfinishedItems(t *testing.T) {
  {"kind":"data","from":["outer","item"],"to":["call","which"]},
  {"kind":"data","from":["inner","item"],"to":["call","label"]},
  {"kind":"exec","from":["outer","done"],"to":["done","in"]}]}`)
-	id := must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	for i, want := range []string{"甲一", "甲二", "甲二", "乙一", "乙二"} {
 		call := runner.next(t)
 		if call.Prompt != want {
@@ -401,7 +401,7 @@ func TestJoinQueuesArePerRunAndConsumeOnePerInput(t *testing.T) {
  {"kind":"data","from":["a","v"],"to":["save","title"]},
  {"kind":"data","from":["b","v"],"to":["save","content"]}]}`)
 	start := func() string {
-		rid := must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
+		rid := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 		waitRun(t, b, rid, "waiting")
 		return rid
 	}
@@ -461,7 +461,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
  {"kind":"exec","from":["join","next"],"to":["finish","in"]},
  {"kind":"data","from":["work","raw"],"to":["finish","text"]}]}
  `)
-	id := must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	first := runner.next(t)
 	if first.Prompt != "第一版" || first.Model != "模型甲" {
 		t.Fatal(first.Request)
@@ -475,7 +475,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
 			n.Config["value"] = "第二版"
 		}
 	}
-	pending := must(b.UpdateBlueprint(h.ID, nil, nil, &next))
+	pending := must(b.SaveBlueprint(h.ID, h.SavedVersion, next))
 	if pending.ActiveVersion != 1 || pending.SavedVersion != 2 || pending.ActiveRuns != 1 {
 		t.Fatal(pending)
 	}
@@ -497,7 +497,7 @@ func TestRetryFailedBranchKeepsRunningGraphButReadsLiveVariable(t *testing.T) {
 	if counts["work"] != 2 || counts["start"] != 1 || counts["finish"] != 1 {
 		t.Fatal(counts)
 	}
-	id = must(b.Trigger(op.ID, 0, object{})).RunIDs[0]
+	id = must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	current := runner.next(t)
 	if current.Prompt != "第二版" || current.Model != "模型乙" {
 		t.Fatal("新版本没有保留实时值", current.Request)
@@ -565,7 +565,7 @@ func TestTaskChoiceAndVariablePreserveSnapshotsUntilExplicitEdit(t *testing.T) {
  {"kind":"data","from":["title","value"],"to":["edit","title"]},
  {"kind":"data","from":["one","selected"],"to":["edit","task"]}]}
  `)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	request := func() object { waitRun(t, b, id, "waiting"); return must(b.Requests(p.ID, 0, id, false))[0] }
 	multi := request()
 	must(b.ChangeTask("", bTask.ID, object{"content": "手工改过"}, false))
@@ -624,7 +624,7 @@ func TestAgentInputsKeepVersionAndAssignmentSnapshots(t *testing.T) {
  {"kind":"data","from":["current","value"],"to":["live","agent"]}]}
 `)
 	for version, model := range []string{"基础", "新版"} {
-		rid := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+		rid := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 		first := runner.next(t)
 		if first.Model != model {
 			t.Fatal(first.Request)
@@ -632,7 +632,7 @@ func TestAgentInputsKeepVersionAndAssignmentSnapshots(t *testing.T) {
 		if version == 0 {
 			next := must(b.Revision(h.ID, 1)).Graph
 			next.Nodes[1].Config["value"].(object)["model"] = "新版"
-			must(b.UpdateBlueprint(h.ID, nil, nil, &next))
+			must(b.SaveBlueprint(h.ID, h.SavedVersion, next))
 			next.Nodes[1].Config["value"].(object)["model"] = "保存后继续编辑"
 		}
 		must(b.SetVariable(h.ID, "v", []string{"model"}, "乙", false))
@@ -696,7 +696,7 @@ func TestParallelAgentPropertiesDistinguishMissingAndEmpty(t *testing.T) {
 	h := must(b.CreateBlueprint(pr.ID, "设置代理", true, graph))
 	for i, args := range []object{{}, {"skills": []any{}}} {
 		must(b.SetVariable(h.ID, "v", nil, nil, true))
-		waitRun(t, b, must(b.Trigger(op.ID, 0, args)).RunIDs[0], "completed")
+		waitRun(t, b, must(b.Trigger(op.ID, TriggerInput{Args: args})).RunIDs[0], "completed")
 		got := must(b.Variables(h.ID))[0].Value.(object)
 		if got["model"] != "新模型" || got["instructions"] != "核对结果" || encode(got["mcpIds"]) != `["服务"]` || len(got["skillIds"].([]any)) != 1-i {
 			t.Fatal(args, got)

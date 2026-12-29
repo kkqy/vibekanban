@@ -1,6 +1,6 @@
 # 存储、事务与升级
 
-[设计总览](../design.md) · [运行表](schema.sql) · [会话表](sessions.sql) · [自动化字段](automation.sql) · [文档表](documents.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
+[设计总览](../design.md) · [运行表](schema.sql) · [会话表](sessions.sql) · [自动化字段](automation.sql) · [文档表](documents.sql) · [运行索引](runtime_indexes.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
 
 ## 数据落点
 
@@ -115,17 +115,18 @@ ID 由创建方生成，项目、文档、文档目录、蓝图、操作、事�
 
 ## 迁移现有数据库
 
-[启动流程](../../internal/board/store.go)先进行[数据库迁移](../../internal/board/migrate.go)，再恢复执行、建立只读连接池、按设置清理历史并启动调度。关闭时等待调度和执行退出后再释放读写连接。[建表脚本](schema.sql)、[会话表](sessions.sql)、[自动化字段](automation.sql)、[文档表](documents.sql)和示例由 [assets.go](assets.go) 直接编入可执行文件，[镜像上下文](../../.dockerignore)包含相同资源。
+[启动流程](../../internal/board/store.go)先进行[数据库迁移](../../internal/board/migrate.go)，再恢复执行、建立只读连接池、按设置清理历史并启动调度。关闭时等待调度和执行退出后再释放读写连接。建表、升级脚本和示例由 [assets.go](assets.go) 直接编入可执行文件，[镜像上下文](../../.dockerignore)包含相同资源。
 
 1. 停止旧实例，完整备份数据目录和关联项目，记录旧任务数、最高 ID、扩展数和日志数。保持旧工作树路径。用副本先演练。
 2. 读 `PRAGMA user_version`。空库和未升级库都从 0 开始。开启事务，建新表并复用 `extensions`。有旧 `tasks` 时按行读 `id, body`，主键以行 ID 为准，不能信任旧 JSON 内的 ID。旧 `tasks` 和 `events` 保留只读，旧日志没有入口或执行语义。
 3. 旧 `project` 按原 [workspace.go](../../internal/board/workspace.go) 规则还原项目根或其子目录，同目录归一为一个项目。无项目但有独立工作区的任务各自登记原工作区，无工作区的独立任务归入数据目录下的「未分配」项目。无法找到原目录时保留路径并允许用户修改，历史可读。
 4. 把旧 `description` 映射到 `content`，转换时间，按原列内更新时间和 ID 排序后写入 `cards`，保留原 ID。递增序号取旧 `sqlite_sequence` 与已导入最大 ID 的较大值，已删除任务的旧 ID 不再分配。配置、协作者、优先级、反馈、尝试、工作区和补丁基线从旧正文按 ID 读取，历史仍显示其原义。
-5. 迁移直接写行，不调用新增任务用例，不生成历史触发事件或虚构执行。给迁入项目安装同样的模板。版本 0 直接使用包含文档表的完整结构。
+5. 迁移直接写行，不调用新增任务用例，不生成历史触发事件或虚构执行。给迁入项目安装同样的模板。版本 0 先创建版本 4 的基础结构，与已有库共用后续逐版升级脚本，最后导入旧任务。
 6. 版本 1 先为项目加上空命令列表，为步骤加上 `wake_at` 和等待索引。版本 1 和 2 新增 `agent_launches`。版本 1、2 和 3 均新增 `suppliers` 和 `agent_defaults`。版本 1 至 4 都创建 `sessions` 和 `task_sessions`。旧库中的 `agent_sessions` 保持原样，运行时不再读写。新库不创建该表。已有代理配置、蓝图版本和执行记录均不改写。
 7. 版本 1 至 5 均补充项目并发上限、卡片内容版本和事件链字段。项目默认沿用系统并发上限，旧卡片的内容版本从 1 开始，旧事件沿父执行关系回填根事件和深度。
-8. 版本 1 至 6 创建文档相关表，并重建 `operations` 以支持 `document` 目标。事务内启用 `defer_foreign_keys`，先将原操作复制到临时表，按原表名重建后写回原 ID 和全部字段，保留 `trigger_events.operation_id` 引用。所有升级路径在同一事务设置 `PRAGMA user_version = 7` 并提交。版本 7 重新打开时跳过迁移。
-9. 核对 `PRAGMA foreign_key_check` 为空、卡片 ID 集合与旧库一致、操作与事件的关联未变、日志和扩展数不变、旧补丁可读、迁入时 Agent 调用数为零。迁移失败先回滚事务。需要退回旧程序时停新实例，另存升级后数据，恢复备份和原路径，再启动旧程序。旧程序不会读取升级后新增的卡片和文档。
+8. 版本 1 至 6 创建文档相关表，并重建 `operations` 以支持 `document` 目标。事务内启用 `defer_foreign_keys`，先将原操作复制到临时表，按原表名重建后写回原 ID 和全部字段，保留 `trigger_events.operation_id` 引用。
+9. 升到版本 8 时建立三个[部分索引](runtime_indexes.sql)。`steps_live` 按执行查未结束的步骤。`events_parent_step` 和 `runs_retry` 用于删除历史时查找引用该步骤的事件和引用该执行的重试记录。所有升级路径在同一事务设置 `PRAGMA user_version = 8` 并提交。版本 8 重新打开时跳过迁移。
+10. 核对 `PRAGMA foreign_key_check` 为空、卡片 ID 集合与旧库一致、操作与事件的关联未变、日志和扩展数不变、旧补丁可读、迁入时 Agent 调用数为零。迁移失败先回滚事务。需要退回旧程序时停新实例，另存升级后数据，恢复备份和原路径，再启动旧程序。旧程序不会读取升级后新增的卡片和文档。
 
 | 旧状态 | 新状态 | 历史呈现和处理 |
 | --- | --- | --- |

@@ -14,7 +14,7 @@ import (
 	"github.com/kkqy/vibekanban/internal/board"
 )
 
-func registerDocuments(mux *http.ServeMux, b *board.Board, route func(string, int, endpoint)) {
+func registerDocuments(mux *http.ServeMux, b *board.Board, route routeFunc) {
 	route("GET /projects/{projectId}/document-folders", 200, func(r *http.Request) (any, error) {
 		return b.DocumentFolders(r.PathValue("projectId"))
 	})

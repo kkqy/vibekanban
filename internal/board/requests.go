@@ -26,8 +26,8 @@ func createRequest(tx *sql.Tx, w *work) error {
 	case "ui.confirm", "ui.buttons":
 		data["kind"] = "buttons"
 		buttons := []object{}
-		for _, pin := range w.plan.Layout[n.ID].Ports {
-			if pin.Kind == "exec" && pin.Direction == "out" && pin.ID != "cancel" {
+		for pin := range w.plan.Layout[n.ID].ExecPorts("out") {
+			if pin.ID != "cancel" {
 				buttons = append(buttons, object{"id": pin.ID, "name": pin.Name})
 			}
 		}

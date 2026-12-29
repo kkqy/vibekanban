@@ -36,6 +36,12 @@ func TestProjectBackupRestoresDocumentReferences(t *testing.T) {
 	if len(clone.Documents) != 2 || len(clone.DocumentFolders) != 2 || len(clone.Tasks) != 1 || encode(backup) != raw {
 		t.Fatal("文档、目录、任务没有完整保留或备份被改写")
 	}
+	for i, item := range clone.Documents {
+		original := backup.Documents[i]
+		if item.ID == original.ID || !slices.Equal(item.Versions, original.Versions) {
+			t.Fatal("恢复后重新导出时文档顺序或版本归属不符", item)
+		}
+	}
 	d := must(b.Documents(restored.ID, DocumentFilter{}))[0]
 	link := must(b.Document(restored.ID, d.ID))
 	deleted := must(b.Documents(restored.ID, DocumentFilter{Deleted: true}))[0]

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 )
 
@@ -49,15 +48,9 @@ type Condition struct {
 }
 
 func validComparison(typ, op string) bool {
-	switch op {
-	case "eq", "ne":
-		return true
-	case "lt", "le", "gt", "ge":
-		return slices.Contains([]string{"int", "decimal", "text"}, typ)
-	case "contains", "starts", "ends":
-		return typ == "text"
-	}
-	return false
+	return hasOption(equalityOps, op) ||
+		(typ == "text" || hasOption(numberTypes, typ)) && hasOption(orderOps, op) ||
+		typ == "text" && hasOption(textOps, op)
 }
 
 func compare(a, b any) int {

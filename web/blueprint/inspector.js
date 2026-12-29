@@ -2,6 +2,7 @@ import {
   state as S,
   $,
   esc,
+  jsonPanel,
   iconButton,
   button,
   actionLink,
@@ -24,7 +25,7 @@ import {
   navigateOrRefresh,
   confirmAction,
 } from '../ui.js'
-import { markdown, jsonPanel, comparison, commandOutput } from '../detail.js'
+import { markdown, comparison, commandOutput } from '../output.js'
 import { summary, typeName, providerCapabilities, hasSession } from '../fields.js'
 import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
@@ -36,9 +37,13 @@ import { icon } from '../icons.js'
 
 function errMsg(d, s) {
   const parts = (d.path || []).map((k) => (typeof k === 'number' ? '第 ' + (k + 1) + ' 项' : k))
-  const target = parts.join(' → ') || d.portId
+  const node = s.layout[d.nodeId]
+  const target = parts.join(' → ') || byID(node?.ports, d.portId)?.name || d.portId
+  const origin = s.detail && node && d.nodeId !== s.ids[0]
+    ? button('error-source', '定位来源 · ' + esc(node.name), 'target', 'text-btn')
+    : ''
   return `<div class="notice warning">${esc(d.message)}
- ${target ? `<p>${esc(target)}</p>` : ''}${d.expected ? `<p>期望类型为 ${esc(typeName(d.expected, s.catalog))}</p>` : ''}</div>`
+ ${target ? `<p>${esc(target)}</p>` : ''}${d.expected ? `<p>期望类型为 ${esc(typeName(d.expected, s.catalog))}</p>` : ''}${origin}</div>`
 }
 function title(s, id) {
   return s.view.nodes.get(id)?.name || s.layout[id]?.name || '节点'
@@ -221,32 +226,16 @@ export function inspect(s) {
    .join('')}`
     if (s.preview) html += ports(s, n) + (n.config ? jsonPanel('配置详情', n.config) : '')
     else if (!s.readonly) {
-      const current = s.steps.filter((st) => (n.members || [id]).includes(st.nodeId))
       html +=
-        current
+        n.steps
           .map((st) =>
             actionLink('run/' + st.runId + '/' + st.id, '查看执行步骤 #' + st.id, 'activity', 'text-btn')
           )
           .join('') + ports(s, n)
     } else {
-      const steps = s.steps.filter((st) => (n.members || [id]).includes(st.nodeId) || st.error?.nodeId === id)
       html += s.detail.joinCounts[id] ? joinCounts(s.detail.joinCounts[id]) : ''
-      if (steps.length) {
-        const selected = steps.find((st) => st.id === s.stepId) || steps.at(-1)
-        html +=
-          select(
-            'visit',
-            '选择到达记录',
-            steps
-              .map((st) =>
-                option(
-                  st.id,
-                  '步骤 ' + st.id + '，分支 ' + st.branchId.slice(0, 5) + ' ' + stepLabel(s.layout[st.nodeId].kind, st),
-                  selected.id
-                )
-              )
-              .join('')
-          ) + `<div class="stack" id="step-output" data-id="${selected.id}"></div>`
+      if (s.visit) {
+        html += `<div id="arrivals">步骤 ${s.visit.id}</div><div class="stack" id="step-output" data-id="${s.visit.id}"></div>`
       } else
         html += `<p class="hint">${['function', 'variable', 'constant'].includes(n.category) ? '在读取它的动作步骤中查看本次取值。' : '本次执行还未到达这里。'}</p>`
       html += `<details class="values"><summary>查看节点配置</summary>${ports(s, n)}${n.config ? jsonPanel('配置详情', n.config) : ''}</details>`
@@ -261,13 +250,19 @@ export function inspect(s) {
  ${actionLink('operations', '管理操作', 'bolt', 'text-btn')}${actionLink('types', '管理类型', 'blocks', 'text-btn')}
  ${s.head.busy ? actionLink('history?blueprintId=' + s.bid, '查看正在运行的执行', 'activity', 'text-btn') : ''}`
   const open = [...host.querySelectorAll('details[open] summary')].map((el) => el.textContent)
+  const previous = host.querySelector('#step-output')
   host.innerHTML = html
+  const output = host.querySelector('#step-output')
+  if (output) {
+    // 同一步可能从执行节点、错误来源或组合打开。仅在视角不变时复用已结束的日志和输入输出。
+    if (previous?.dataset.finishedFor === id && previous.dataset.id === output.dataset.id)
+      output.replaceWith(previous)
+    else stepDetails(s, output, offset, open)
+    s.replay.arrivals(n, $('#arrivals'))
+  }
   for (const el of host.querySelectorAll('details'))
     if (open.includes(el.querySelector('summary')?.textContent)) el.open = true
   host.scrollTop = offset
-  if ($('#step-output')) stepDetails(s, $('#step-output'), offset, open)
-  const visit = host.querySelector('[name=visit]')
-  if (visit) visit.onchange = () => s.chooseStep(Number(visit.value))
 }
 
 function joinCounts(counts) {
@@ -278,7 +273,7 @@ function joinCounts(counts) {
 
 function overview(s) {
   const { run: r, event: e, retryIds, childEventIds, branches, joinCounts: counts } = s.detail
-  const positions = branches.filter((b) => ['ready', 'evaluating', 'calling', 'waiting'].includes(b.phase))
+  const errors = s.steps.filter((st) => st.error).slice(-3)
   const labels = {
     input: '待输入',
     choice: '待选择',
@@ -296,7 +291,7 @@ function overview(s) {
  ${actionLink('event/' + e.id, eventName(e), 'bolt', 'btn compact')}
  ${e.parentRunId ? actionLink('run/' + e.parentRunId + '/' + e.parentStepId, '查看上游步骤', 'network', 'text-btn') : ''}
  ${tasks.map((id) => actionLink('task/' + id, '任务 #' + id, 'file', 'text-btn')).join('')}
- ${positions.length ? `<h4>当前分支</h4>${positions.map((b) => button('step', esc(b.id.slice(0, 5) + ' ' + title(s, b.nodeId) + ' ' + (labels[b.waitingFor] || statusNames[b.phase])), 'right', 'text-btn', `data-step="${b.stepId}"`)).join('')}` : ''}
+ ${branches.length ? `<h4>当前分支</h4>${branches.map((b) => button('step', esc(b.id.slice(0, 5) + ' ' + title(s, b.nodeId) + ' ' + (labels[b.waitingFor] || statusNames[b.phase])), 'right', 'text-btn', `data-step="${b.stepId}"`)).join('')}` : ''}
  ${Object.entries(counts)
    .map(([id, c]) => '<small>' + esc(title(s, id)) + '</small>' + joinCounts(c))
    .join('')}
@@ -309,10 +304,10 @@ function overview(s) {
      )
    )
    .join('')}
- ${s.steps
-   .filter((st) => st.error)
+ ${errors
    .map((st) => button('step', esc(st.error.message), 'error', 'issue', `data-step="${st.id}"`))
    .join('')}
+ ${s.detail.errorCount > errors.length ? button('show-errors', '查看全部 ' + s.detail.errorCount + ' 条错误', 'list', 'text-btn') : ''}
  ${r.retryOf ? actionLink('run/' + r.retryOf, '查看原始执行', 'history', 'text-btn') : ''}
  ${retryIds.map((id, i) => actionLink('run/' + id, '重试 ' + (i + 1), 'refresh', 'text-btn')).join('')}
  ${childEventIds.length ? `<h4>下游事件</h4>${childEventIds.map((id, i) => actionLink('event/' + id, '触发 ' + (i + 1), 'bolt', 'text-btn')).join('')}` : ''}
@@ -359,6 +354,7 @@ async function stepDetails(s, holder, offset, open) {
     const d = await request('runs/' + s.id + '/steps/' + holder.dataset.id)
     if (!holder.isConnected) return
     const { step, inputs, outputs, logs, call, functions } = d
+    s.visit = step
     const kind = s.layout[step.nodeId].kind
     const waiting = step.phase === 'waiting'
     const raw = outputs?.raw
@@ -378,6 +374,7 @@ async function stepDetails(s, holder, offset, open) {
  ${functions?.length || Object.keys(functions || {}).length ? jsonPanel('同步函数取值', functions) : ''}
  ${progress.length ? `<div class="step-logs"><h4>运行日志</h4>${progress.map((l) => `<div><time>${stamp(l.createdAt)}</time><p>${esc(l.message)}</p></div>`).join('')}</div>` : ''}
  ${actionLink('event/' + s.detail.event.id, '查看触发事件', 'bolt', 'text-btn')}`
+    if (step.finishedAt) holder.dataset.finishedFor = s.ids[0]
     for (const el of holder.querySelectorAll('details'))
       if (open.includes(el.querySelector('summary')?.textContent)) el.open = true
     $('#inspection').scrollTop = offset
@@ -386,20 +383,6 @@ async function stepDetails(s, holder, offset, open) {
   }
 }
 
-export function timeline(s) {
-  const host = $('#timeline')
-  const scroll = host.scrollTop
-  host.innerHTML = `<small>共 ${s.steps.length} 次到达</small>
- ${s.steps
-   .map(
-     (
-       st
-     ) => `<button class="visit ${st.phase}" data-do="step" data-step="${st.id}" aria-pressed="${s.stepId === st.id}">
- <span class="dot"></span><span>${esc(title(s, st.nodeId))}<small>#${st.id} ${st.branchId.slice(0, 5)} ${stepLabel(s.layout[st.nodeId].kind, st)}</small></span></button>`
-   )
-   .join('')}`
-  host.scrollTop = scroll
-}
 export function inspectActions(s) {
   const node = () => s.view.nodes.get(s.ids[0])
   const ungroup = (kind) =>
@@ -428,7 +411,7 @@ export function inspectActions(s) {
         false
       ),
     locate: ({ id }) => s.focus(id),
-    step: ({ step }) => s.chooseStep(Number(step)),
+    'error-source': () => s.focus(s.visit.error.nodeId, s.visit),
     group: () => groupForm(s, false),
     fold: () => groupForm(s, true),
     ungroup: () => ungroup('groups'),

@@ -1,6 +1,7 @@
 package board
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -67,7 +68,7 @@ func (b *Board) Board(pid string, archived bool) (object, error) {
 	return object{"project": p, "cards": list, "activeAgents": b.ActiveAgents(), "concurrency": b.Concurrency()}, nil
 }
 
-func (b *Board) TaskDetail(id int64) (object, error) {
+func (b *Board) TaskDetail(id int64, summary bool) (object, error) {
 	task, err := b.Task(id)
 	if err != nil {
 		return nil, err
@@ -86,7 +87,14 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	results, err := b.taskResults(id)
+	out := object{"card": card, "runs": runs}
+	if summary {
+		var count int
+		err = b.db.QueryRow("SELECT count(*)"+taskResultsFrom, id).Scan(&count)
+		out["resultCount"] = count
+	} else {
+		out["results"], err = b.taskResults(id)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +115,7 @@ func (b *Board) TaskDetail(id int64) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := object{"card": card, "runs": runs, "results": results, "sessions": sessions, "documents": related}
+	out["sessions"], out["documents"] = sessions, related
 	legacy, err := b.legacyDetail(id)
 	if err != nil {
 		return nil, err
@@ -135,12 +143,14 @@ func (b *Board) taskRunValues(id int64) ([]any, error) {
 }
 
 // 一次执行可以关联多张卡片，单独追加的记录只归入指定任务。
-func (b *Board) taskResults(id int64) ([]object, error) {
-	return collect(b.db, `SELECT s.run_id,s.id,s.node_id,s.outputs_json,s.finished_at FROM steps s
+const taskResultsFrom = ` FROM steps s
  JOIN run_tasks t ON t.run_id=s.run_id WHERE t.task_id=? AND s.outputs_json IS NOT NULL AND s.finished_at IS NOT NULL
  AND (s.call_json IS NOT NULL OR EXISTS(SELECT 1 FROM run_logs l WHERE l.step_id=s.id AND l.kind='display')
- OR json_extract(s.outputs_json,'$.noteTaskId')=t.task_id)
- ORDER BY s.finished_at DESC,s.id DESC`, func(s scanner) (object, error) {
+ OR json_extract(s.outputs_json,'$.noteTaskId')=t.task_id)`
+
+func (b *Board) taskResults(id int64) ([]object, error) {
+	return collect(b.db, "SELECT s.run_id,s.id,s.node_id,s.outputs_json,s.finished_at"+taskResultsFrom+
+		" ORDER BY s.finished_at DESC,s.id DESC", func(s scanner) (object, error) {
 		var run, node string
 		var stepID, ts int64
 		var raw []byte
@@ -322,27 +332,86 @@ func (b *Board) eventGroups(events []object) ([]object, error) {
 
 func scanString(s scanner) (string, error) { var id string; err := s.Scan(&id); return id, err }
 
+type ActiveStep struct {
+	ID        int64  `json:"id"`
+	RunID     string `json:"runId"`
+	NodeID    string `json:"nodeId"`
+	Phase     string `json:"phase"`
+	RequestID string `json:"requestId,omitempty"`
+	WakeAt    int64  `json:"wakeAt,omitzero"`
+}
+
+// 编辑器只需要当前版本的活动步骤，不经过分页的历史记录或加载执行快照。
+func (b *Board) ActiveSteps(blueprintID string, version int) ([]ActiveStep, error) {
+	return collect(b.db, "SELECT s.id,s.run_id,s.node_id,s.phase"+stepFrom+`
+ JOIN runs r ON r.id=s.run_id WHERE r.blueprint_id=? AND r.version=? AND `+liveRuns+`
+ AND s.finished_at IS NULL ORDER BY s.id`, func(row scanner) (ActiveStep, error) {
+		var s ActiveStep
+		err := row.Scan(&s.ID, &s.RunID, &s.NodeID, &s.Phase, &s.RequestID, &s.WakeAt)
+		return s, err
+	}, blueprintID, version)
+}
+
 func (b *Board) RunDetail(id string) (object, error) {
-	r, err := runByID(b.db, id)
+	return b.runDetail(id, false)
+}
+
+func (b *Board) RunSummary(id string) (object, error) {
+	return b.runDetail(id, true)
+}
+
+// 同一动作可能先后在不同上游节点取值失败，随后又成功。画布要分别保留动作和来源的最近错误。
+const canvasStepIDs = `WITH failures AS MATERIALIZED (
+ SELECT id,node_id,json_extract(error_json,'$.nodeId') AS source FROM steps WHERE run_id=?1 AND error_json IS NOT NULL
+), canvas(id) AS (
+ SELECT max(id) FROM steps WHERE run_id=?1 GROUP BY node_id
+ UNION SELECT max(id) FROM failures GROUP BY node_id
+ UNION SELECT max(id) FROM failures GROUP BY source
+ UNION SELECT id FROM steps WHERE run_id=?1 AND finished_at IS NULL
+)
+SELECT count(*),(SELECT count(*) FROM failures),(SELECT json_group_array(id) FROM canvas) FROM steps WHERE run_id=?1`
+
+const selectedStepsSQL = stepListSQL + " WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY s.id"
+
+func (b *Board) runDetail(id string, summary bool) (object, error) {
+	tx, err := b.db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	e, err := scanEvent(b.db.QueryRow(eventSQL+" WHERE id=?", r.EventID))
+	defer tx.Rollback()
+	r, err := runByID(tx, id)
 	if err != nil {
 		return nil, err
 	}
-	steps, err := collect(b.db, stepListSQL+" WHERE s.run_id=? ORDER BY s.id", scanStep, id)
+	e, err := scanEvent(tx.QueryRow(eventSQL+" WHERE id=?", r.EventID))
 	if err != nil {
 		return nil, err
 	}
-	plan, err := b.plan(b.db, r.BlueprintID, r.Version)
+	out := object{"run": r, "event": e}
+	var steps []Step
+	if summary {
+		var total, failures int
+		var ids string
+		if err = tx.QueryRow(canvasStepIDs, id).Scan(&total, &failures, &ids); err != nil {
+			return nil, err
+		}
+		steps, err = collect(tx, selectedStepsSQL, scanStep, ids)
+		out["canvasSteps"], out["stepCount"], out["errorCount"] = steps, total, failures
+	} else {
+		steps, err = collect(tx, stepListSQL+" WHERE s.run_id=? ORDER BY s.id", scanStep, id)
+		out["steps"] = steps
+	}
+	if err != nil {
+		return nil, err
+	}
+	plan, err := b.plan(tx, r.BlueprintID, r.Version)
 	if err != nil {
 		return nil, err
 	}
 	branches := []object{}
 	seen := map[string]bool{}
 	for _, s := range slices.Backward(steps) {
-		if seen[s.BranchID] {
+		if seen[s.BranchID] || summary && s.FinishedAt != "" {
 			continue
 		}
 		seen[s.BranchID] = true
@@ -358,21 +427,110 @@ func (b *Board) RunDetail(id string) (object, error) {
 	counts := object{}
 	for node, ports := range r.State.Joins {
 		q := object{}
-		for i := range bp.Decode[int](plan.Nodes[node].Config["count"]) {
-			key := fmt.Sprintf("in%d", i)
-			q[key] = len(ports[key])
+		for pin := range plan.Layout[node].ExecPorts("in") {
+			q[pin.ID] = len(ports[pin.ID])
 		}
 		counts[node] = q
 	}
-	children, err := collect(b.db, "SELECT id FROM trigger_events WHERE parent_run_id=? ORDER BY created_at", scanString, id)
+	children, err := collect(tx, "SELECT id FROM trigger_events WHERE parent_run_id=? ORDER BY created_at", scanString, id)
 	if err != nil {
 		return nil, err
 	}
-	retries, err := collect(b.db, "SELECT id FROM runs WHERE retry_of=? ORDER BY created_at", scanString, id)
+	retries, err := collect(tx, "SELECT id FROM runs WHERE retry_of=? ORDER BY created_at", scanString, id)
 	if err != nil {
 		return nil, err
 	}
-	return object{"localValues": r.State.Locals, "branchValues": r.State.Branches, "run": r, "event": e, "steps": steps, "branches": branches, "joinCounts": counts, "unhandledStepIds": append([]int64{}, r.State.Unhandled...), "childEventIds": children, "retryIds": retries}, nil
+	out["localValues"], out["branchValues"] = r.State.Locals, r.State.Branches
+	out["branches"], out["joinCounts"] = branches, counts
+	out["unhandledStepIds"] = append([]int64{}, r.State.Unhandled...)
+	out["childEventIds"], out["retryIds"] = children, retries
+	return out, nil
+}
+
+type StepFilter struct {
+	NodeID string
+	Errors bool
+	Cursor string
+	StepID int64
+	Limit  int
+}
+
+func (b *Board) RunSteps(run string, f StepFilter) (object, error) {
+	tx, err := b.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var blueprint string
+	var version int
+	if err = tx.QueryRow("SELECT blueprint_id,version FROM runs WHERE id=?", run).Scan(&blueprint, &version); err != nil {
+		return nil, err
+	}
+	query := "SELECT id FROM steps WHERE run_id=?"
+	args := []any{run}
+	if f.Errors {
+		query += " AND error_json IS NOT NULL"
+	}
+	if f.NodeID != "" {
+		plan, err := b.plan(tx, blueprint, version)
+		if err != nil {
+			return nil, err
+		}
+		members := []string{f.NodeID}
+		for _, group := range plan.Graph.Composites {
+			if group.ID == f.NodeID {
+				members = group.Members
+				break
+			}
+		}
+		query += ` AND (node_id IN (SELECT value FROM json_each(?2))
+		 OR json_extract(error_json,'$.nodeId') IN (SELECT value FROM json_each(?2)))`
+		args = append(args, encode(members))
+	}
+
+	// 步骤编号跨执行分配。按筛选条件在游标两侧各多看一个编号，避免用编号差推算页边界。
+	left, right := " AND id<?", " AND id>=?"
+	limit := cmp.Or(f.Limit, 50)
+	before, after := limit, 0
+	switch f.Cursor {
+	case "":
+		left = ""
+	case "after":
+		left, right = " AND id<=?", " AND id>?"
+		before, after = 0, limit
+	case "around":
+		after = limit
+	}
+	if f.Cursor != "" {
+		args = append(args, f.StepID)
+	}
+	scanID := func(row scanner) (int64, error) {
+		var id int64
+		err := row.Scan(&id)
+		return id, err
+	}
+	older, err := collect(tx, query+left+" ORDER BY id DESC LIMIT ?", scanID, append(args, before+1)...)
+	if err != nil {
+		return nil, err
+	}
+	var newer []int64
+	if f.Cursor != "" {
+		newer, err = collect(tx, query+right+" ORDER BY id LIMIT ?", scanID, append(args, after+1)...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if f.Cursor == "around" {
+		if len(newer) == 0 || newer[0] != f.StepID {
+			return nil, ErrMissing
+		}
+		// 书签尽量居中，靠近首尾时从另一侧补足一页。
+		before = min(len(older), max(limit/2, limit-len(newer)))
+		after = limit - before
+	}
+	ids := append(older[:min(before, len(older))], newer[:min(after, len(newer))]...)
+	items, err := collect(tx, selectedStepsSQL, scanStep, encode(ids))
+	return object{"items": items, "hasBefore": len(older) > before, "hasAfter": len(newer) > after}, err
 }
 
 func (b *Board) StepDetail(run string, id int64) (object, error) {

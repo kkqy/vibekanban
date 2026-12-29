@@ -59,7 +59,7 @@ func TestRetentionKeepsWholeChainsAndReferencedVersions(t *testing.T) {
 		after.Records.Runs != 3 || after.Records.Versions != stats.Records.Versions-1 {
 		t.Fatal(after)
 	}
-	if len(must(b.Versions(g.ID))) != 3 || len(must(b.TaskDetail(card))["sessions"].([]object)) != 1 {
+	if len(must(b.Versions(g.ID))) != 3 || len(must(b.TaskDetail(card, true))["sessions"].([]object)) != 1 {
 		t.Fatal("应保留使用中的版本、卡片和会话")
 	}
 	if *must(b.CleanHistory(30)).Removed != (HistoryCounts{}) {

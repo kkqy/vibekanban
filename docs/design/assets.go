@@ -4,7 +4,7 @@ package design
 import "embed"
 
 //go:embed schema.sql
-var baseSchema string
+var BaseSchema string
 
 //go:embed sessions.sql
 var SessionSchema string
@@ -15,7 +15,8 @@ var AutomationSchema string
 //go:embed documents.sql
 var DocumentSchema string
 
-var Schema = baseSchema + "\n" + SessionSchema + "\n" + AutomationSchema + "\n" + DocumentSchema
+//go:embed runtime_indexes.sql
+var RuntimeIndexes string
 
 //go:embed examples/*.json
 var Examples embed.FS

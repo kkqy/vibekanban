@@ -3,6 +3,7 @@ package board
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,32 +13,38 @@ import (
 	"github.com/kkqy/vibekanban/docs/design"
 )
 
-func TestUpgradeV6KeepsOperationEvents(t *testing.T) {
-	dir := testDataDir(t, 1)
-	db := must(sql.Open("sqlite", filepath.Join(dir, "board.db")))
-	must(db.Exec(strings.TrimSuffix(design.Schema, design.DocumentSchema) + `
+func TestUpgradeKeepsOperationEvents(t *testing.T) {
+	for _, version := range []int{6, 7} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			dir := testDataDir(t, 1)
+			db := must(sql.Open("sqlite", filepath.Join(dir, "board.db")))
+			must(db.Exec(design.BaseSchema + strings.Join(migrations[5:version+1], "\n") + `
 	INSERT INTO projects(id,name,path,created_at,updated_at) VALUES('p','项目','.',1,2);
 	INSERT INTO operations VALUES('op','p','盘点','project','inventory',1,'[]');
 	INSERT INTO trigger_events(id,project_id,kind,source,operation_id,payload_json,created_at,root_id)
 		VALUES('e','p','operation','user','op','{"args":{}}',2,'e');
-	PRAGMA user_version=6;`))
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	`))
+			must(db.Exec(fmt.Sprintf("PRAGMA user_version=%d", version)))
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
 
-	b := must(Open(t.Context(), dir, make(controlledRunner)))
-	defer b.Close()
-	var preserved bool
-	err := b.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM operations o JOIN trigger_events e ON e.operation_id=o.id
+			b := must(Open(t.Context(), dir, make(controlledRunner)))
+			defer b.Close()
+			var preserved bool
+			err := b.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM operations o JOIN trigger_events e ON e.operation_id=o.id
 		WHERE o.id='op' AND o.project_id='p' AND o.name='盘点' AND o.target='project' AND o.builtin_key='inventory'
 		AND o.pinned=1 AND o.params_json='[]' AND e.id='e' AND e.root_id='e' AND e.payload_json='{"args":{}}')
-		AND (SELECT user_version FROM pragma_user_version)=7 AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)`).Scan(&preserved)
-	if err != nil || !preserved {
-		t.Fatal("升级后原有操作和事件应保持关联", err)
-	}
-	must(b.writer.Exec("INSERT INTO operations VALUES('doc','p','处理文档','document',NULL,0,'[]')"))
-	if _, err := b.writer.Exec("DELETE FROM operations WHERE id='op'"); err == nil {
-		t.Fatal("升级后仍需检查事件引用的操作")
+		AND (SELECT user_version FROM pragma_user_version)=? AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+ AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('steps_live','events_parent_step','runs_retry'))=3`, schemaVersion).Scan(&preserved)
+			if err != nil || !preserved {
+				t.Fatal("升级后原有操作和事件应保持关联", err)
+			}
+			must(b.writer.Exec("INSERT INTO operations VALUES('doc','p','处理文档','document',NULL,0,'[]')"))
+			if _, err := b.writer.Exec("DELETE FROM operations WHERE id='op'"); err == nil {
+				t.Fatal("升级后仍需检查事件引用的操作")
+			}
+		})
 	}
 }
 
@@ -81,7 +88,7 @@ func TestDocumentHistorySurvivesRunCleanup(t *testing.T) {
 	b, _ := openBoard(t, 1)
 	pid := sampleProject(t, b).ID
 	op, _ := operationGraph(t, b, pid, "记录结果", `{"format":1,"nodes":[{"id":"start","kind":"event.operation","config":{"operationId":"OPERATION"}}]}`)
-	runID := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	runID := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, runID, "completed")
 	var d DocumentDetail
 	if err := b.update(func(tx *sql.Tx) error {

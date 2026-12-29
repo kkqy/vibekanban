@@ -16,70 +16,19 @@ import {
   graphName,
   providerName,
   actionLink,
-  jsonText,
+  jsonPanel,
   changed,
   modalForm,
   patch,
   projectPath,
+  documentRoute,
   option,
   select,
   toast,
 } from './ui.js'
 import { documentChoices, documentOptions } from './document-options.js'
 import { requestButton, operationButtons, taskStatus } from './board.js'
-import MarkdownIt from './vendor/markdown.js'
-
-const md = new MarkdownIt({ html: false, breaks: true })
-export function markdown(value) {
-  return `<div class="markdown">${md.render(String(value ?? ''))}</div>`
-}
-export function jsonPanel(title, value, open = false) {
-  return `<details class="values" ${open ? 'open' : ''}><summary>${esc(title)}</summary><pre class="path">${jsonText(value)}</pre></details>`
-}
-
-function renderDiff(diff) {
-  if (!diff) return '<p class="hint">没有差异</p>'
-  const lines = diff.split('\n').map((line) => {
-    const type = line.startsWith('+')
-      ? 'plus'
-      : line.startsWith('-')
-        ? 'minus'
-        : line.startsWith('@@')
-          ? 'range'
-          : ''
-    return `<span class="${type}">${esc(line)}</span>`
-  })
-  return `<pre class="diff">${lines.join('\n')}</pre>`
-}
-
-// 以相同行为锚点，从两个文本的当前位置向后对齐，避免整段插入后行号错位。
-export function comparison({ title, before = '', after = '', diff }) {
-  if (diff === undefined && before !== after) {
-    const a = before ? before.split('\n') : []
-    const b = after ? after.split('\n') : []
-    const index = new Map()
-    for (let j = b.length - 1; j >= 0; j--) {
-      if (!index.has(b[j])) index.set(b[j], [])
-      index.get(b[j]).push(j)
-    }
-    const lines = []
-    let j = 0
-    for (const line of a) {
-      const possible = index.get(line)
-      while (possible?.length && possible.at(-1) < j) possible.pop()
-      if (!possible?.length) {
-        lines.push('- ' + line)
-        continue
-      }
-      const match = possible.pop()
-      while (j < match) lines.push('+ ' + b[j++])
-      lines.push('  ' + b[j++])
-    }
-    while (j < b.length) lines.push('+ ' + b[j++])
-    diff = lines.join('\n')
-  }
-  return `<div class="change-preview"><b>${esc(title || '变更对比')}</b>${renderDiff(diff)}</div>`
-}
+import { markdown, comparison, renderDiff, commandOutput } from './output.js'
 
 function eventsList(events) {
   return `<div class="timeline">${events
@@ -124,7 +73,7 @@ function sessionsList(sessions) {
   ).join('')}</div>`
 }
 
-export const taskDocumentActions = {
+export const actions = {
   'link-document': async ({ id }) => {
     const pid = S.project.id
     const [choices, linked] = await Promise.all([documentChoices(pid), request(projectPath('documents?taskId=' + id))])
@@ -149,7 +98,7 @@ export const taskDocumentActions = {
   },
 }
 
-function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = [], documents = [] }) {
+function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = [], documents = [] }, operations) {
   const meta = `<dl class="detail-meta"><dt>当前项目</dt><dd>${esc(S.project.name)}</dd>
  <dt>创建时间</dt><dd>${date(t.createdAt)}</dd>
  <dt>最近更新</dt><dd>${date(t.updatedAt)}</dd>
@@ -157,11 +106,11 @@ function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = 
  ${t.archivedAt ? `<dt>归档时间</dt><dd>${date(t.archivedAt)}</dd>` : ''}</dl>`
   const requests = requestIds.map((id) => requestButton(id, byID(S.requests, id)?.prompt || '待回答')).join('')
   const body = `<div><h3>任务内容</h3>${t.content ? markdown(t.content) : '<p class="hint">还没有补充说明</p>'}</div>
-    ${operationButtons(t.id)}
+    ${operations}
     <section class="stack"><div class="row spread"><h3>关联文档</h3>
       ${button('link-document', '添加关联', 'plus', 'text-btn', `data-id="${t.id}"`)}</div>
       ${documents.map(d => `<div class="row detail-document">
-        ${actionLink('documents/' + d.id + '?projectId=' + t.projectId, d.title, 'file', 'text-btn')}
+        ${actionLink(documentRoute(t.projectId, d.id), d.title, 'file', 'text-btn')}
         <small>v${d.version}</small><span class="space"></span>
         ${iconButton('unlink-document', '解除与「' + d.title + '」的关联', 'close', `data-id="${t.id}" data-document-id="${esc(d.id)}"`)}
       </div>`).join('') || '<small>还没有关联文档</small>'}</section>`
@@ -177,10 +126,6 @@ function overview({ card: { task: t, requestIds, activeRuns }, runs, sessions = 
   if (S.style === 'c') return `<div class="detail-section detail-sheet"><div class="stack">${requests}${body}</div>
     <div class="stack">${meta}${latest}${related}</div></div>`
   return `<div class="stack detail-section">${requests}${body}${latest}${related}${meta}</div>`
-}
-
-export function commandOutput({ code, stdout, stderr }) {
-  return `<b>退出码 ${esc(code ?? '未启动')}</b>${stdout ? `<pre class="path">${esc(stdout)}</pre>` : ''}${stderr ? `<pre class="path warning">${esc(stderr)}</pre>` : ''}`
 }
 
 function results(data) {
@@ -202,8 +147,8 @@ function results(data) {
     : empty('file', '暂无成果', '这里会收集与任务相关的展示信息、代理回复和工具输出。')
 }
 
-export async function renderDetail(id, tab = 'overview', initial) {
-  const data = initial || (await request('tasks/' + id))
+let lastDetail
+export async function renderDetail(id, tab = 'overview', data) {
   const t = data.card.task
   if (S.page !== 'task' || String(t.id) !== S.id || tab !== (S.tab || 'overview')) return
   const drawer = $('#task')
@@ -211,17 +156,23 @@ export async function renderDetail(id, tab = 'overview', initial) {
     `<a href="#task/${task.id}" class="record-pick" ${t.id === task.id ? 'aria-current="page"' : ''}>
       <span class="row"><span class="card-id">#${task.id}</span>${badge(task.status)}</span><b>${esc(task.title)}</b></a>`
   ).join('') : ''
-  const signature = id + tab + S.style + JSON.stringify(data) + queue
-  if (drawer.open && S.drawerKey === signature) return
-  const scroll = drawer.open && S.drawerKey?.startsWith(id + tab) ? $('#detail-body').scrollTop : 0
-  S.drawerKey = signature
   const tabs = [
     ['overview', '任务详情'],
     ['runs', '执行记录 ' + data.runs.length],
-    ['results', '成果 ' + data.results.length],
+    ['results', '成果 ' + (data.resultCount ?? data.results.length)],
   ]
   if (data.sessions?.length) tabs.push(['sessions', '会话 ' + data.sessions.length])
   if (data.legacy) tabs.push(['legacy', '旧版记录'])
+  // 任务响应没有项目名、蓝图名和操作。重用抽屉前一起比较，避免重复解析成果中的 Markdown。
+  const operations = tab === 'overview' ? operationButtons(t.id) : ''
+  const { results: outputs, legacy, ...summary } = data
+  const signature = JSON.stringify([
+    S.style, tabs, summary, tab === 'results' && outputs, tab === 'legacy' && legacy,
+    S.project.name, operations, S.blueprints.map(({ id, name }) => [id, name]),
+  ]) + queue
+  const samePage = drawer.open && lastDetail?.id === id && lastDetail.tab === tab
+  if (samePage && lastDetail.signature === signature) return
+  const scroll = samePage ? $('#detail-body').scrollTop : 0
   let content
   if (tab === 'runs')
     content = data.runs.length
@@ -247,7 +198,7 @@ export async function renderDetail(id, tab = 'overview', initial) {
  ${error ? `<p class="warning">${esc(error)}</p>` : ''}${result ? markdown(result) : ''}${jsonPanel('原任务信息', info)}
  ${hasFiles ? `<div><h3>原工作目录</h3><pre class="path">${esc(workspace)}</pre><div id="artifacts"></div></div>` : ''}
  ${eventsList(events)}</div>`
-  } else content = overview(data)
+  } else content = overview(data, operations)
   const attrs = `data-id="${t.id}"`
   drawer.innerHTML = `${queue ? `<aside class="detail-queue stack"><h3>${t.archivedAt ? '已归档' : '任务队列'}</h3>${queue}</aside>` : ''}
   <div class="drawer-head">
@@ -258,6 +209,7 @@ export async function renderDetail(id, tab = 'overview', initial) {
   <div id="detail-body">${content}</div>
   <div class="drawer-foot row spread wrap">${button('archive', t.archivedAt ? '恢复任务' : '归档任务', 'inbox', 'btn', attrs)}
   ${taskStatus(t)}</div>`
+  lastDetail = { id, tab, signature }
   if (!drawer.open) drawer.showModal()
   $('#detail-body').scrollTop = scroll
   if (queue) $('.detail-queue [aria-current]').scrollIntoView({ block: 'nearest' })

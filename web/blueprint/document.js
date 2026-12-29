@@ -63,11 +63,13 @@ export function boundaries(g, layout, c) {
 
 export function visibleGraph(g, layout, inside) {
   const active = byID(g.composites, inside)
+  const insideIDs = active && new Set(active.members)
   const visible = new Map(),
     wrappers = new Map()
-  if (!active)
+  if (!active && g.composites.length) {
+    const nodes = new Map(g.nodes.map((n) => [n.id, n]))
     for (const c of g.composites) {
-      const members = g.nodes.filter((n) => c.members.includes(n.id))
+      const members = c.members.map((id) => nodes.get(id)).filter(Boolean)
       if (!members.length) continue
       const at = [Math.min(...members.map((n) => n.at[0])), Math.min(...members.map((n) => n.at[1]))]
       for (const n of members) wrappers.set(n.id, c)
@@ -86,11 +88,12 @@ export function visibleGraph(g, layout, inside) {
         }),
       })
     }
+  }
   for (const n of g.nodes) {
-    if (wrappers.has(n.id) || (active && !active.members.includes(n.id))) continue
+    if (wrappers.has(n.id) || (insideIDs && !insideIDs.has(n.id))) continue
     visible.set(n.id, { ...n, ...layout[n.id] })
   }
-  const edges = []
+  const edges = new Map()
   function endpoint(pair, dir) {
     const wrapper = wrappers.get(pair[0])
     if (!wrapper) return visible.has(pair[0]) ? [pair[0], dir + ':' + pair[1]] : null
@@ -104,12 +107,27 @@ export function visibleGraph(g, layout, inside) {
       to = endpoint(edge.to, 'in')
     if (!from || !to || (from[0] === to[0] && wrappers.has(edge.from[0]))) continue
     if (!portAt(visible.get(from[0]), from[1]) || !portAt(visible.get(to[0]), to[1])) continue
-    const match = edges.find((e) => same(e.from, from) && same(e.to, to))
+    const key = JSON.stringify([from, to])
+    const match = edges.get(key)
     if (match) match.indices.push(index)
-    else edges.push({ from, to, kind: edge.kind, indices: [index] })
+    else edges.set(key, { from, to, kind: edge.kind, indices: [index] })
   }
   const groups = g.groups.filter((c) => c.members.every((id) => visible.has(id)))
-  return { nodes: visible, edges, groups }
+  return { nodes: visible, edges: [...edges.values()], groups, wrappers }
+}
+
+// 按到达顺序归入可见节点。动作和报错来源在同一组合内时只计一次。
+export function assignSteps(view, steps) {
+  const owner = (id) => view.nodes.get(view.wrappers.get(id)?.id ?? id)
+  for (const node of view.nodes.values()) node.steps = []
+  for (const step of steps) {
+    const node = owner(step.nodeId)
+    node?.steps.push(step)
+    if (step.error?.nodeId) {
+      const cause = owner(step.error.nodeId)
+      if (cause !== node) cause?.steps.push(step)
+    }
+  }
 }
 
 export function connect(g, a, b) {

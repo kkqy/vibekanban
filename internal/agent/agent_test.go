@@ -39,7 +39,8 @@ bearer_token_env_var = "DOC_TOKEN"`},
 	if err != nil || len(servers) != 1 {
 		t.Fatal(err)
 	}
-	config := mcpConfig("claude", []Server{servers[0].Server})
+	config := map[string]any{}
+	addMCPServers(configSection(config, "mcpServers"), "claude", []Server{servers[0].Server})
 	data, _ := json.Marshal(config)
 	out, err := ParseFile(ImportFile{".mcp.json", string(data)})
 	if err != nil || len(out) != 1 {
@@ -99,12 +100,18 @@ func TestLaunchCombinesNativeConfigAndSelectedMCP(t *testing.T) {
 	script := `#!/bin/sh
 set -e
 if [ "$1" = "--version" ]; then echo "2.0.0"; exit; fi
-printf '%s\n' "$@"
+test -z "$VK_PASSWORD"
+test -z "$VK_API_KEY"
+prompt=$(cat)
+if [ "$prompt" = "部分结果" ]; then echo '已检查两项'; echo '连接中断' >&2; exit 1; fi
+case "$prompt" in *请审查*检查导出的列名*) ;; *) echo "意外的输入 $prompt" >&2; exit 1 ;; esac
+printf '%s\n' "$@" > options.txt
 case "$1" in
   -p) while [ "$1" != "--mcp-config" ]; do shift; done; cat "$2" ;;
   --approval-mode) cat "$GEMINI_CLI_HOME/.gemini/settings.json" ;;
   run) printf '%s\n' "$OPENCODE_CONFIG" "$OPENCODE_CONFIG_CONTENT" ;;
-esac
+esac >> options.txt
+echo '{"ok":true}'
 `
 	exe := shellClient(t, home, "custom client", script)
 	if err := os.Mkdir(filepath.Join(home, ".gemini"), 0700); err != nil {
@@ -116,7 +123,14 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("GEMINI_API_KEY", "test")
-	ext := Extension{Summary: Summary{Kind: "mcp", Name: "manual"}, Server: Server{Name: "manual", Transport: "stdio", Command: "manual-tool"}}
+	t.Setenv("VK_PASSWORD", "看板登录密码")
+	t.Setenv("VK_API_KEY", "旧版本遗留的密钥")
+	extensions := []Extension{
+		{Summary: Summary{Kind: "skill", Name: "交付审查"}, Content: "检查导出的列名"},
+		{Summary: Summary{Kind: "mcp", Name: "manual"}, Server: Server{Name: "manual", Transport: "stdio", Command: "manual-tool"}},
+		{Summary: Summary{Kind: "mcp", Name: "reference-docs"}, Server: Server{Name: "reference-docs", Transport: "http", URL: "https://example.invalid/mcp"}},
+	}
+	r := Runner{TempDir: temp}
 	for _, test := range []struct {
 		provider, config string
 		want             []string
@@ -127,23 +141,34 @@ esac
 		{"opencode", file, []string{"--standalone", file + "\n", `"mcp":{"servers":`}},
 	} {
 		t.Run(test.provider, func(t *testing.T) {
-			req := Request{Agent: test.provider, Dir: home, Launch: Launch{Executable: exe, Config: test.config}, Extensions: []Extension{ext}, Log: func(msg string) { t.Log(msg) }}
-			out, err := (Runner{TempDir: temp}).Run(t.Context(), req)
+			req := Request{Agent: test.provider, Dir: t.TempDir(), Model: "review-mini", Prompt: "请审查",
+				Launch: Launch{Executable: exe, Config: test.config}, Extensions: extensions, Log: func(msg string) { t.Log(msg) }}
+			out, err := r.Run(t.Context(), req)
+			if err != nil || out.Text != `{"ok":true}` {
+				t.Fatal(err, out)
+			}
+			options, err := os.ReadFile(filepath.Join(req.Dir, "options.txt"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range append(test.want, "manual-tool") {
-				if !strings.Contains(out.Text, want) {
-					t.Fatalf("缺少 %q，收到 %s", want, out.Text)
+			for _, want := range append(test.want, "--model\nreview-mini\n", "manual-tool", "reference-docs", "https://example.invalid/mcp") {
+				if !strings.Contains(string(options), want) {
+					t.Fatalf("缺少 %q，收到 %s", want, options)
 				}
+			}
+			if entries, err := os.ReadDir(temp); err != nil || len(entries) > 0 {
+				t.Fatal("临时配置未清理", entries, err)
 			}
 		})
 	}
 	if got, err := os.ReadFile(file); err != nil || string(got) != native {
 		t.Fatal("原始设置被修改", err, string(got))
 	}
-	if entries, err := os.ReadDir(temp); err != nil || len(entries) > 0 {
-		t.Fatal("临时配置未清理", entries, err)
+	t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	shellClient(t, home, "codex", script)
+	partial, err := r.Run(t.Context(), Request{Agent: "codex", Dir: home, Prompt: "部分结果", Log: func(string) {}})
+	if partial.Text != "已检查两项" || err == nil || !strings.Contains(err.Error(), "连接中断") {
+		t.Fatal("应同时保留原始回复和命令错误", partial, err)
 	}
 }
 
@@ -181,71 +206,6 @@ printf '%s\n' "$OPENCODE_CONFIG_CONTENT"
 				t.Fatalf("合并后缺少 %q，收到 %s", field, out.Text)
 			}
 		}
-	}
-}
-
-func TestCLIUsesProjectAndPerCallExtensions(t *testing.T) {
-	bin, project, configs := t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("VK_PASSWORD", "看板登录密码")
-	t.Setenv("VK_API_KEY", "旧版本遗留的密钥")
-	t.Setenv("GEMINI_API_KEY", "临时测试密钥")
-	script := `#!/bin/sh
-set -e
-if [ "$1" = "--version" ]; then echo "2.0.0"; exit; fi
-test -z "$VK_PASSWORD" 2>/dev/null || exit 1
-test -z "$VK_API_KEY" 2>/dev/null || exit 1
-printf '%s\n' "$@" > options.txt
-cat > prompt.txt
-if grep -q '部分结果' prompt.txt; then echo '已检查两项'; echo '连接中断' >&2; exit 1; fi
-case "$0" in
-  */codex) printf '%s\n' "$@" > servers.txt ;;
-  */claude) while [ "$1" != "--mcp-config" ]; do shift; done; cat "$2" > servers.txt ;;
-  */gemini) cat "$GEMINI_CLI_HOME/.gemini/settings.json" > servers.txt ;;
-  */opencode) printf '%s\n' "$OPENCODE_CONFIG_CONTENT" > servers.txt ;;
-esac
-echo '{"ok":true}'
-`
-	extensions := []Extension{
-		{Summary: Summary{Kind: "skill", Name: "交付审查"}, Content: "检查导出的列名"},
-		{Summary: Summary{Kind: "mcp", Name: "manual"}, Server: Server{Name: "manual", Transport: "http", URL: "https://example.invalid/mcp"}},
-	}
-	for _, provider := range []string{"codex", "claude", "gemini", "opencode"} {
-		t.Run(provider, func(t *testing.T) {
-			shellClient(t, bin, provider, script)
-			r := Runner{TempDir: configs}
-			out, err := r.Run(t.Context(), Request{Agent: provider, Model: "review-mini", Dir: project, Prompt: "请审查", Extensions: extensions, Log: func(msg string) { t.Log(msg) }})
-			if err != nil || out.Text != `{"ok":true}` {
-				t.Fatal(err, out)
-			}
-			read := func(name string) string {
-				t.Helper()
-				v, err := os.ReadFile(filepath.Join(project, name+".txt"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return string(v)
-			}
-			args := read("options")
-			if !strings.Contains(args, "--model\nreview-mini\n") || provider == "opencode" && !strings.Contains(args, "--standalone") {
-				t.Fatal(args)
-			}
-			if prompt := read("prompt"); !strings.Contains(prompt, "检查导出的列名") || !strings.Contains(prompt, "请审查") {
-				t.Fatal(prompt)
-			}
-			if data := read("servers"); !strings.Contains(data, "manual") || !strings.Contains(data, "https://example.invalid/mcp") {
-				t.Fatal(data)
-			}
-			if provider == "codex" {
-				partial, callErr := r.Run(t.Context(), Request{Agent: provider, Dir: project, Prompt: "部分结果", Log: func(string) {}})
-				if partial.Text != "已检查两项" || callErr == nil || !strings.Contains(callErr.Error(), "连接中断") {
-					t.Fatal("应同时保留原始回复和命令错误", partial, callErr)
-				}
-			}
-			if files, err := os.ReadDir(configs); err != nil || len(files) != 0 {
-				t.Fatal("调用临时配置未清理", files, err)
-			}
-		})
 	}
 }
 

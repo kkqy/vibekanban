@@ -90,7 +90,7 @@ func TestInventoryReadsProjectAndDoesNotDevelopItsOwnCards(t *testing.T) {
 	if inventory.ListenerCount != 1 {
 		t.Fatal(inventory)
 	}
-	id := must(b.Trigger(inventory.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(inventory.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, id, "failed")
 	steps := must(b.RunDetail(id))["steps"].([]Step)
 	if d := steps[len(steps)-1].Error; d == nil || d.NodeID != "doc" || len(runner) != 0 {
@@ -173,7 +173,7 @@ func TestAgentCallSnapshotsProfilesAndContinuesOnlyExplicitSession(t *testing.T)
  {"kind":"data","from":["d","session"],"to":["copy","session"]},
  {"kind":"data","from":["copy","value"],"to":["fresh","agent"]},
  {"kind":"exec","from":["fresh","next"],"to":["missing","in"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	first := runner.next(t)
 	options := agent.ModelOptions{HaikuModel: "自选", SonnetModel: "启动中", SubagentModel: "接入助手"}
 	if first.Model != "指定" || first.Supplier.ModelOptions != options || first.Supplier.ModelInfo.ContextWindow != 100000 || len(first.Extensions) != 2 {
@@ -257,7 +257,7 @@ func TestSwitchLaunchDuringParallelCalls(t *testing.T) {
 	for _, item := range set.Items {
 		set.ActiveID = item.ID
 		must(b.SaveLaunches("claude", set))
-		runs = append(runs, must(b.Trigger(op.ID, 0, nil)).RunIDs[0])
+		runs = append(runs, must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0])
 		call := runner.next(t)
 		if call.Launch != item || call.Model != item.Model || call.Supplier.ModelOptions != item.ModelOptions {
 			t.Fatal(call.Request)
@@ -296,7 +296,7 @@ func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
 	PRAGMA user_version=2;`)
 	upgraded := must(Open(t.Context(), b.dataDir, runner))
 	defer upgraded.Close()
-	id := must(upgraded.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(upgraded.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, upgraded, id, "failed")
 	step := must(upgraded.RunDetail(id))["steps"].([]Step)[1]
 	if step.Error == nil || !strings.Contains(step.Error.Message, "外部代理") || len(runner) > 0 {
@@ -308,7 +308,7 @@ func TestReplaceRetiredProfileAfterUpgrade(t *testing.T) {
 	}
 	pr.Value["provider"] = "codex"
 	must(upgraded.SaveProfile(pr.ID, pr))
-	id = must(upgraded.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id = must(upgraded.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	call := runner.next(t)
 	if call.Agent != "codex" || !strings.Contains(call.Prompt, "简明扼要") {
 		t.Fatal(call.Request)
@@ -358,7 +358,7 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 	graph := bp.Graph{Format: 1, Nodes: []bp.Node{{ID: "e", Kind: "event.operation", Config: object{"operationId": op.ID}}, node}, Edges: []bp.Edge{{Kind: "exec", From: bp.Endpoint{"e", "next"}, To: bp.Endpoint{"tool", "in"}}}}
 	h := must(b.CreateBlueprint(p.ID, "计数", true, graph))
 	invoke := func(status string) object {
-		id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+		id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 		waitRun(t, b, id, status)
 		st := must(b.RunDetail(id))["steps"].([]Step)[1]
 		return bp.Decode[object](must(b.StepDetail(id, st.ID)))
@@ -367,7 +367,7 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 		t.Fatal(d)
 	}
 	node.Inputs["enabled"] = object{"default": false}
-	must(b.UpdateBlueprint(h.ID, nil, nil, &graph))
+	h = must(b.SaveBlueprint(h.ID, h.SavedVersion, graph))
 	out := invoke("completed")["outputs"].(object)
 	var parsed result
 	if err := json.Unmarshal([]byte(bp.Text(out["value"])), &parsed); err != nil || parsed.Count != 2 || bp.Text(out["raw"]) == "" {
@@ -375,7 +375,7 @@ func TestStandaloneMCPWorksWhileAgentQueueIsFull(t *testing.T) {
 	}
 	ty := must(b.SaveType(p.ID, "", bp.TypeDef{Name: "数量", Kind: "struct", Fields: []bp.Field{{ID: "count", Name: "数量", Type: "int"}}}))
 	node.Config["outputType"] = "struct:" + ty.ID
-	must(b.UpdateBlueprint(h.ID, nil, nil, &graph))
+	must(b.SaveBlueprint(h.ID, h.SavedVersion, graph))
 	out = invoke("completed")["outputs"].(object)
 	if out["value"].(object)["count"] != float64(2) || calls.Load() != 2 || len(runner) != 0 || b.ActiveAgents() != 1 {
 		t.Fatal(out, calls.Load())
@@ -417,14 +417,14 @@ func TestParallelProfilesKeepSupplierAndExtensionChoices(t *testing.T) {
 		{"id":"resume","kind":"session.continue","inputs":{"prompt":{"default":"补充结论"}}}],
 		"edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]},{"kind":"exec","from":["a","next"],"to":["b","in"]},
 		{"kind":"exec","from":["b","next"],"to":["resume","in"]},{"kind":"data","from":["a","session"],"to":["resume","session"]}]}`)
-	one := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	one := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	a := runner.next(t)
 	if a.Supplier.ID != first.ID || a.Launch.ID != "work" || a.Model != "first-model" || len(a.Extensions) != 2 ||
 		a.Extensions[0].ID != mcp.ID || a.Extensions[1].ID != skill.ID {
 		t.Fatal(a.Request)
 	}
 	must(b.SaveProject(p.ID, object{"defaultProfileId": custom.ID}))
-	two := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	two := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	c := runner.next(t)
 	if c.Supplier.ID != second.ID || c.Launch.ID != "review" || c.Model != "review-model" || len(c.Extensions) != 1 || c.Extensions[0].ID != skill.ID {
 		t.Fatal(c.Request)

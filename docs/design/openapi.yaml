@@ -536,6 +536,8 @@ paths:
     get:
       summary: 读取卡片、关联文档、执行和旧版成果
       operationId: getTask
+      parameters:
+        - {"name": "summary", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "为 true 时用 resultCount 代替 results，其他字段不变。"}
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDetail"}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
@@ -792,6 +794,22 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /blueprints/{blueprintId}/active-steps:
+    parameters:
+      - {"$ref": "#/components/parameters/blueprintId"}
+    get:
+      summary: 按步骤编号升序列出指定版本的全部活动步骤
+      operationId: listActiveSteps
+      parameters:
+        - {"name": "version", "in": "query", "required": true, "schema": {"type": "integer", "minimum": 1}}
+      responses:
+        "200":
+          description: 编辑器使用的活动步骤摘要，不分页。该版本没有活动步骤时返回空数组。
+          content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ActiveStep"}}}}
+        "400": {"$ref": "#/components/responses/Error"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /blueprints/{blueprintId}/variables:
     parameters:
       - {"$ref": "#/components/parameters/blueprintId"}
@@ -895,10 +913,36 @@ paths:
     get:
       summary: "读取执行、分支、步骤和上下游关系"
       operationId: getRun
+      parameters:
+        - name: summary
+          in: query
+          description: 默认包含全部步骤和分支。为 true 时返回画布步骤、步骤总数和错误总数，分支只含尚未结束的分支。
+          schema: {"type": "boolean", "default": false}
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RunDetail"}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /runs/{runId}/steps:
+    parameters:
+      - {"$ref": "#/components/parameters/runId"}
+    get:
+      summary: "按步骤编号分页读取执行时间线、错误或节点到达记录"
+      operationId: listRunSteps
+      description: 返回符合条件的步骤，按编号升序排列。默认取最新一页。before、after 和 around 互斥，翻页时保留原筛选条件。编号跨执行分配，可能不连续。
+      parameters:
+        - {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}}
+        - {"name": "before", "in": "query", "description": "读取编号小于此值的最近一页。", "schema": {"type": "integer", "minimum": 1}}
+        - {"name": "after", "in": "query", "description": "读取编号大于此值的下一页。0 表示最早一页。", "schema": {"type": "integer", "minimum": 0}}
+        - {"name": "around", "in": "query", "description": "指定步骤必须在筛选结果中，尽量居中，靠近首尾时从另一侧补足。", "schema": {"type": "integer", "minimum": 1}}
+        - {"name": "nodeId", "in": "query", "description": "包含该节点的到达记录和以该节点为错误来源的步骤。组合按本次执行的版本展开，重复步骤只计一次。", "schema": {"type": "string"}}
+        - {"name": "errors", "in": "query", "description": "只返回带错误信息的步骤，包含已走失败分支的错误。", "schema": {"type": "boolean", "default": false}}
+      responses:
+        "200": {"description": "步骤摘要页，输入输出和日志按步骤编号另取。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StepPage"}}}}
+        "400": {"description": "分页位置冲突、步骤编号无效或每页数量超出范围。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "404": {"description": "执行不存在，或 around 指定的步骤不在本次查询结果中。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         default: {"$ref": "#/components/responses/Error"}
   /runs/{runId}/steps/{stepId}:
     parameters:
@@ -1640,12 +1684,16 @@ components:
       additionalProperties: false
     TaskDetail:
       type: object
-      required: ["card", "runs", "results", "sessions", "documents"]
+      required: ["card", "runs", "sessions", "documents"]
+      oneOf:
+        - required: ["results"]
+        - required: ["resultCount"]
       properties:
         card: {"$ref": "#/components/schemas/Card"}
         runs: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
         legacy: {"$ref": "#/components/schemas/LegacyTask"}
         results: {"type": "array", "items": {"$ref": "#/components/schemas/TaskResult"}}
+        resultCount: {"type": "integer", "minimum": 0, "description": "仅任务摘要返回"}
         sessions: {"type": "array", "items": {"$ref": "#/components/schemas/TaskSession"}}
         documents: {"type": "array", "items": {"$ref": "#/components/schemas/Document"}, "description": "当前任务关联的在用文档"}
       additionalProperties: false
@@ -2248,7 +2296,18 @@ components:
         category: {"type": "string", "enum": ["event", "action", "function", "constant", "variable"]}
         name: {"type": "string"}
         ports: {"type": "array", "items": {"$ref": "#/components/schemas/Port"}}
-        configSchema: {"type": "object", "additionalProperties": {}}
+        configSchema:
+          type: object
+          description: 节点库中按配置字段列出的固定选项，数组顺序即菜单顺序。动态候选由编辑器结合项目和连线生成。草稿引脚查询和没有固定选项的节点返回空对象。
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              required: ["value", "label"]
+              properties:
+                value: {"type": "string", "description": "配置值，空字符串可用于表示不筛选。"}
+                label: {"type": "string"}
+              additionalProperties: false
         menu:
           type: object
           description: 仅节点库返回。创建节点时合并项目、变量与拖线推断值，已保存图沿用自身配置。
@@ -2669,6 +2728,17 @@ components:
         createdAt: {"type": "string", "format": "date-time"}
         finishedAt: {"type": "string", "format": "date-time"}
       additionalProperties: false
+    ActiveStep:
+      type: object
+      required: ["id", "runId", "nodeId", "phase"]
+      properties:
+        id: {"type": "integer"}
+        runId: {"type": "string"}
+        nodeId: {"type": "string"}
+        phase: {"type": "string", "enum": ["ready", "evaluating", "calling", "waiting"]}
+        requestId: {"type": "string"}
+        wakeAt: {"type": "integer", "description": "延时结束或下次检查条件的 UTC 毫秒时间戳"}
+      additionalProperties: false
     Step:
       type: object
       required: ["id", "branchId", "nodeId", "inputPort", "phase", "createdAt"]
@@ -2696,13 +2766,30 @@ components:
         phase: {"type": "string", "enum": ["ready", "evaluating", "calling", "waiting", "succeeded", "failed", "interrupted", "stopped"]}
         waitingFor: {"type": "string", "enum": ["input", "choice", "join", "agent", "delay", "condition", "buttons", "confirm", "breakpoint"]}
       additionalProperties: false
+    StepPage:
+      type: object
+      required: ["items", "hasBefore", "hasAfter"]
+      properties:
+        items: {"type": "array", "items": {"$ref": "#/components/schemas/Step"}, "maxItems": 100}
+        hasBefore: {"type": "boolean", "description": "筛选结果中还有更早的记录。"}
+        hasAfter: {"type": "boolean", "description": "筛选结果中还有更新的记录。"}
+      additionalProperties: false
     RunDetail:
       type: object
-      required: ["run", "event", "steps", "branches", "joinCounts", "childEventIds", "retryIds", "unhandledStepIds"]
+      required: ["run", "event", "branches", "joinCounts", "childEventIds", "retryIds", "unhandledStepIds"]
+      oneOf:
+        - required: ["steps"]
+        - required: ["canvasSteps", "stepCount", "errorCount"]
       properties:
         run: {"$ref": "#/components/schemas/Run"}
         event: {"$ref": "#/components/schemas/TriggerEvent"}
         steps: {"type": "array", "items": {"$ref": "#/components/schemas/Step"}}
+        canvasSteps:
+          description: 每个节点最近一步、每个动作和错误来源的最近一次错误、全部未结束步骤，按步骤编号去重并升序排列。
+          type: array
+          items: {"$ref": "#/components/schemas/Step"}
+        stepCount: {"type": "integer", "minimum": 0}
+        errorCount: {"type": "integer", "minimum": 0, "description": "本次执行中带错误信息的步骤总数。"}
         branches: {"type": "array", "items": {"$ref": "#/components/schemas/Branch"}}
         localValues: {"type": ["object", "null"], "additionalProperties": {}}
         branchValues: {"type": ["object", "null"], "additionalProperties": {"type": "object", "additionalProperties": {}}}

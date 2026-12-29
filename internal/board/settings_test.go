@@ -10,9 +10,9 @@ func TestSettingsWakeQueueAndKeepActiveCall(t *testing.T) {
       {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"验证"}}}],
       "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
 	must(b.SetKey("TEST_KEY", "first", false))
-	r1 := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	r1 := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	first := runner.next(t)
-	r2 := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	r2 := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	must(b.SetKey("TEST_KEY", "second", false))
 	s := b.Settings()
 	s.Concurrency = 2

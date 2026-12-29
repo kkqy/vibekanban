@@ -57,9 +57,6 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	}
 	var openCodeV2 bool
 	var settings map[string]any
-	if len(servers) > 0 && req.Agent != "codex" {
-		settings = mcpConfig(req.Agent, servers)
-	}
 	switch req.Agent {
 	case "codex":
 		args = []string{"exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--color", "never", "--json"}
@@ -83,6 +80,10 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		}
 	case "claude":
 		args = []string{"-p", "--dangerously-skip-permissions", "--output-format", "json"}
+		if len(servers) > 0 {
+			settings = map[string]any{}
+			addMCPServers(configSection(settings, "mcpServers"), req.Agent, servers)
+		}
 		if config != "" {
 			args = append(args, "--settings", config)
 		}
@@ -135,7 +136,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		}
 		if len(servers) > 0 || s.ID != "" {
 			var err error
-			settings, err = geminiSettings(config, settings, auth)
+			settings, err = geminiSettings(config, servers, auth)
 			if err != nil {
 				return Result{}, err
 			}
@@ -157,7 +158,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			args = append(args, "--standalone", "--auto")
 		}
 		var err error
-		settings, err = s.openCodeSettings(settings, openCodeV2)
+		settings, err = s.openCodeSettings(servers, openCodeV2)
 		if err != nil {
 			return Result{}, err
 		}
@@ -356,7 +357,7 @@ func (d *diagnostics) Write(p []byte) (int, error) {
 
 // Gemini 的系统级配置要求管理员所有权。指定供应商或附加 MCP 时在会话目录合并设置，
 // 只读取方案指定的 settings.json，登录文件和会话仍由客户端自行管理。
-func geminiSettings(home string, selected map[string]any, auth string) (map[string]any, error) {
+func geminiSettings(home string, servers []Server, auth string) (map[string]any, error) {
 	settings := map[string]any{}
 	if home != "" {
 		path := filepath.Join(home, ".gemini", "settings.json")
@@ -369,8 +370,8 @@ func geminiSettings(home string, selected map[string]any, auth string) (map[stri
 			return nil, err
 		}
 	}
-	if selected != nil {
-		maps.Copy(configSection(settings, "mcpServers"), selected["mcpServers"].(map[string]any))
+	if len(servers) > 0 {
+		addMCPServers(configSection(settings, "mcpServers"), "gemini", servers)
 	}
 	if auth != "" {
 		authSettings := configSection(settings, "security", "auth")
@@ -392,8 +393,7 @@ func configSection(settings map[string]any, path ...string) map[string]any {
 	return settings
 }
 
-func mcpConfig(provider string, servers []Server) map[string]any {
-	items := make(map[string]any)
+func addMCPServers(items map[string]any, provider string, servers []Server) {
 	for _, s := range servers {
 		c := map[string]any{}
 		if s.Transport == "stdio" {
@@ -436,10 +436,6 @@ func mcpConfig(provider string, servers []Server) map[string]any {
 		}
 		items[s.Name] = c
 	}
-	if provider == "opencode" {
-		return map[string]any{"mcp": items}
-	}
-	return map[string]any{"mcpServers": items}
 }
 
 // Codex 的 -c 接收 TOML。令牌通过环境变量传递，不拼入命令行参数。

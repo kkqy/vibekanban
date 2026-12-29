@@ -5,8 +5,6 @@ import {
   uid,
   projectPath,
   post,
-  taskEvents,
-  documentEvents,
   targetNames,
   byID,
   toast,
@@ -15,10 +13,10 @@ import {
   blankGraph,
 } from '../ui.js'
 import { icon } from '../icons.js'
-import { typeName, summary, definition, hasSession, builtinShapes } from '../fields.js'
+import { typeName, summary, definition, hasSession } from '../fields.js'
 import { properties, compatible, connect } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
-import { sortable } from './options.js'
+import { shapeTypes, sortable } from './options.js'
 
 function defaultValue(type) {
   if (type.endsWith('[]')) return []
@@ -42,21 +40,15 @@ export function palette(s, bound) {
   const list = []
   const pin = bound?.pin
   const type = pin?.type || 'text'
-  const itemType = type.endsWith('[]') ? type.slice(0, -2) : pin?.type || 'task'
+  const itemType = type.endsWith('[]') ? type.slice(0, -2) : pin?.type
   const definitions = [...S.builtins, ...S.catalog.types]
-  const shapes = [
-    ...builtinShapes,
-    ...definitions
-      .filter((t) => t.kind === 'struct' && !builtinShapes.includes(t.id))
-      .map((t) => 'struct:' + t.id),
-  ]
-  for (const { kind, name, menu } of [...S.nodes].sort((a, b) => a.menu.order - b.menu.order)) {
+  const shapes = shapeTypes(definitions)
+  for (const { kind, name, menu, configSchema } of [...S.nodes].sort((a, b) => a.menu.order - b.menu.order)) {
     const { group, style } = menu
     const add = (config, caption = name, extra) =>
       list.push({ group, style, kind, config, name: caption, ...extra })
     const config = { ...menu.preset }
-    if (config.type && pin?.type) config.type = type
-    if (config.itemType) config.itemType = itemType
+    if (config.itemType && itemType) config.itemType = itemType
     if (config.keyType) {
       if (type.startsWith('enum:') || ['int', 'text'].includes(pin?.type)) config.keyType = type
       config.cases = config.keyType.startsWith('enum:')
@@ -78,14 +70,14 @@ export function palette(s, bound) {
         continue
       case 'event.task':
       case 'event.document':
-        for (const [event, label] of Object.entries(kind === 'event.document' ? documentEvents : taskEvents)) add({ event }, label)
+        for (const { value, label } of configSchema.event) add({ ...config, event: value }, label)
         continue
       case 'ui.input':
         if (hasSession(type)) continue
         config.fields = [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }]
         break
       case 'ui.choose':
-        config.multiple = type.endsWith('[]')
+        if (pin?.type) config.multiple = type.endsWith('[]')
         break
       case 'agent.profile':
         config.profileId = S.project.defaultProfileId || S.profiles[0]?.id
@@ -130,19 +122,16 @@ export function palette(s, bound) {
         continue
       }
       case 'empty':
-        config.type = type.endsWith('[]') ? type : 'text'
+        if (type.endsWith('[]')) config.type = type
         break
       case 'between':
       case 'math':
-        config.type = type === 'int' ? 'int' : 'decimal'
-        break
       case 'random':
-        config.type = type === 'decimal' ? 'decimal' : 'int'
+        if (pin?.type && configSchema.type.some((o) => o.value === type)) config.type = type
         break
       case 'convert':
         if (hasSession(type)) continue
-        config.of = pin?.direction === 'out' ? type : 'int'
-        config.type = pin?.direction === 'in' ? type : 'text'
+        if (pin?.type) config[pin.direction === 'out' ? 'of' : 'type'] = type
         break
       case 'text.format':
         if (pin?.direction === 'out' && pin.type) {
@@ -151,16 +140,16 @@ export function palette(s, bound) {
         }
         break
       case 'array.count':
-        if (type === 'int') config.itemType = 'task'
+        if (type === 'int') config.itemType = menu.preset.itemType
         break
       case 'array.filter':
       case 'array.find':
-        if (itemType === 'task') config.path = ['status']
+        if (config.itemType === 'task') config.path = ['status']
         break
       case 'array.sort':
       case 'array.project': {
         const project = kind === 'array.project'
-        if (project && !properties(itemType).length) config.itemType = 'task'
+        if (project && !properties(config.itemType).length) config.itemType = menu.preset.itemType
         const fields = properties(config.itemType).filter((f) => project || sortable(f.type))
         const field =
           fields.find((f) => pin?.direction === 'in' && f.type === itemType) ||
@@ -179,6 +168,8 @@ export function palette(s, bound) {
         for (const t of shapes)
           if (t !== 'task' && t !== 'document') add({ type: t }, '构造' + typeName(t))
         continue
+      default:
+        if (config.type && pin?.type) config.type = type
     }
     add(config)
   }
@@ -362,7 +353,7 @@ export function variableList(s) {
             const values =
               v.scope === 'run'
                 ? s.detail?.localValues
-                : s.detail?.branchValues?.[byID(s.steps, s.stepId)?.branchId]
+                : s.detail?.branchValues?.[s.visit?.branchId]
             const val = active ? active.value : (values?.[v.id] ?? v.initial)
             const scope = v.scope === 'run' ? '本次执行' : v.scope === 'branch' ? '当前分支' : '蓝图共享'
             const id = `data-id="${esc(v.id)}"`

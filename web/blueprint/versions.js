@@ -1,5 +1,5 @@
 import { $, esc, date, request, post, option, select } from '../ui.js'
-import { comparison } from '../detail.js'
+import { comparison } from '../output.js'
 import { normalize, portAt } from './document.js'
 
 const fields = {

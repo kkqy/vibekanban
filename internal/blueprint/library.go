@@ -56,8 +56,8 @@ var nodeGroups = []struct {
 		{"task.document.unlink", "解除任务文档关联", nil},
 	}},
 	{"交互和调试", "action", false, []nodeEntry{
-		{"ui.show", "展示信息", nil},
-		{"ui.diff", "展示差异", nil},
+		{"ui.show", "展示信息", Values{"format": "markdown"}},
+		{"ui.diff", "展示差异", Values{"mode": "pair"}},
 		{"ui.confirm", "请求确认", nil},
 		{"ui.input", "请求输入", nil},
 		{"ui.choose", "请求选择", Values{"itemType": "task", "multiple": false}},
@@ -110,7 +110,7 @@ var nodeGroups = []struct {
 		{"file.read", "读取文件", nil},
 		{"file.list", "获取项目文件列表", nil},
 		{"file.exists", "文件是否存在", nil},
-		{"file.search", "搜索项目文件", nil},
+		{"file.search", "搜索项目文件", Values{"by": "name"}},
 	}},
 	{"开发工具", "action", false, []nodeEntry{
 		{"file.write", "写入文件", nil},
@@ -131,11 +131,11 @@ var nodeGroups = []struct {
 		{"not", "取反", nil},
 		{"provided", "是否提供", Values{"type": "text"}},
 		{"select", "条件选择", Values{"type": "text"}},
-		{"empty", "是否为空", nil},
-		{"between", "范围判断", nil},
+		{"empty", "是否为空", Values{"type": "text"}},
+		{"between", "范围判断", Values{"type": "decimal"}},
 		{"pick", "多路选择", Values{"type": "text", "keyType": "enum:status"}},
 		{"coalesce", "取首个有效值", Values{"type": "text", "count": 2}},
-		{"convert", "转换类型", nil},
+		{"convert", "转换类型", Values{"of": "int", "type": "text"}},
 	}},
 	{"文本", "function", false, []nodeEntry{
 		{"text.format", "格式化文本", Values{"args": []Field{}, "template": []Values{}}},
@@ -153,9 +153,9 @@ var nodeGroups = []struct {
 		{"array.make", "构造数组", Values{"itemType": "task", "count": 2}},
 		{"array.append", "追加元素", Values{"itemType": "task"}},
 		{"array.merge", "合并数组", Values{"itemType": "task", "count": 2}},
-		{"array.remove", "移除元素", Values{"itemType": "task"}},
+		{"array.remove", "移除元素", Values{"itemType": "task", "by": "value"}},
 		{"array.contains", "数组包含", Values{"itemType": "task"}},
-		{"array.find", "查找元素", Values{"itemType": "task"}},
+		{"array.find", "查找元素", Values{"itemType": "task", "result": "item"}},
 		{"array.filter", "筛选数组", Values{"itemType": "task"}},
 		{"array.unique", "数组去重", Values{"itemType": "task"}},
 		{"array.sort", "数组排序", Values{"itemType": "task"}},
@@ -167,8 +167,8 @@ var nodeGroups = []struct {
 		{"array.at", "取数组项", Values{"itemType": "task"}},
 	}},
 	{"数学和时间", "function", false, []nodeEntry{
-		{"math", "算术运算", Values{"op": "add"}},
-		{"random", "随机数", nil},
+		{"math", "算术运算", Values{"type": "decimal", "op": "add"}},
+		{"random", "随机数", Values{"type": "int"}},
 		{"time.now", "当前时间", nil},
 		{"time.format", "格式化时间", nil},
 		{"time.add", "时间加减", nil},
@@ -222,17 +222,14 @@ func Library() []Descriptor {
 				config["of"], config["path"] = "task", []string{"title"}
 			case "array.find", "array.filter":
 				config["path"] = []string{"status"}
-			case "convert":
-				config["of"] = "int"
-			case "math", "between":
-				config["type"] = "decimal"
-			case "random":
-				config["type"] = "int"
 			case "struct.make":
 				config["type"] = "agent"
 			}
 			d, _ := Describe(Node{Kind: node.kind, Config: config}, graph, catalog)
 			d.Name = node.name
+			if options := nodeOptions[node.kind]; options != nil {
+				d.Config = options
+			}
 			d.Menu = &Menu{Group: group.name, Style: group.style, Order: len(list), Open: group.open, Preset: node.preset}
 			list = append(list, d)
 		}

@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/format"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +17,13 @@ import (
 )
 
 type endpoint func(*http.Request) (any, error)
+type routeFunc func(pattern string, status int, fn endpoint)
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(value)
+}
 
 type malformed struct{ error }
 
@@ -31,6 +36,7 @@ func body[T any](fn func(*http.Request, T) (any, error)) endpoint {
 		return fn(r, val)
 	}
 }
+
 func failure(err error) (int, bp.Values) {
 	status, code, msg := 422, "invalid_input", err.Error()
 	var syntax malformed
@@ -84,23 +90,25 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	route := func(pattern string, status int, fn endpoint) {
 		method, path, _ := strings.Cut(pattern, " ")
 		mux.HandleFunc(method+" /api/v1"+path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
 			code := status
 			result, err := fn(r)
 			if err != nil {
 				code, result = failure(err)
 			}
-			w.WriteHeader(code)
-			json.NewEncoder(w).Encode(result)
+			writeJSON(w, code, result)
 		})
 	}
+	registerSettings(b, route)
+	registerProjects(b, route)
+	registerDocuments(mux, b, route)
+	registerFiles(mux, b, route, previews)
+	registerBlueprints(b, route)
+	registerHistory(b, route)
+	registerAgents(b, route)
+}
+
+func registerSettings(b *board.Board, route routeFunc) {
 	route("GET /settings", 200, func(r *http.Request) (any, error) { return b.Settings(), nil })
-	route("GET /monitor", 200, func(r *http.Request) (any, error) {
-		q := r.URL.Query()
-		offset, _ := strconv.Atoi(q.Get("offset"))
-		return b.Monitor(q.Get("projectId"), q.Get("state"), offset)
-	})
 	route("GET /storage", 200, func(r *http.Request) (any, error) {
 		days := b.Settings().RetentionDays
 		if raw := r.URL.Query().Get("days"); raw != "" {
@@ -123,6 +131,9 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	route("DELETE /settings/keys/{name}", 200, func(r *http.Request) (any, error) {
 		return b.SetKey(r.PathValue("name"), "", true)
 	})
+}
+
+func registerProjects(b *board.Board, route routeFunc) {
 	route("GET /projects", 200, func(r *http.Request) (any, error) { return b.Projects() })
 	route("GET /projects/{projectId}/backup", 200, func(r *http.Request) (any, error) {
 		return b.ExportProject(r.PathValue("projectId"))
@@ -141,41 +152,20 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	}))
 	route("GET /projects/{projectId}", 200, func(r *http.Request) (any, error) { return b.Project(r.PathValue("projectId")) })
 	route("PATCH /projects/{projectId}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.SaveProject(r.PathValue("projectId"), v) }))
-	registerDocuments(mux, b, route)
-	route("GET /projects/{projectId}/files", 200, func(r *http.Request) (any, error) { return projectDirectory(b, r) })
-	route("GET /projects/{projectId}/file", 200, func(r *http.Request) (any, error) {
-		f, err := openProjectFile(b, r, os.O_RDONLY)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return readProjectContent(f)
-	})
-	route("PUT /projects/{projectId}/file", 200, body(func(r *http.Request, input struct{ Text *string }) (any, error) { return saveProjectText(b, r, input) }))
-	// 只整理传入的 Go 源码或选中的语句，写回文件仍由用户的保存操作完成。
-	route("POST /format/go", 200, body(func(_ *http.Request, input struct{ Text *string }) (any, error) {
-		if input.Text == nil {
-			return nil, errors.New("请提供 Go 源码")
-		}
-		source, err := format.Source([]byte(*input.Text))
-		if err != nil {
-			return nil, fmt.Errorf("请检查 Go 语法，%w", err)
-		}
-		return bp.Values{"text": string(source)}, nil
-	}))
-	mux.HandleFunc("GET /api/v1/projects/{projectId}/media", func(w http.ResponseWriter, r *http.Request) { serveProjectMedia(b, w, r) })
-	route("POST /projects/{projectId}/web-preview", 200, body(func(r *http.Request, input webPreviewInput) (any, error) {
-		return previews.publish(b, r, input)
-	}))
 	route("GET /projects/{projectId}/board", 200, func(r *http.Request) (any, error) {
 		return b.Board(r.PathValue("projectId"), r.URL.Query().Get("includeArchived") == "true")
 	})
 	route("POST /projects/{projectId}/tasks", 201, body(func(r *http.Request, v bp.Values) (any, error) {
 		return b.ChangeTask(r.PathValue("projectId"), 0, v, false)
 	}))
-	route("GET /tasks/{id}", 200, func(r *http.Request) (any, error) { return b.TaskDetail(taskID(r)) })
+	route("GET /tasks/{id}", 200, func(r *http.Request) (any, error) {
+		return b.TaskDetail(taskID(r), r.URL.Query().Get("summary") == "true")
+	})
 	route("PATCH /tasks/{id}", 200, body(func(r *http.Request, v bp.Values) (any, error) { return b.ChangeTask("", taskID(r), v, false) }))
 	route("DELETE /tasks/{id}", 200, func(r *http.Request) (any, error) { return b.ChangeTask("", taskID(r), nil, true) })
+}
+
+func registerBlueprints(b *board.Board, route routeFunc) {
 	route("GET /projects/{projectId}/catalog", 200, func(r *http.Request) (any, error) { return b.Catalog(r.PathValue("projectId")) })
 	route("GET /types", 200, func(r *http.Request) (any, error) {
 		// 历史版本仍可解释旧代理值，供用户新选的类型只列出外部客户端。
@@ -201,18 +191,13 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		DocumentDefaults map[string]string
 	}
 	route("POST /operations/{operationId}/copy", 201, body(func(r *http.Request, v copyParams) (any, error) {
-		return b.CopyOperationWithDocuments(r.PathValue("operationId"), v.ProjectID, v.TaskDefaults, v.DocumentDefaults)
+		return b.CopyOperation(r.PathValue("operationId"), v.ProjectID, v.TaskDefaults, v.DocumentDefaults)
 	}))
 	route("POST /operations/{operationId}/reset", 200, func(r *http.Request) (any, error) {
 		return b.SaveOperation("", r.PathValue("operationId"), bp.Operation{}, true)
 	})
-	type trigger struct {
-		TaskID     int64
-		DocumentID string
-		Args       bp.Values
-	}
-	route("POST /operations/{operationId}/trigger", 202, body(func(r *http.Request, v trigger) (any, error) {
-		return b.TriggerWithDocument(r.PathValue("operationId"), v.TaskID, v.DocumentID, v.Args)
+	route("POST /operations/{operationId}/trigger", 202, body(func(r *http.Request, v board.TriggerInput) (any, error) {
+		return b.Trigger(r.PathValue("operationId"), v)
 	}))
 	route("GET /nodes", 200, func(r *http.Request) (any, error) { return bp.Library(), nil })
 	route("GET /nodes/help", 200, func(r *http.Request) (any, error) { return nodeHelp() })
@@ -233,7 +218,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		BaseVersion int
 	}
 	route("POST /projects/{projectId}/validate", 200, body(func(r *http.Request, v save) (any, error) {
-		_, issues, err := b.Validate(r.PathValue("projectId"), v.Graph)
+		issues, err := b.Validate(r.PathValue("projectId"), v.Graph)
 		return bp.Values{"valid": len(issues) == 0, "diagnostics": issues}, err
 	}))
 	type inspect struct {
@@ -241,15 +226,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		Catalog *bp.Catalog
 	}
 	route("POST /projects/{projectId}/ports", 200, body(func(r *http.Request, v inspect) (any, error) {
-		if v.Catalog != nil {
-			p, _ := bp.Compile(v.Graph, *v.Catalog)
-			return p.Layout, nil
-		}
-		p, _, err := b.Validate(r.PathValue("projectId"), v.Graph)
-		if err != nil {
-			return nil, err
-		}
-		return p.Layout, nil
+		return b.Ports(r.PathValue("projectId"), v.Graph, v.Catalog)
 	}))
 	route("GET /blueprints/{blueprintId}", 200, func(r *http.Request) (any, error) {
 		v, _ := strconv.Atoi(r.URL.Query().Get("version"))
@@ -260,7 +237,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		Enabled *bool
 	}
 	route("PATCH /blueprints/{blueprintId}", 200, body(func(r *http.Request, v patch) (any, error) {
-		return b.UpdateBlueprint(r.PathValue("blueprintId"), v.Name, v.Enabled, nil)
+		return b.UpdateBlueprint(r.PathValue("blueprintId"), v.Name, v.Enabled)
 	}))
 	route("GET /blueprints/{blueprintId}/versions", 200, func(r *http.Request) (any, error) { return b.Versions(r.PathValue("blueprintId")) })
 	route("POST /blueprints/{blueprintId}/versions", 201, body(func(r *http.Request, v save) (any, error) {
@@ -269,6 +246,13 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		}
 		return b.SaveBlueprint(r.PathValue("blueprintId"), v.BaseVersion, v.Graph)
 	}))
+	route("GET /blueprints/{blueprintId}/active-steps", 200, func(r *http.Request) (any, error) {
+		version, err := strconv.Atoi(r.URL.Query().Get("version"))
+		if err != nil || version <= 0 {
+			return nil, malformed{errors.New("请提供有效的蓝图版本")}
+		}
+		return b.ActiveSteps(r.PathValue("blueprintId"), version)
+	})
 	route("GET /blueprints/{blueprintId}/variables", 200, func(r *http.Request) (any, error) { return b.Variables(r.PathValue("blueprintId")) })
 	type write struct {
 		Path  []string
@@ -280,7 +264,14 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	route("POST /blueprints/{blueprintId}/variables/{variableId}/reset", 200, func(r *http.Request) (any, error) {
 		return b.SetVariable(r.PathValue("blueprintId"), r.PathValue("variableId"), nil, nil, true)
 	})
+}
 
+func registerHistory(b *board.Board, route routeFunc) {
+	route("GET /monitor", 200, func(r *http.Request) (any, error) {
+		q := r.URL.Query()
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		return b.Monitor(q.Get("projectId"), q.Get("state"), offset)
+	})
 	history := func(events bool) endpoint {
 		return func(r *http.Request) (any, error) {
 			q := r.URL.Query()
@@ -303,7 +294,37 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	route("GET /events/{eventId}", 200, func(r *http.Request) (any, error) { return b.Event(r.PathValue("eventId")) })
 	route("POST /events/{eventId}/stop", 200, func(r *http.Request) (any, error) { return b.StopChain(r.PathValue("eventId")) })
 	route("GET /runs", 200, history(false))
-	route("GET /runs/{runId}", 200, func(r *http.Request) (any, error) { return b.RunDetail(r.PathValue("runId")) })
+	route("GET /runs/{runId}", 200, func(r *http.Request) (any, error) {
+		if r.URL.Query().Get("summary") == "true" {
+			return b.RunSummary(r.PathValue("runId"))
+		}
+		return b.RunDetail(r.PathValue("runId"))
+	})
+	route("GET /runs/{runId}/steps", 200, func(r *http.Request) (any, error) {
+		q := r.URL.Query()
+		f := board.StepFilter{NodeID: q.Get("nodeId"), Errors: q.Get("errors") == "true"}
+		if q.Has("limit") {
+			limit, err := strconv.Atoi(q.Get("limit"))
+			if err != nil || limit < 1 || limit > 100 {
+				return nil, malformed{errors.New("每页应为 1 到 100 个步骤")}
+			}
+			f.Limit = limit
+		}
+		for _, key := range []string{"before", "after", "around"} {
+			if !q.Has(key) {
+				continue
+			}
+			if f.Cursor != "" {
+				return nil, malformed{errors.New("只能指定一个分页位置")}
+			}
+			id, err := strconv.ParseInt(q.Get(key), 10, 64)
+			if err != nil || id < 0 || id == 0 && key != "after" {
+				return nil, malformed{errors.New("步骤编号无效")}
+			}
+			f.Cursor, f.StepID = key, id
+		}
+		return b.RunSteps(r.PathValue("runId"), f)
+	})
 	route("GET /runs/{runId}/steps/{stepId}", 200, func(r *http.Request) (any, error) {
 		id, _ := strconv.ParseInt(r.PathValue("stepId"), 10, 64)
 		return b.StepDetail(r.PathValue("runId"), id)
@@ -319,6 +340,9 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	})
 	route("GET /requests/{requestId}", 200, func(r *http.Request) (any, error) { return b.Request(r.PathValue("requestId")) })
 	route("POST /requests/{requestId}/answer", 200, body(func(r *http.Request, v board.Answer) (any, error) { return b.Answer(r.PathValue("requestId"), v) }))
+}
+
+func registerAgents(b *board.Board, route routeFunc) {
 	route("GET /profiles", 200, func(r *http.Request) (any, error) { return b.Profiles() })
 	route("POST /profiles", 201, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile("", v) }))
 	route("PUT /profiles/{profileId}", 200, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile(r.PathValue("profileId"), v) }))

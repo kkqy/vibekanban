@@ -29,14 +29,12 @@ func loadLaunches(q queryer, a *agent.Agent, selection string) error {
 			return errors.New("找不到已指定的启动方案，请检查代理配置")
 		}
 	}
-	a.DetectLaunch()
 	return nil
 }
 
-func (b *Board) provider(q queryer, id, launchID string) (agent.Agent, error) {
+func (b *Board) configuredProvider(q queryer, id, launchID string) (agent.Agent, error) {
 	for _, a := range b.runner.Agents() {
 		if a.ID == id {
-			b.installer.Detect(&a)
 			err := loadLaunches(q, &a, launchID)
 			return a, err
 		}
@@ -44,13 +42,27 @@ func (b *Board) provider(q queryer, id, launchID string) (agent.Agent, error) {
 	return agent.Agent{}, ErrMissing
 }
 
+// 保存引用只校验启动方案。展示客户端或准备调用时才检查本机安装和配置路径。
+func (b *Board) detectProvider(a *agent.Agent) {
+	b.installer.Detect(a)
+	a.DetectLaunch()
+}
+
+func (b *Board) provider(q queryer, id, launchID string) (agent.Agent, error) {
+	a, err := b.configuredProvider(q, id, launchID)
+	if err == nil {
+		b.detectProvider(&a)
+	}
+	return a, err
+}
+
 func (b *Board) Providers() ([]agent.Agent, error) {
 	list := b.runner.Agents()
 	for i := range list {
-		b.installer.Detect(&list[i])
 		if err := loadLaunches(b.db, &list[i], ""); err != nil {
 			return nil, err
 		}
+		b.detectProvider(&list[i])
 	}
 	return list, nil
 }
@@ -60,10 +72,10 @@ func (b *Board) defaultAgent(q queryer) (string, error) {
 		return id, nil
 	}
 	for _, a := range b.runner.Agents() {
-		b.installer.Detect(&a)
 		if err := loadLaunches(q, &a, ""); err != nil {
 			return "", err
 		}
+		b.detectProvider(&a)
 		if a.Available {
 			return a.ID, nil
 		}

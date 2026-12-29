@@ -46,9 +46,11 @@ func (b *Board) Supplier(id string) (SupplierInfo, error) {
 	return b.supplierInfo(s), err
 }
 
+const supplierWithoutModels = `json_remove(body,'$.catalog','$.models')`
+
 // 只有按协议自动选模型时才需要目录中的标识，顺序与 preferredModel 一致。
 func (b *Board) SupplierSummaries() ([]SupplierInfo, error) {
-	return collect(b.db, `SELECT json_remove(body,'$.catalog','$.models'),
+	return collect(b.db, `SELECT `+supplierWithoutModels+`,
 		CASE WHEN json_extract(body,'$.baseUrl') IS NOT NULL AND coalesce(json_extract(body,'$.defaultModel'),'')=''
 			THEN body ELSE '' END
 		FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row scanner) (SupplierInfo, error) {
@@ -77,13 +79,20 @@ func (b *Board) SupplierSummaries() ([]SupplierInfo, error) {
 	})
 }
 
+// 绑定只校验客户端兼容性，模型参数留到实际调用时选取。
+const supplierBindingSQL = "SELECT " + supplierWithoutModels + " FROM suppliers WHERE id=?"
+
 func connection(q queryer, client, id, model string, options agent.ModelOptions) (agent.Connection, error) {
 	if id == "" || id == "native" {
 		// Gemini 原生配置保留登录和会话目录，不覆盖调查代理的模型。
 		options.InvestigatorModel = ""
 		return agent.Connection{ModelOptions: options}, nil
 	}
-	s, err := scanSupplier(q.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+	return scanConnection(q.QueryRow("SELECT body FROM suppliers WHERE id=?", id), client, model, options)
+}
+
+func scanConnection(row scanner, client, model string, options agent.ModelOptions) (agent.Connection, error) {
+	s, err := scanSupplier(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return agent.Connection{}, errors.New("原供应商已移除，请重新选择供应商")
 	}
@@ -257,7 +266,7 @@ func (b *Board) ApplySupplier(id string, targets SupplierTargets) error {
 		return errors.New("请选择要应用的客户端或代理配置")
 	}
 	return b.update(func(tx *sql.Tx) error {
-		s, err := scanSupplier(tx.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+		s, err := scanSupplier(tx.QueryRow(supplierBindingSQL, id))
 		if err != nil {
 			return err
 		}

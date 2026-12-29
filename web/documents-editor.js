@@ -1,9 +1,9 @@
 import { icon } from './icons.js'
 import {
-  state as S, $, esc, date, toast, request, patch, projectPath, changed,
+  state as S, $, esc, date, toast, request, patch, projectPath, documentRoute, changed,
   confirmAction, showModal, modalForm, input, area, option, select,
 } from './ui.js'
-import { comparison, markdown } from './detail.js'
+import { comparison, markdown } from './output.js'
 import { documentOperationMenu } from './board.js'
 import { setupDivider } from './file-preview.js'
 
@@ -174,7 +174,7 @@ export function openDocument(view,doc,workspace,paths,move,draw) {
   const lineEnd = session.base.content.match(/\r\n?|\n/)?.[0] || '\n'
   view.innerHTML = `<div class="docs-top">
     <div class="row wrap docs-meta">
-      <a href="#documents" class="docs-path"></a>
+      <a href="#${esc(documentRoute(projectId))}" class="docs-path"></a>
       <button class="text-btn" data-links></button>
       <button class="text-btn" data-versions></button>
       <span class="docs-operations"></span>
@@ -286,7 +286,7 @@ export function openDocument(view,doc,workspace,paths,move,draw) {
     if (!await confirmAction('移至回收站？','可以在回收站恢复「' + doc.title + '」及其版本记录。','移至回收站')) return
     try {
       await patch(path,{action:'delete'})
-      location.hash = 'documents'
+      location.hash = documentRoute(projectId)
     } catch (err) { toast(err.message,true) }
   }
   favorite.onclick = async () => {

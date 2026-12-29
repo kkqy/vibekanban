@@ -18,16 +18,18 @@
 | 项目文件 | `GET /projects/{projectId}/files`、`GET / PUT /projects/{projectId}/file`、`GET /projects/{projectId}/media` | `path` 相对于项目目录。按需展开文件树，文本用 `text` 保存，媒体通过独立资源地址加载 |
 | Go 格式化 | `POST /format/go` | 请求和响应均使用 `text`。只处理传入的源码或语句，不访问项目目录 |
 | 网页预览 | `POST /projects/{projectId}/web-preview` | 提交根目录、已有主机名和完整草稿，使用返回的 `host` 打开网站。预览不写入项目文件 |
-| 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。详情的 `results[]` 包含每条成果的输出和步骤链接，`sessions[]` 列出按名称关联的会话 |
+| 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。默认详情的 `results[]` 包含每条成果的输出和步骤链接，`sessions[]` 列出按名称关联的会话。除成果页外，抽屉用 `?summary=true` 获取 `resultCount` 并省去 `results[]`，其余字段不变 |
 | 定义 | `GET /projects/{projectId}/catalog`，`POST /projects/{projectId}/types` 或 `/operations`，按定义 ID 更新 | `listenerCount` 统计匹配的生效入口。新增操作后立即刷新节点面板，定义本身不触发 |
 | 项目文档 | `GET / POST /projects/{projectId}/documents`、`GET / PATCH /projects/{projectId}/documents/{id}`，目录对应 `document-folders` | 列表只读元数据，详情含正文和任务关联。编辑或恢复历史传 `baseVersion`，409 时保留草稿并提示对比 |
 | 版本与导出 | 文档下的 `GET versions`、`GET versions/{version}`、`GET download` 和项目下的 `GET documents/export` | 对比时才取对应版本的正文。单篇用 Markdown，全部用 ZIP。导入由浏览器读取本机 Markdown 并逐篇创建 |
 | 触发 | `POST /operations/{operationId}/trigger` → `GET /events/{eventId}` | 项目操作只传参数，任务和文档操作分别带 `taskId`、`documentId`。每次触发用独立事件页，按入口列出结果，点击进入该次执行 |
 | 编辑 | `GET /nodes`、`GET /types`、项目目录、`GET /blueprints/{blueprintId}`，提交到 `POST /projects/{projectId}/validate` 和 `POST /blueprints/{blueprintId}/versions` | 不传版本取最新保存版。保存时提交 `graph, baseVersion`，成功后读回 `activeVersion, savedVersion, busy, activeRuns` |
+| 编辑器运行状态 | `GET /blueprints/{blueprintId}/active-steps?version=…` | 编辑中的版本正在运行时，按步骤编号升序一次取齐活动步骤的编号、执行、节点、阶段及可选的请求编号和唤醒时间。版本预览不查实时状态，单次执行画布使用该次执行的步骤 |
 | 版本历史 | `GET /blueprints/{blueprintId}/versions` → `GET /blueprints/{blueprintId}?version=…` | 按版本号倒序，选择查看版本与对比基准。恢复沿用新增版本接口 |
 | 开发验收模板 | `POST /projects/{projectId}/verification-blueprint` | 提交名称、测试命令 ID、可选审查代理配置 ID 和修复次数，进入停用的[验收蓝图](nodes.md#用项目测试和独立审查验收开发结果) |
 | 变量 | `GET /blueprints/{blueprintId}/variables`，按变量 ID `PATCH`，或 `POST …/reset` | 返回改完的完整值。只更新实时面板，保留未保存的图 |
-| 执行 | `GET /runs/{runId}` → `GET /blueprints/{blueprintId}?version=…` → `GET /runs/{runId}/steps/{stepId}` | 第一个响应中的 `version` 决定第二次请求，选具体到达看日志。停止、重试作用于该 `runId` |
+| 执行画布 | `GET /runs/{runId}?summary=true` → `GET /blueprints/{blueprintId}?version=…` | 按 `run.version` 读取当时的蓝图，用 `canvasSteps` 标记节点状态。停止、重试作用于该 `runId` |
+| 执行步骤 | `GET /runs/{runId}/steps` → `GET /runs/{runId}/steps/{stepId}` | 展开时间线时读取一页。选择具体到达后读取输入、输出和日志。`#run/{runId}/{stepId}` 可直接定位历史步骤 |
 | 停止整条事件链 | `POST /events/{eventId}/stop` | 执行画布确认停止范围后提交，按 `stopped` 提示停止次数。单次停止仍用执行 ID |
 | 运行监控 | `GET /monitor` | 用 `projectId, state, offset` 按项目、状态和位置查询，每页 50 个步骤。省略项目时查看全部项目 |
 | 交互 | `GET /requests?summary=true` → `GET /requests/{requestId}` → `POST /requests/{requestId}/answer` | 页面刷新只取待办摘要。打开回答窗口才按 ID 获取原始候选项、表单、按钮或断点值。关闭抽屉只离开页面，点击取消才发送决定 |
@@ -42,7 +44,13 @@
 
 「多协议网关」和「CLIProxyAPI」可预填四种协议，后者还预填 `http://127.0.0.1:8317`。用户只勾选供应商本身支持的协议。表单根据选择预览原生直连或按次转接。保存后以服务端的 `clients` 为准，`protocol` 表示供应商实际协议，仅在转接时显示从 `clientProtocol` 到 `protocol` 的方向。编辑时只提交例外设置 `overrides`，不提交派生的 `clientProtocol`。OpenCode 可在已选协议中切换，其他客户端缺少原生协议时转接到主要协议。
 
-`POST /projects/{projectId}/ports` 接收 `{"graph":…}`，用编译器生成各节点引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。`unhandledStepIds` 列出仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
+`POST /projects/{projectId}/ports` 接收 `{"graph":…}`，逐个生成草稿节点的引脚，可以附加历史 `catalog` 快照以还原该次执行的定义。草稿未完成时仍返回可生成的引脚。检查和保存时再完整编译，报告节点与连线问题。
+
+`GET /nodes` 中的 `menu.preset` 只用于创建节点。`configSchema` 按配置字段列出有序的固定选项，每项包含 `value` 和 `label`。卡片、手册与[配置面板](../../web/blueprint/node-config.js)共用相应选项，项目操作、变量、类型联动和[调用参数](../../web/blueprint/call-config.js)仍由专用控件处理。加载历史图时保留原配置。
+
+执行详情默认仍返回全部 `steps` 和分支。指定 `summary=true` 时，`canvasSteps` 包含每个节点最后一次到达、每个动作及其错误来源最近的错误、所有未完成的步骤。按步骤编号去重，`branches` 只列活动分支。`stepCount` 和 `errorCount` 统计整次执行。`unhandledStepIds` 只列仍未处理的失败步骤。只剩汇合等待且有该类失败时，执行画布提供分支重试。
+
+[执行时间线](../../web/blueprint/replay.js)和节点的到达记录各自分页。默认读最新 50 步，按编号升序显示。用首项的 `before` 或末项的 `after` 翻页，`after=0` 跳到最早，`around` 定位到指定步骤。编号可能不连续，以 `hasBefore` 和 `hasAfter` 判断能否翻页。`errors=true` 查看所有带错误的步骤，含已处理的错误。`nodeId` 同时匹配到达节点和出错的上游节点，组合使用执行当时的成员。实时更新时，正在查看旧步骤的用户留在原位置，点击「最新」可重新跟随。
 
 `GET /runs` 支持 `projectId, blueprintId, taskId, eventId, status, from, to` 组合查询，时间按创建时间左闭右开。`GET /events` 用于按操作分组。按创建时间和 ID 倒序，`limit` 默认 50，返回的 `nextCursor` 原样传到下一页 `cursor`，省略表示到末尾。一个事件的不同入口及其重试在同一组内显示。通过 `parentRunId, parentStepId, childEventIds` 双向查看蓝图间的触发关系。`rootId, depth` 表示根事件和当前深度。
 
@@ -153,9 +161,20 @@
 
 - 整页同步时读取启动信息、项目列表、代理配置、供应商和待处理请求摘要。导航显示所选项目的待处理数，「全部项目」列出各项目的待处理数。内置类型 `GET /types` 首次加载后复用，供看板操作、回答请求和画布表单使用。
 - 供应商页读取完整列表以支持跨供应商搜索模型。其他页面使用 `GET /suppliers?summary=true`，编辑代理、启动方案或蓝图主模型时按 ID 读取对应供应商的模型参数和候选项。来源尚未确定时仍可手填。
-- 全部项目、项目文件、代理中心（含客户端和扩展）、供应商和系统设置保留项目切换入口，跳过项目的类型与操作目录、蓝图列表和含归档任务的看板。系统设置另读运行配置、密钥状态和存储统计。
-- 其余页面有当前项目时读取上述三项项目数据。待处理页回答问题时可能需要选择任务。首次打开蓝图编辑画布或执行画布时才请求 `GET /nodes`，之后两种画布共用这份节点库，切换页面也会保留。
+- 项目数据按下表并行读取。切换看板视图或显示归档时直接重画已有卡片。系统设置另读运行配置、密钥状态和存储统计。首次进入任务详情、项目文件、项目文档或画布时加载相应模块，任务和执行画布共用[输出渲染](../../web/output.js)。
+- 首次打开画布时才请求 `GET /nodes`，以后复用。只读画布使用版本快照中的目录。没有共享变量、预览历史版本或回放已结束的执行时不查询实时变量。
 - 首次打开「帮助」时按需读取 `GET /nodes/help`，后续在当前标签页中复用文档。每次打开时补入当前可用的操作、变量、属性和节点名称，在浏览器内检索。从节点属性进入时，使用当前画布的引脚和类型显示详情。查阅和关闭手册不会切换路由或修改草稿。
+
+| 页面 | 类型与操作目录 | 蓝图列表 | 含归档的看板 |
+| --- | --- | --- | --- |
+| 看板、任务详情、蓝图编辑、按事件列出历史 | 读取 | 读取 | 读取 |
+| 操作管理、文档正文 | 读取 | 略过 | 读取 |
+| 类型管理 | 读取 | 略过 | 略过 |
+| 蓝图列表、版本预览 | 略过 | 读取 | 略过 |
+| 按执行列出历史 | 略过 | 读取 | 仅样式 E |
+| 单次执行、事件详情 | 略过 | 读取 | 读取 |
+| 待处理 | 略过 | 略过 | 读取 |
+| 文档列表、项目文件、全部项目及全局管理页 | 略过 | 略过 | 略过 |
 
 | 页面 | 核心动作 | 空态与进行中 |
 | --- | --- | --- |
@@ -173,7 +192,7 @@
 
 ### 文档中心
 
-- `#documents` 打开当前项目的目录和最近更新列表，`#documents/{id}` 打开单篇文档。从任务和执行事件跳转时附带 `projectId`，切换到引用所属项目。任务详情随 `documents[]` 返回关联文档的元数据。
+- `#documents` 打开当前项目的目录和最近更新列表。单篇链接 `#documents/{id}?projectId=…` 指定所属项目，旧链接沿用当前项目。`sessionStorage` 保存当前标签页的选择，`localStorage` 提供新标签页的默认项目。任务详情随 `documents[]` 返回关联文档的元数据。
 - [目录和检索](../../web/documents.js)按项目保留展开位置和草稿。编辑器与[项目文件](../../web/file-editor.js)共用 Markdown 编辑能力。项目文档默认折行，偏好独立保存。切换应用内页面不丢草稿，刷新前需保存。
 - [保存和对比](../../web/documents-editor.js)按打开时的标题、正文和版本判断冲突。本地无修改时加载最新版本，有修改时提示对比。合并表单对标题和正文分别处理，只有一方修改的字段沿用其修改，双方都修改时保留本地草稿供用户对照。再次提交使用对比时的服务端版本。
 - [选择文档](../../web/document-options.js)按完整路径展示，同路径重名时附短编号。操作参数、变量、引脚和交互表单共用选择器。复制操作时按源文档标识逐一选择目标，支持数组及结构体。

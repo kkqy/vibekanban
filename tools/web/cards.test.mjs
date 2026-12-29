@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { cardLayout, nodeShape } = await import('../../web/blueprint/cards.js')
 
-const state = { view: { links: new Map() }, steps: [], issues: [] }
+const state = { view: { links: new Map() }, issues: [] }
 
 test('执行分支在标题内连续排列，成功、取消和失败均有标签，数据从同一行开始', () => {
   const node = {
@@ -67,7 +67,8 @@ test('汇合按入口数量标注，单个执行出口仅显示箭头', () => {
   assert.deepEqual(output.args, { x: shape.width, y: shape.height / 2 })
 
   const step = { nodeId: 'join', phase: 'waiting' }
-  const run = { ...state, readonly: true, steps: [step] }
+  node.steps = [step]
+  const run = { ...state, readonly: true }
   assert.match(nodeShape(run, node).attrs.content.html, /待汇合/)
   step.phase = 'succeeded'
   step.finishedAt = '2026-12-27T06:20:00Z'
@@ -106,7 +107,7 @@ test('数组连线使用方形端口，输入断线后还原空列表默认值',
 
   const links = new Map([['in:items', { from: ['choices', 'out:value'] }]])
   const view = { nodes: new Map([['choices', origin]]), links: new Map([['choose', links]]) }
-  const state = { view, steps: [], issues: [] }
+  const state = { view, issues: [] }
   const linked = nodeShape(state, n)
   assert.equal(linked.ports.items[0].markup.find((m) => m.selector === 'mark').tagName, 'rect')
   const html = linked.attrs.content.html

@@ -63,6 +63,8 @@ test('恢复只替换缺失的代理，默认配置和同名配置都需用户�
   globalThis.document = { querySelector: (key) => elements[key], body: { append() {} } }
   globalThis.location = { hash: '#settings' }
   localStorage.setItem = () => {}
+  const selected = new Map()
+  Object.defineProperty(globalThis, 'sessionStorage', { value: { setItem: selected.set.bind(selected) }, configurable: true })
   t.mock.method(globalThis, 'setTimeout', () => 0)
   t.mock.method(globalThis, 'FormData', function () {
     return new Map([['name', ''], ['path', ''], ['profile-old', 'new'], ['profile-default', 'keep']])
@@ -97,6 +99,7 @@ test('恢复只替换缺失的代理，默认配置和同名配置都需用户�
   await form.onsubmit({ preventDefault() {} })
   assert.deepEqual(sent.profileBindings, { old: 'new', default: 'keep' })
   assert.deepEqual(sent.backup, backup)
+  assert.equal(selected.get('vk-project'), 'restored')
 
   backup.profileNames = { keep: '开发' }
   backup.project.defaultProfileId = 'keep'

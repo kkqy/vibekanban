@@ -2,15 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
-const { state } = await import('../../web/ui.js')
+const { state, taskEvents, documentEvents } = await import('../../web/ui.js')
 const { palette } = await import('../../web/blueprint/palette.js')
 const { operationChanges, disconnectMissing, properties } = await import('../../web/blueprint/document.js')
-const { stepLabel } = await import('../../web/blueprint/cards.js')
+const { stepLabel, nodeShape } = await import('../../web/blueprint/cards.js')
+const { operators, fixedOptions } = await import('../../web/blueprint/options.js')
+
+const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }))
 
 function library(...entries) {
-  return entries.map(([kind, preset], order) => ({
+  return entries.map(([kind, preset, configSchema = {}], order) => ({
     kind,
     name: '节点 ' + kind,
+    configSchema,
     menu: { group: '示例', style: 'function', order, preset },
   }))
 }
@@ -61,7 +65,7 @@ test('目录决定静态菜单顺序和初值，同种节点仍可按事件、�
   state.builtins = []
   state.nodes = library(
     ['example', { count: 3 }],
-    ['event.task'],
+    ['event.task', {}, { event: choices({ ...taskEvents, 'task.status': '改动任务状态' }) }],
     ['variable.get'],
     ['variable.set'],
     ['project.command'],
@@ -74,13 +78,53 @@ test('目录决定静态菜单顺序和初值，同种节点仍可按事件、�
   })
   const events = items.filter((o) => o.kind === 'event.task')
   assert.equal(new Set(events.map((e) => e.config.event)).size, 6)
+  assert.equal(events.find((e) => e.config.event === 'task.status').name, '改动任务状态')
   assert.deepEqual(items.filter((o) => o.variableId).map((o) => o.name), ['读取甲', '设置甲', '读取乙', '设置乙'])
   assert.equal(items.find((o) => o.kind === 'project.command').config.commandId, 'build')
   assert.equal(items.find((o) => o.kind === 'agent.profile').config.profileId, 'reviewer')
 })
 
+test('新建节点使用目录预设，拖线只改兼容的数值类型和对应的转换端', () => {
+  const type = choices({ int: '整数', decimal: '小数' })
+  state.nodes = library(
+    ['math', { type: 'int', op: 'abs' }, { type }],
+    ['empty', { type: 'text' }],
+    ['convert', { of: 'bool', type: 'text' }]
+  )
+  const configs = (type, direction = 'out') =>
+    palette({}, type && { pin: { type, direction } }).map((o) => o.config)
+  assert.deepEqual(configs('decimal'), [
+    { type: 'decimal', op: 'abs' }, { type: 'text' }, { of: 'decimal', type: 'text' },
+  ])
+  assert.deepEqual(configs('text[]', 'in'), [
+    { type: 'int', op: 'abs' }, { type: 'text[]' }, { of: 'bool', type: 'text[]' },
+  ])
+  assert.deepEqual(configs(), state.nodes.map((n) => n.menu.preset))
+})
+
+test('旧图不套用新建预设，运算名称与比较条件从同一目录按类型取值', () => {
+  state.nodes = library(
+    ['ui.show', { format: 'plain' }, { format: choices({ markdown: 'Markdown', plain: '纯文本' }) }],
+    ['math', { op: 'add' }, { op: choices({ add: '相加', abs: '取绝对值' }) }],
+    ['compare', {}, { op: choices({ eq: '等于', lt: '小于', starts: '以此开头' }) }]
+  )
+  const card = (kind, config) => nodeShape(
+    { issues: [] }, { id: 'n', kind, name: kind, config, at: [0, 0], ports: [] }
+  ).attrs.content.html
+  assert.match(card('ui.show', {}), /Markdown/)
+  assert.doesNotMatch(fixedOptions('ui.show', 'format'), /selected/)
+  assert.match(card('math', { op: 'abs' }), /取绝对值/)
+  assert.match(fixedOptions('math', 'op', 'abs'), /相加.*selected[^>]*>取绝对值/)
+  assert.match(operators('text', 'starts'), /selected[^>]*>以此开头/)
+  assert.doesNotMatch(operators('int', 'starts'), /以此开头/)
+  assert.doesNotMatch(operators('bool', 'lt'), /小于|以此开头/)
+})
+
 test('文档可用作引用和事件目标，读取属性时不提供构造或逐字段赋值', () => {
-  state.nodes = library(['event.document'], ['event.operation'], ['operation.emit'], ['constant'], ['field'], ['struct.make'])
+  state.nodes = library(
+    ['event.document', {}, { event: choices(documentEvents) }],
+    ['event.operation'], ['operation.emit'], ['constant'], ['field'], ['struct.make']
+  )
   state.builtins = [{ kind: 'struct', id: 'document', fields: [{ id: 'title', type: 'text', name: '标题' }] }]
   state.catalog = { operations: [{ id: 'edit', name: '修订', target: 'document' }], types: [] }
   state.documents = [{ id: 'doc', title: '需求' }]

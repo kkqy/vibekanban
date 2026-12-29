@@ -150,14 +150,11 @@ func (b *Board) DocumentVersions(pid, id string) ([]DocumentVersion, error) {
 	}, pid, id)
 }
 
-func scanDocumentVersionDetail(s scanner) (DocumentVersionDetail, error) {
-	var v DocumentVersionDetail
-	err := v.scan(s, &v.Content)
-	return v, err
-}
-
 func documentVersion(q queryer, pid, id string, version int64) (DocumentVersionDetail, error) {
-	return scanDocumentVersionDetail(q.QueryRow("SELECT "+versionColumns+",v.content"+documentHistory+" AND v.version=?", pid, id, version))
+	var v DocumentVersionDetail
+	row := q.QueryRow("SELECT "+versionColumns+",v.content"+documentHistory+" AND v.version=?", pid, id, version)
+	err := v.scan(row, &v.Content)
+	return v, err
 }
 
 func (b *Board) DocumentVersion(pid, id string, version int64) (DocumentVersionDetail, error) {

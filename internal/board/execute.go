@@ -106,7 +106,7 @@ func runByID(q queryer, id string) (Run, error) {
 }
 
 const stepColumns = `SELECT s.id,s.run_id,s.branch_id,s.node_id,s.input_port,s.phase,coalesce(s.exit_port,''),s.created_at,s.started_at,s.finished_at,s.error_json,`
-const stepFrom = `,coalesce(i.id,''),coalesce(s.wake_at,0)
+const stepFrom = `,coalesce(i.id,''),CASE WHEN s.phase IN ('waiting','ready') THEN coalesce(s.wake_at,0) ELSE 0 END
  FROM steps s LEFT JOIN interactions i ON i.step_id=s.id`
 const stepSQL = stepColumns + "s.context_json" + stepFrom
 const stepListSQL = stepColumns + "NULL" + stepFrom
@@ -120,9 +120,6 @@ func scanStep(s scanner) (Step, error) {
 		return st, err
 	}
 	st.CreatedAt = stamp(ts)
-	if st.Phase != "waiting" && st.Phase != "ready" {
-		st.WakeAt = 0
-	}
 	if start.Valid {
 		st.StartedAt = stamp(start.Int64)
 	}
@@ -149,7 +146,9 @@ func (r *Run) refresh(tx *sql.Tx) error {
 	var working, ready, questions, waiting, paused int
 	err := tx.QueryRow(`SELECT count(*) FILTER (WHERE phase IN ('evaluating','calling')),
   count(*) FILTER (WHERE phase='ready'),count(*) FILTER (WHERE i.state='pending'),
-  count(*) FILTER (WHERE phase='waiting'),count(*) FILTER(WHERE i.state='pending' AND json_extract(i.prompt_json,'$.kind')='breakpoint') FROM steps s LEFT JOIN interactions i ON i.step_id=s.id WHERE s.run_id=?`, r.ID).Scan(&working, &ready, &questions, &waiting, &paused)
+  count(*) FILTER (WHERE phase='waiting'),count(*) FILTER(WHERE i.state='pending' AND json_extract(i.prompt_json,'$.kind')='breakpoint')
+  FROM steps s LEFT JOIN interactions i ON i.step_id=s.id
+  WHERE s.run_id=? AND s.finished_at IS NULL`, r.ID).Scan(&working, &ready, &questions, &waiting, &paused)
 	if err != nil {
 		return err
 	}
@@ -334,8 +333,8 @@ func (r *Run) iterate(tx *sql.Tx, p *bp.Plan, s Step, in object) error {
 
 func (r *Run) fork(tx *sql.Tx, p *bp.Plan, s Step) error {
 	var targets []bp.Endpoint
-	for _, id := range bp.Decode[[]string](p.Nodes[s.NodeID].Config["outputs"]) {
-		if to, ok := p.Next[bp.Endpoint{s.NodeID, id}]; ok {
+	for pin := range p.Layout[s.NodeID].ExecPorts("out") {
+		if to, ok := p.Next[bp.Endpoint{s.NodeID, pin.ID}]; ok {
 			targets = append(targets, to)
 		}
 	}
@@ -372,16 +371,16 @@ func (r *Run) join(tx *sql.Tx, p *bp.Plan, s Step) error {
 		r.State.Joins[s.NodeID] = q
 	}
 	q[s.InputPort] = append(q[s.InputPort], s.ID)
-	count := bp.Decode[int](p.Nodes[s.NodeID].Config["count"])
-	for i := range count {
-		if len(q[fmt.Sprintf("in%d", i)]) == 0 {
+	inputs := p.Layout[s.NodeID].ExecPorts("in")
+	for pin := range inputs {
+		if len(q[pin.ID]) == 0 {
 			_, err := tx.Exec("UPDATE steps SET phase='waiting' WHERE id=?", s.ID)
 			return err
 		}
 	}
 	merged := arrival{Refs: map[string]int64{}}
-	for i := range count {
-		key := fmt.Sprintf("in%d", i)
+	for pin := range inputs {
+		key := pin.ID
 		st, err := step(tx, q[key][0])
 		if err != nil {
 			return err

@@ -18,7 +18,7 @@ func TestCorrectionFailureKeepsSessionAndUsage(t *testing.T) {
 	"edges":[{"kind":"exec","from":["event","next"],"to":["start","in"]},
 	{"kind":"exec","from":["start","fail"],"to":["ask","in"]},
 	{"kind":"data","from":["start","session"],"to":["ask","session"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	first := runner.next(t)
 	first.reply <- agent.Result{Text: "格式错误", SessionID: first.nativeID, Model: "实际模型",
 		Usage: map[string]int64{"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}}
@@ -55,6 +55,7 @@ func TestMonitorSeparatesLiveCallsAndHandledFailures(t *testing.T) {
 	m := must(b.ChangeTask(p.ID, 0, object{"title": "导出"}, false))
 	a := runner.next(t)
 	next := must(b.ChangeTask(other.ID, 0, object{"title": "上架"}, false))
+	awaitStep(t, b, next.Events[0].RunIDs[0], "work", "ready")
 	wait := must(b.Monitor("", "", 0))
 	if wait.Counts["running"] != 1 || wait.Counts["queued"] != 1 || wait.Total != 2 || len(wait.Usage) != 0 {
 		t.Fatal(wait)

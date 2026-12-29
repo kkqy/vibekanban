@@ -1,7 +1,5 @@
-import { renderFiles, closeFileEditor } from './files.js'
-import { renderDocuments, closeDocumentEditor } from './documents.js'
 import { documentChoices } from './document-options.js'
-import { selectAppearance, themeFor, themeKey, viewKey } from './appearance.js'
+import { selectAppearance, themeFor, themeKey } from './appearance.js'
 import { navigation, renderProjects, updateProjectRequests, findFeature } from './navigation.js'
 import { bindChoices } from './choices.js'
 import {
@@ -11,6 +9,7 @@ import {
   esc,
   api,
   returnToLogin,
+  selectProject,
   navigateOrRefresh,
   relative,
   duration,
@@ -25,7 +24,7 @@ import {
   byID,
   changed,
 } from './ui.js'
-import { boardPage, onboarding, renderTasks, operationMenu, enableMoving, workActions } from './board.js'
+import { renderBoard, onboarding, renderTasks, operationMenu, enableMoving, workActions } from './board.js'
 import {
   requestsPage,
   historyPage,
@@ -50,14 +49,14 @@ import { renderSuppliers, supplierActions } from './suppliers.js'
 import { renderSettings, settingsActions } from './settings.js'
 import { monitorContent, monitorRoute } from './monitor.js'
 import { catalogPage, catalogActions, bindCatalog } from './catalog.js'
-import { renderDetail, taskDocumentActions } from './detail.js'
 
 const main = $('#main'),
   drawer = $('#task')
 let online = false,
   editor,
+  view,
   rendered = '',
-  layout = '',
+  historyFilters = '',
   busy = false,
   pending,
   refreshTimer
@@ -100,6 +99,17 @@ async function connect() {
   }
 }
 
+// 进入页面时并行加载代码和数据，普通看板无需下载编辑器和 Markdown 解析器。
+function loadView(page) {
+  switch (page) {
+    case 'task': return import('./detail.js')
+    case 'files': return import('./files.js')
+    case 'documents': return import('./documents.js')
+    case 'blueprint':
+    case 'run': return import('./blueprint/studio.js')
+  }
+}
+
 async function load(changes) {
   const hash = location.hash
   if (hash === '#agents/suppliers') {
@@ -132,7 +142,6 @@ async function load(changes) {
         S.requests = requests
         navigation(online)
         if (page === 'projects') updateProjectRequests(main)
-        if (page === 'requests') main.innerHTML = requestsPage()
       }
       if (providers) {
         S.providers = S.data.agents = providers
@@ -146,11 +155,11 @@ async function load(changes) {
   let more = ''
   if (page === 'monitor') more = 'monitor?' + query
   else if (page === 'event') more = 'events/' + id
-  else if (page === 'run') more = 'runs/' + id
+  else if (page === 'run') more = 'runs/' + id + '?summary=true'
   else if (page === 'blueprint' && !editor?.matches(page, id, tab))
     more = 'blueprints/' + id + (tab ? '?version=' + encodeURIComponent(tab) : '')
-  else if (page === 'task' && first) more = 'tasks/' + id
-  const [data, projects, profiles, suppliers, requests, extra, nodes, builtins] =
+  else if (page === 'task') more = 'tasks/' + id + (tab === 'results' ? '' : '?summary=true')
+  const [data, projects, profiles, suppliers, requests, extra, nodes, builtins, nextView] =
     await Promise.all([
       full ? api('board') : S.data,
       full ? request('projects') : S.projects,
@@ -160,28 +169,35 @@ async function load(changes) {
       page === 'settings' ? Promise.all([request('settings'), request('settings/keys')]) : more ? request(more) : null,
       graph && !S.nodes.length ? request('nodes') : S.nodes,
       S.loaded ? S.builtins : request('types'),
+      loadView(page),
     ])
   const linked =
     extra?.event?.projectId ||
     extra?.blueprint?.projectId ||
     extra?.card?.task.projectId ||
-    (['requests', 'documents'].includes(page) && query.get('projectId')) ||
-    (!first && (graph || page === 'task') ? S.project?.id : null)
-  const project = full ? byID(projects, linked || localStorage.getItem('vk-project')) || projects[0] : S.project
-  // 管理页仍可选择项目和默认代理，无需读取项目内的蓝图、操作和任务。
+    (['requests', 'documents'].includes(page) && query.get('projectId'))
+  const selected = sessionStorage.getItem('vk-project')
+  const project = full ? byID(projects, linked || selected || localStorage.getItem('vk-project')) || projects[0] : S.project
+  // 只读画布沿用版本中的目录。文档打开正文后才需要关联任务和文档操作。
   const base = project && !management && page !== 'files' ? 'projects/' + project.id + '/' : ''
+  const taskBoard = page === 'board' || page === 'task'
+  const usesOperations = taskBoard || page === 'operations' ||
+    (page === 'blueprint' && !tab) || (page === 'documents' && !!id)
+  const history = page === 'history'
+  const events = history && query.has('events')
   const [catalog, blueprints, board, recent, choices] = base
     ? await Promise.all([
-        request(base + 'catalog'),
-        request(base + 'blueprints'),
-        request(base + 'board?includeArchived=true'),
-        S.style === 'b' && ['board','task'].includes(page)
-          ? request('runs?projectId=' + project.id + '&limit=3') : null,
+        usesOperations || events || page === 'types' ? request(base + 'catalog') : null,
+        taskBoard || graph || history || page === 'event' || page === 'blueprints'
+          ? request(base + 'blueprints') : null,
+        usesOperations || events || (history && S.style === 'e') || ['run', 'event', 'requests'].includes(page)
+          ? request(base + 'board?includeArchived=true') : null,
+        taskBoard && S.style === 'b' ? request('runs?projectId=' + project.id + '&limit=3') : null,
         graph || page === 'documents' || page === 'operations' ? documentChoices(project.id) : null,
       ])
-    : [{ types: [], operations: [] }, [], { cards: [] }]
+    : []
   if (hash !== location.hash) return
-  if (linked) localStorage.setItem('vk-project', linked)
+  if (full && project && project.id !== selected) selectProject(project.id)
   Object.assign(S, {
     page,
     id,
@@ -194,10 +210,10 @@ async function load(changes) {
     providers: data.agents,
     suppliers,
     requests,
-    blueprints,
-    catalog,
-    catalogLoaded: !!base,
-    cards: board.cards,
+    blueprints: blueprints || [],
+    catalog: catalog || { types: [], operations: [] },
+    catalogLoaded: !!catalog,
+    cards: board?.cards || [],
     documents: choices?.documents || [],
     documentFolders: choices?.documentFolders || [],
     recentRuns: recent?.items || [],
@@ -206,8 +222,8 @@ async function load(changes) {
     loaded: true,
   })
   navigation(online)
-  if (page !== 'files' || !project) closeFileEditor()
-  if (page !== 'documents' || !project) closeDocumentEditor()
+  if (view !== nextView || !project) view?.closeEditor?.()
+  view = nextView
   if (editor && !editor.matches(page, id, tab)) {
     editor.destroy()
     editor = null
@@ -216,10 +232,7 @@ async function load(changes) {
   if (S.page !== 'task' && drawer.open) drawer.close()
   if (graph && project) {
     if (editor) await editor.refresh(extra, tab)
-    else {
-      const { openStudio } = await import('./blueprint/studio.js')
-      editor = await openStudio(main, page, id, tab, extra)
-    }
+    else editor = await view.openStudio(main, page, id, tab, extra)
   } else if (!project && !management && S.page !== 'requests') {
     main.innerHTML = onboarding()
   } else
@@ -229,32 +242,15 @@ async function load(changes) {
         else main.innerHTML = onboarding()
         break
       case 'files':
-        renderFiles(main)
-        break
       case 'documents':
-        await renderDocuments(main)
+        await view.render(main)
         break
       case 'board':
-      case 'task': {
+      case 'task':
         if ($('.card.dragging')) return
-        const signature = JSON.stringify([
-          project,
-          projects,
-          catalog.operations,
-          blueprints.map((h) => h.enabled),
-          byID(profiles, project.defaultProfileId)?.value.provider,
-          S.archived,
-          S.view,
-          S.style,
-        ])
-        if (!$('#tasks') || layout !== signature) {
-          main.innerHTML = boardPage()
-          layout = signature
-        }
-        renderTasks()
-        if (page === 'task') await renderDetail(id, tab, extra)
+        renderBoard()
+        if (page === 'task') await view.renderDetail(id, tab, extra)
         break
-      }
       case 'blueprints':
       case 'operations':
       case 'types':
@@ -282,10 +278,11 @@ async function load(changes) {
         $('#monitor').innerHTML = monitorContent(query, extra)
         break
       case 'history': {
-        const signature = JSON.stringify([projects, project, blueprints.map((h) => h.name), catalog.operations])
-        if (first || !$('#history') || layout !== signature) {
+        const options = events ? catalog.operations : blueprints
+        const signature = JSON.stringify(options.map(({ id, name }) => [id, name]))
+        if (first || !$('#history') || historyFilters !== signature) {
           main.innerHTML = historyPage()
-          layout = signature
+          historyFilters = signature
         }
         await renderHistory()
         break
@@ -353,7 +350,6 @@ function closeTask() {
 const actions = {
   ...catalogActions,
   ...workActions,
-  ...taskDocumentActions,
   ...settingsActions,
   ...supplierActions,
   theme: () => {
@@ -375,11 +371,7 @@ const actions = {
   },
   'go-to': findFeature,
   'open-project': ({ id, page = 'board' }) => {
-    if (id !== S.project?.id) {
-      localStorage.setItem('vk-project', id)
-      S.search = ''
-      S.archived = false
-    }
+    selectProject(id)
     navigateOrRefresh(page)
   },
   keys: keyboardHelp,
@@ -423,18 +415,6 @@ const actions = {
     closeTask()
     toast(archived ? '任务已归档' : '任务已恢复')
     changed(S.project.id)
-  },
-  'archive-view': () => {
-    S.archived = !S.archived
-    S.search = ''
-    refresh()
-  },
-  view: ({ view }) => {
-    if (S.archived) S.search = ''
-    S.archived = false
-    S.view = view
-    localStorage.setItem(viewKey(S.style), view)
-    refresh()
   },
   clear: () => {
     S.search = $('#search').value = ''
@@ -490,7 +470,7 @@ const actions = {
 
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-do]')
-  const action = el && actions[el.dataset.do]
+  const action = el && (actions[el.dataset.do] || view?.actions?.[el.dataset.do])
   if (!action) return
   try {
     await action(el.dataset, el)
@@ -566,7 +546,7 @@ bindChoices()
 enableMoving()
 window.addEventListener('hashchange', () => {
   $('#modal').close()
-  if (S.page === 'task' && location.hash === '#board' && localStorage.getItem('vk-project') === S.project.id)
+  if (S.page === 'task' && location.hash === '#board' && sessionStorage.getItem('vk-project') === S.project.id)
     queueUpdate({ projects: [S.project.id] })
   else refresh()
 })

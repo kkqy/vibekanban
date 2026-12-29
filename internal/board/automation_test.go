@@ -39,7 +39,7 @@ func TestChainLimitAndStopFromParent(t *testing.T) {
 	{"id":"emit","kind":"operation.emit","config":{"operationId":"OPERATION"}}],
 	"edges":[{"kind":"exec","from":["event","next"],"to":["ask","in"]},
 	{"kind":"exec","from":["ask","next"],"to":["emit","in"]}]}`)
-	root := must(b.Trigger(op.ID, 0, nil))
+	root := must(b.Trigger(op.ID, TriggerInput{}))
 	var last string
 	for range 3 {
 		a := r.next(t)
@@ -58,10 +58,10 @@ func TestChainLimitAndStopFromParent(t *testing.T) {
 		t.Fatal(st)
 	}
 	// 从已结束的祖先停止其后续执行，其他根事件不受影响。
-	parent := must(b.Trigger(op.ID, 0, nil))
+	parent := must(b.Trigger(op.ID, TriggerInput{}))
 	r.next(t).summary("继续")
 	r.next(t)
-	other := must(b.Trigger(op.ID, 0, nil))
+	other := must(b.Trigger(op.ID, TriggerInput{}))
 	r.next(t)
 	if n := must(b.StopChain(parent.EventID))["stopped"]; n != 1 {
 		t.Fatal(n)
@@ -76,7 +76,7 @@ func TestVerifiedDevelopmentNeedsFreshReviewAndPassingTests(t *testing.T) {
 	b, r := openBoard(t, 1)
 	p := sampleProject(t, b)
 	for _, h := range must(b.Blueprints(p.ID)) {
-		must(b.UpdateBlueprint(h.ID, nil, new(false), nil))
+		must(b.UpdateBlueprint(h.ID, nil, new(false)))
 	}
 	must(b.SaveProject(p.ID, object{"commands": []ProjectCommand{
 		{ID: "pass", Name: "通过", Program: os.Args[0], Args: []string{"-test.run=^$"}},
@@ -87,7 +87,7 @@ func TestVerifiedDevelopmentNeedsFreshReviewAndPassingTests(t *testing.T) {
 		if h.Enabled {
 			t.Fatal("新模板不应与原图同时执行")
 		}
-		must(b.UpdateBlueprint(h.ID, nil, new(true), nil))
+		must(b.UpdateBlueprint(h.ID, nil, new(true)))
 		m := must(b.ChangeTask(p.ID, 0, object{"title": "交付订单导出"}, false))
 		work := r.next(t)
 		work.summary("已完成")
@@ -127,7 +127,7 @@ func TestVerifiedDevelopmentNeedsFreshReviewAndPassingTests(t *testing.T) {
 		if tests != 2 || must(b.Task(m.Task.ID)).Status != want || len(r) != 0 {
 			t.Fatal(tests, want)
 		}
-		must(b.UpdateBlueprint(h.ID, nil, new(false), nil))
+		must(b.UpdateBlueprint(h.ID, nil, new(false)))
 	}
 }
 
@@ -144,7 +144,7 @@ func TestAgentCannotSignOffByRereadingEditedTask(t *testing.T) {
 	{"kind":"exec","from":["work","next"],"to":["finish","in"]},
 	{"kind":"data","from":["card","value"],"to":["work","item"]},
 	{"kind":"data","from":["card","value"],"to":["finish","task"]}]}`, task.ID))
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	work := runner.next(t)
 	must(b.ChangeTask("", task.ID, object{"title": "导入"}, false))
 	work.summary("导出已完成")
@@ -166,7 +166,7 @@ func TestUpgradeKeepsActiveEventChainTogether(t *testing.T) {
 	{"id":"e","kind":"event.operation","config":{"operationId":"OPERATION"}},
 	{"id":"send","kind":"operation.emit","config":{"operationId":"%s"}}],
 	"edges":[{"kind":"exec","from":["e","next"],"to":["send","in"]}]}`, child.ID))
-	root := must(b.Trigger(start.ID, 0, nil))
+	root := must(b.Trigger(start.ID, TriggerInput{}))
 	waitRun(t, b, root.RunIDs[0], "completed")
 	childID := must(b.RunDetail(root.RunIDs[0]))["childEventIds"].([]string)[0]
 	runID := must(b.Event(childID))["runs"].([]Run)[0].ID

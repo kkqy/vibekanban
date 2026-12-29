@@ -54,11 +54,13 @@ func formValues(q queryer, p Project, c bp.Catalog, fields []bp.Field, args obje
 	return out, nil
 }
 
-func (b *Board) Trigger(opID string, tid int64, args object) (Dispatch, error) {
-	return b.TriggerWithDocument(opID, tid, "", args)
+type TriggerInput struct {
+	TaskID     int64  `json:"taskId,omitzero"`
+	DocumentID string `json:"documentId,omitempty"`
+	Args       object `json:"args"`
 }
 
-func (b *Board) TriggerWithDocument(opID string, tid int64, documentID string, args object) (Dispatch, error) {
+func (b *Board) Trigger(opID string, input TriggerInput) (Dispatch, error) {
 	var out Dispatch
 	var pid string
 	err := b.updateProject(&pid, func(tx *sql.Tx) error {
@@ -74,40 +76,40 @@ func (b *Board) TriggerWithDocument(opID string, tid int64, documentID string, a
 			return err
 		}
 		op, _ := c.Operation(opID)
-		values, err := formValues(tx, p, c, op.Params, args)
+		input.Args, err = formValues(tx, p, c, op.Params, input.Args)
 		if err != nil {
 			return err
 		}
-		out, err = b.emit(tx, pid, c, op, tid, documentID, values, Origin{})
+		out, err = b.emit(tx, pid, c, op, input, Origin{})
 		return err
 	})
 	return out, err
 }
 
-func (b *Board) emit(tx *sql.Tx, pid string, c bp.Catalog, op bp.Operation, tid int64, documentID string, args object, origin Origin) (Dispatch, error) {
-	if tid != 0 && op.Target != "task" || documentID != "" && op.Target != "document" {
+func (b *Board) emit(tx *sql.Tx, pid string, c bp.Catalog, op bp.Operation, input TriggerInput, origin Origin) (Dispatch, error) {
+	if input.TaskID != 0 && op.Target != "task" || input.DocumentID != "" && op.Target != "document" {
 		return Dispatch{}, errors.New("请检查操作的目标对象")
 	}
 	payload := object{"operationName": op.Name}
 	if op.Target == "task" {
-		t, err := task(tx, tid)
+		t, err := task(tx, input.TaskID)
 		if err != nil || t.ProjectID != pid {
 			return Dispatch{}, errors.New("请选择当前项目的一张任务")
 		}
 		payload["task"] = t
 	} else if op.Target == "document" {
-		doc, err := activeDocumentMeta(tx, pid, documentID)
+		doc, err := activeDocumentMeta(tx, pid, input.DocumentID)
 		if err != nil {
 			return Dispatch{}, err
 		}
 		payload["document"] = doc
 	}
 	// 在触发时固定文档参数，入口延后执行时仍沿用当时的快照。
-	if err := bindDocumentParams(tx, pid, c, op.Params, args); err != nil {
+	if err := bindDocumentParams(tx, pid, c, op.Params, input.Args); err != nil {
 		return Dispatch{}, err
 	}
-	payload["args"] = args
-	return b.dispatchEvent(tx, pid, "operation", op.ID, tid, payload, origin)
+	payload["args"] = input.Args
+	return b.dispatchEvent(tx, pid, "operation", op.ID, input.TaskID, payload, origin)
 }
 
 // 只创建入口步骤。新的执行不会阻塞发起操作的步骤。

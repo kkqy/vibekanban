@@ -189,7 +189,7 @@ export function extensionEditor(kind, item) {
 }
 
 export async function skillPreview(id) {
-  const { markdown } = await import('./detail.js')
+  const { markdown } = await import('./output.js')
   const item = await request('extensions/' + encodeURIComponent(id))
   showModal(
     esc(item.name),

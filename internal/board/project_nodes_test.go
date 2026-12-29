@@ -95,7 +95,7 @@ func TestProjectCommandSeparatesExitAndInvocationErrors(t *testing.T) {
 	{"kind":"exec","from":["bad","notPassed"],"to":["fail","in"]},
 	{"kind":"exec","from":["fail","fail"],"to":["show","in"]},
 	{"kind":"data","from":["bad","stderr"],"to":["show","text"]}] }`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, id, "completed")
 	var output string
 	if err := b.db.QueryRow("SELECT outputs_json FROM steps WHERE run_id=? AND node_id='show'", id).Scan(&output); err != nil || !strings.Contains(output, "no-such-option") {
@@ -220,7 +220,7 @@ func TestAgentDirectoryAndTimeoutArePerCall(t *testing.T) {
  {"kind":"exec","from":["e","next"],"to":["limited","in"]},
  {"kind":"exec","from":["limited","fail"],"to":["fallback","in"]},
  {"kind":"data","from":["limited","error"],"to":["fallback","prompt"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	first := runner.next(t)
 	if first.Dir != sub {
 		t.Fatal(first.Dir)

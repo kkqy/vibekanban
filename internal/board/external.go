@@ -105,15 +105,7 @@ func (b *Board) newSession(w *work, requested object) (session, error) {
 	} else {
 		s.Value["modelOptions"] = s.Supplier.ModelOptions
 	}
-	defaults, err := collect(b.db, `SELECT id FROM extensions WHERE EXISTS
-		(SELECT 1 FROM json_each(body,'$.clients') WHERE value=?) ORDER BY id`, func(s scanner) (string, error) {
-		var extID string
-		err := s.Scan(&extID)
-		return extID, err
-	}, id)
-	if err != nil {
-		return s, err
-	}
+	var defaults []string
 	for _, key := range []string{"mcp", "skill"} {
 		list, provided := in[key+"Ids"]
 		if provided {
@@ -125,6 +117,13 @@ func (b *Board) newSession(w *work, requested object) (session, error) {
 		ids := bp.Decode[[]string](list)
 		// 调用明确给出的列表具有最终决定权，包括空列表。
 		if !provided && value[key+"Only"] != true {
+			if defaults == nil {
+				defaults, err = collect(b.db, `SELECT id FROM extensions WHERE EXISTS
+					(SELECT 1 FROM json_each(body,'$.clients') WHERE value=?) ORDER BY id`, scanString, id)
+				if err != nil {
+					return s, err
+				}
+			}
 			for _, extID := range defaults {
 				if strings.HasPrefix(extID, key+":") {
 					ids = append(ids, extID)

@@ -1,21 +1,21 @@
 import { icon } from './icons.js'
-import { markdown } from './detail.js'
+import { markdown } from './output.js'
 import { state, request, esc, empty, toast, actionLink } from './ui.js'
 import { setupWebsite, setupDivider } from './file-preview.js'
 
 const workspaces = new Map()
 let activeEditor
 
-export function closeFileEditor() {
+export function closeEditor() {
   activeEditor?.destroy()
   activeEditor = null
 }
 
-export function renderFiles(main) {
+export function render(main) {
   const base = 'projects/' + state.project.id + '/'
   const existing = main.querySelector('.project-files')
   if (existing?.dataset.base === base) return
-  closeFileEditor()
+  closeEditor()
   if (!workspaces.has(base)) workspaces.set(base, {
     expanded: new Set(), recent: [], drafts: new Map(), pages: [], sites: new Map(), views: new Map(),
     documents: new Map(),
@@ -108,7 +108,7 @@ export function renderFiles(main) {
   }
 
   async function openFile(file) {
-    closeFileEditor()
+    closeEditor()
     files.selected = file
     const url = fileUrl(file)
     tree.querySelector('[aria-current]')?.removeAttribute('aria-current')

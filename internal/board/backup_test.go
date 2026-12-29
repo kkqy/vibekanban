@@ -37,7 +37,7 @@ func TestProjectBackupRestoresWithLocalReferences(t *testing.T) {
 	}}}}
 	h := must(b.CreateBlueprint(p.ID, "查看任务", true, g))
 	g.Nodes[1].Label = op.ID
-	must(b.UpdateBlueprint(h.ID, nil, nil, &g))
+	must(b.SaveBlueprint(h.ID, h.SavedVersion, g))
 	backup := must(b.ExportProject(p.ID))
 	raw := encode(backup)
 	if strings.Contains(raw, p.Path) || strings.Contains(raw, "不能导出的密钥") || len(backup.Blueprints) != 3 {

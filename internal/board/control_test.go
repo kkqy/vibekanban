@@ -40,7 +40,7 @@ func TestNestedLoopsEvaluateWhileAgainAndBreakOnlyInner(t *testing.T) {
  {"kind":"data","from":["round","value"],"to":["inc","left"]},
  {"kind":"data","from":["inc","value"],"to":["save","value"]}] }`)
 	for range 2 {
-		id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+		id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 		run := waitRun(t, b, id, "completed")
 		logs := must(collect(b.db, "SELECT message FROM run_logs l JOIN steps s ON l.step_id=s.id WHERE s.run_id=? AND kind='debug' ORDER BY l.id", scanString, id))
 		if !slices.Equal(logs, []string{"3", "3"}) || run.State.Locals["round"] != float64(2) || len(must(b.Variables(head.ID))) != 0 {
@@ -64,7 +64,7 @@ func TestDurableWaitRechecksVariableAndKeepsActiveVersion(t *testing.T) {
  {"kind":"data","from":["go","value"],"to":["wait","condition"]},
  {"kind":"exec","from":["wait","next"],"to":["delay","in"]},
  {"kind":"exec","from":["delay","next"],"to":["end","in"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	deadline := time.After(3 * time.Second)
 	for {
 		c := b.Changed()
@@ -83,7 +83,7 @@ func TestDurableWaitRechecksVariableAndKeepsActiveVersion(t *testing.T) {
 	}
 	g := must(revision(b.db, h.ID, 1)).Graph
 	g.Variables = append(g.Variables, bp.Variable{ID: "extra", Name: "新增开关", Type: "bool", Initial: false})
-	h = must(b.UpdateBlueprint(h.ID, nil, nil, &g))
+	h = must(b.SaveBlueprint(h.ID, h.SavedVersion, g))
 	if h.ActiveVersion != 1 || h.SavedVersion != 2 || b.ActiveAgents() != 0 || len(must(b.Variables(h.ID))) != 1 {
 		t.Fatal(h)
 	}
@@ -121,7 +121,7 @@ func TestBreakpointAndButtonsFollowRecordedChoice(t *testing.T) {
  {"kind":"exec","from":["pause","next"],"to":["confirm","in"]},
  {"kind":"exec","from":["confirm","reject"],"to":["options","in"]},
  {"kind":"exec","from":["options","button.b"],"to":["diff","in"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	for i, answer := range []Answer{{Action: "submit"}, {Action: "submit", Indices: []int{1}}, {Action: "submit", Indices: []int{1}}} {
 		waitRun(t, b, id, "waiting")
 		summary := must(b.Requests("", 0, id, true))[0]
@@ -172,7 +172,7 @@ func TestForkCopiesBranchValuesWithoutSharingUpdates(t *testing.T) {
  {"kind":"data","from":["read","value"],"to":["a","value"]},
  {"kind":"data","from":["read","value"],"to":["b","value"]},
  {"kind":"data","from":["read","value"],"to":["merged","value"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, id, "completed")
 	values := must(collect(b.db, "SELECT message FROM run_logs l JOIN steps s ON l.step_id=s.id WHERE s.run_id=? ORDER BY s.node_id", scanString, id))
 	if !slices.Equal(values, []string{"改动", "继承", "初始"}) {
@@ -203,7 +203,7 @@ func TestRetryWhileConditionDoesNotRepeatCompletedBody(t *testing.T) {
 	{"kind":"data","from":["convert","value"],"to":["loop","condition"]},
 	{"kind":"exec","from":["loop","body"],"to":["write","in"]},
 	{"kind":"exec","from":["loop","done"],"to":["finished","in"]}]}`)
-	id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+	id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	run := waitRun(t, b, id, "failed")
 	if len(run.State.Loops) != 1 {
 		t.Fatal("条件失败后丢失了重试所需的循环位置")
@@ -235,7 +235,7 @@ func TestOnceResetAndGateToggleWithinOneExecution(t *testing.T) {
  {"kind":"exec","from":["once","next"],"to":["gate","toggle"]},
  {"kind":"exec","from":["gate","changed"],"to":["gate","in"]}]}`)
 	for range 2 {
-		id := must(b.Trigger(op.ID, 0, nil)).RunIDs[0]
+		id := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 		waitRun(t, b, id, "completed")
 		exits := must(collect(b.db, "SELECT exit_port FROM steps WHERE run_id=? AND node_id IN ('once','gate') ORDER BY id", scanString, id))
 		if !slices.Equal(exits, []string{"next", "changed", "next", "skipped", "reset", "next", "changed", "closed"}) {

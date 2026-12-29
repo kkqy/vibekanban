@@ -3,7 +3,6 @@ import { icon } from './icons.js'
 import { typeName, summary, hasSession, builtinShapes } from './fields.js'
 import { nodeIcon } from './blueprint/cards.js'
 import { properties } from './blueprint/document.js'
-import { comparisons, mathNames } from './blueprint/options.js'
 
 const categoryNames = {
   event: '事件', action: '动作', function: '函数', variable: '变量', constant: '常量', composite: '组合',
@@ -20,8 +19,6 @@ export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes 
     'operation.emit': catalog.operations.map(o => '触发' + targetNames[o.target] + '操作 ' + o.name),
     'project.command': (S.project?.commands || []).map(c => c.name),
     'agent.profile': S.profiles.map(p => p.name),
-    math: Object.values(mathNames),
-    compare: Object.values(comparisons),
     'variable.get': [], 'variable.set': [], field: [], constant: [], 'struct.make': [],
   }
   for (const v of variables) {

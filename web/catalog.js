@@ -17,6 +17,7 @@ import {
   uid,
   blankGraph,
   projectPath,
+  selectProject,
   request,
   post,
   patch,
@@ -252,7 +253,7 @@ async function copyOperation(op) {
         taskDefaults: Object.fromEntries(tasks.map((p) => [p.id, Number(data.get(p.id))])),
         documentDefaults: Object.fromEntries([...documents.keys()].map(id => [id, data.get('doc-' + id)])),
       })
-      localStorage.setItem('vk-project', projectId)
+      selectProject(projectId)
       changed(projectId === S.project.id ? projectId : undefined)
       toast('已复制到 ' + byID(S.projects, projectId).name)
     }

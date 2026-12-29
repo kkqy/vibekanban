@@ -9,6 +9,7 @@
 !docs/design/sessions.sql
 !docs/design/automation.sql
 !docs/design/documents.sql
+!docs/design/runtime_indexes.sql
 !docs/design/examples/*.json
 !docs/design/node-help/*.json
 !web

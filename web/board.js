@@ -1,4 +1,5 @@
 import { icon } from './icons.js'
+import { viewKey } from './appearance.js'
 import {
   state as S,
   $,
@@ -66,14 +67,15 @@ export function operationMenu(taskId, documentId) {
   )
 }
 
-export function boardPage() {
+let lastBoard
+export function renderBoard() {
   const group = { c: '按状态分组', d: '进度', e: '收件箱' }[S.style] || '看板'
   const title = { c: '任务清单', d: '任务进度', e: '任务收件箱' }[S.style] || '任务看板'
   const tabs = [['board', group], ['list', '列表']].map(([view, label]) =>
     button('view', label, '', 'work-tab', `data-view="${view}" aria-pressed="${!S.archived && S.view === view}"`)
   ).join('')
   const profile = byID(S.profiles, S.project.defaultProfileId)
-  return `<div class="page-title board-title wrap">
+  const html = `<div class="page-title board-title wrap">
     <div class="title-group"><h1>${S.archived ? '已归档' : S.view === 'list' ? '任务列表' : title}</h1><span class="total" id="total"></span></div>
     <div class="actions wrap">${S.archived
       ? button('archive-view', '返回任务', 'left')
@@ -84,11 +86,16 @@ export function boardPage() {
       ${button('archive-view', '已归档', '', 'work-tab', `aria-pressed="${S.archived}"`)}
     </div>
     <span class="space"></span>
-    <label class="search">${icon('search', 16)}<input type="search" id="search" autocomplete="off" aria-label="搜索任务" placeholder="搜索标题、内容或编号" value="${esc(S.search)}"><kbd>/</kbd></label>
+    <label class="search">${icon('search', 16)}<input type="search" id="search" autocomplete="off" aria-label="搜索任务" placeholder="搜索标题、内容或编号"><kbd>/</kbd></label>
   </div>
   <div class="work-notes row wrap">${S.blueprints.some((h) => h.enabled) ? '' : actionLink('blueprints', '蓝图已全部停用，管理蓝图')}
     ${!S.project.defaultProfileId ? button('project-edit', '设置默认代理') : profile?.value.provider === 'api' ? actionLink('agents', '默认代理已停用，更换代理') : ''}</div>
   <section id="tasks" aria-label="项目任务"></section>`
+  // 后台刷新仅更新卡片时保留搜索框和输入焦点。
+  if (!$('#tasks') || lastBoard !== html) $('#main').innerHTML = lastBoard = html
+  const search = $('#search')
+  if (search.value !== S.search) search.value = S.search
+  renderTasks()
 }
 
 export function requestButton(id, label = '待回答') {
@@ -245,6 +252,18 @@ export function recordQueue(items, key, label, preview) {
 }
 
 export const workActions = {
+  'archive-view': () => {
+    S.archived = !S.archived
+    S.search = ''
+    renderBoard()
+  },
+  view: ({ view }) => {
+    if (S.archived) S.search = ''
+    S.archived = false
+    S.view = view
+    localStorage.setItem(viewKey(S.style), view)
+    renderBoard()
+  },
   'pick-record': ({ id }, el) => {
     selectedRecord = id
     $('.record-pick[aria-pressed=true]').setAttribute('aria-pressed', 'false')

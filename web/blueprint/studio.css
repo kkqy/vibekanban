@@ -718,6 +718,74 @@ aside:not(.docked) .panel-grip:active {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+#timeline {
+  padding-top: 0;
+  scroll-padding-top: 80px;
+}
+.step-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 0 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 13px;
+}
+.step-tools b {
+  color: var(--second);
+  font-weight: 500;
+}
+.step-filter {
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: var(--second);
+}
+.step-filter:hover {
+  background: var(--hover);
+}
+.step-filter[aria-pressed='true'] {
+  background: var(--mint);
+  color: var(--primary);
+}
+.step-filter[data-filter='errors'][aria-pressed='true'] {
+  background: var(--red-bg);
+  color: var(--red);
+}
+.step-pager {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.step-pager :disabled,
+#arrivals :disabled {
+  cursor: default;
+  color: var(--muted);
+  opacity: .5;
+  text-decoration: none;
+}
+#arrivals {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 4px;
+}
+#arrivals .field {
+  display: contents;
+}
+#arrivals select {
+  grid-area: 2 / 1 / 3 / -1;
+  min-width: 0;
+  width: 100%;
+}
+.visit .step-error {
+  color: var(--red);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .visit {
   display: flex;
   align-items: center;

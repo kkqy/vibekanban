@@ -1,11 +1,11 @@
 import { icon } from './icons.js'
-import { $, state as S, pages, esc, iconButton, button, actionLink, showModal } from './ui.js'
+import { $, state as S, esc, iconButton, button, actionLink, showModal } from './ui.js'
 
 const features = [
   ['board','任务看板','board'], ['documents','项目文档','file'], ['files','项目文件','folder'], ['blueprints','蓝图','network'],
   ['requests','待处理','inbox'], ['history','执行记录','history'],
 ]
-const system = [['agents', ...pages.agents], ['suppliers', ...pages.suppliers], ['settings','系统设置','settings']]
+const system = [['agents','代理中心','robot'], ['suppliers','供应商','layers'], ['settings','系统设置','settings']]
 const names = Object.fromEntries([...features, ...system, ['projects','全部项目','grid']].map(([key, name, glyph]) => [key, { name, glyph }]))
 const recent = new Map()
 let lastNavigation

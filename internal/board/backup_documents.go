@@ -60,17 +60,33 @@ func (out *ProjectBackup) exportDocuments(tx *sql.Tx, pid string) error {
 		err := json.Unmarshal(ids, &d.TaskIDs)
 		return d, err
 	}, pid)
+	if err != nil || len(out.Documents) == 0 {
+		return err
+	}
+	byID := make(map[string]*BackupDocument, len(out.Documents))
+	for i := range out.Documents {
+		d := &out.Documents[i]
+		d.Versions = make([]DocumentVersionDetail, 0, d.Version)
+		byID[d.ID] = d
+	}
+	// 按版本表主键依次读取正文，文档本身仍按目录和位置排列。
+	rows, err := tx.Query("SELECT "+versionColumns+`,v.content,v.document_id FROM document_versions v
+		WHERE v.document_id IN (SELECT id FROM documents WHERE project_id=?)
+		ORDER BY v.document_id,v.version`, pid)
 	if err != nil {
 		return err
 	}
-	for i := range out.Documents {
-		d := &out.Documents[i]
-		d.Versions, err = collect(tx, "SELECT "+versionColumns+",v.content"+documentHistory+" ORDER BY v.version", scanDocumentVersionDetail, pid, d.ID)
-		if err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var v DocumentVersionDetail
+		if err := v.scan(rows, &v.Content, &id); err != nil {
 			return err
 		}
+		d := byID[id]
+		d.Versions = append(d.Versions, v)
 	}
-	return nil
+	return rows.Err()
 }
 
 // 先还原目录树和内容，再把操作和蓝图里的引用换成新项目的编号。恢复不触发文档事件。

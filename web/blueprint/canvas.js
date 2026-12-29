@@ -1,6 +1,6 @@
 import { Graph, Selection, MiniMap } from '../vendor/graph.js'
 import { $, byID, toast } from '../ui.js'
-import { connect, portAt, visibleGraph, realIDs } from './document.js'
+import { assignSteps, connect, portAt, visibleGraph, realIDs } from './document.js'
 import { addNode, closePicker, showPicker } from './palette.js'
 import { nodeShape, pinColor } from './cards.js'
 
@@ -106,6 +106,7 @@ export function setupCanvas(s) {
   function draw() {
     updating = true
     s.view = visibleGraph(s.g, s.layout, s.inside)
+    assignSteps(s.view, s.steps)
     s.view.links = new Map()
     for (const n of s.view.nodes.values()) {
       n.at = [n.at[0] * columnScale, n.at[1]]
@@ -177,6 +178,7 @@ export function setupCanvas(s) {
     updating = false
   }
   function states() {
+    assignSteps(s.view, s.steps)
     for (const n of s.view.nodes.values()) {
       const node = graph.getCellById(n.id)
       node.attr({ content: nodeShape(s, n).attrs.content })

@@ -167,8 +167,7 @@ func TestDevelopmentGraphAndDisabledBoard(t *testing.T) {
 		}
 	}
 	for _, h := range must(b.Blueprints(pr.ID)) {
-		enabled := false
-		must(b.UpdateBlueprint(h.ID, nil, &enabled, nil))
+		must(b.UpdateBlueprint(h.ID, nil, new(false)))
 	}
 	m := must(b.ChangeTask(pr.ID, 0, object{"title": "手工处理"}, false))
 	if len(m.Events[0].RunIDs) != 0 {
@@ -336,14 +335,12 @@ func TestViewChangesAreMergedPerConnection(t *testing.T) {
 	fast()
 	slow()
 
-	enabled := false
-	must(b.UpdateBlueprint(first.ID, nil, &enabled, nil))
-	name := "重命名"
-	must(b.UpdateBlueprint(first.ID, &name, nil, nil))
+	must(b.UpdateBlueprint(first.ID, nil, new(false)))
+	must(b.UpdateBlueprint(first.ID, new("重命名"), nil))
 	if change, _ := fast(); change.Global || !slices.Equal(change.Projects, []string{p.ID}) {
 		t.Fatal("同一项目应合并通知", change)
 	}
-	must(b.UpdateBlueprint(second.ID, nil, &enabled, nil))
+	must(b.UpdateBlueprint(second.ID, nil, new(false)))
 	if change, _ := slow(); change.Global || !slices.Equal(change.Projects, []string{p.ID, q.ID}) {
 		t.Fatal("慢连接遗漏项目更新", change)
 	}
@@ -385,7 +382,7 @@ func TestRollbackRemovesCardEventAndQueuedRun(t *testing.T) {
 	}
 }
 
-// 先停止调度器，再从测试库移除 v7 文档表和 v6 新增列，避免后台查询读到旧结构。
+// 先停止调度器，再从测试库移除 v8 索引、v7 文档表和 v6 新增列，避免后台查询读到旧结构。
 func downgradeTestBoard(t *testing.T, b *Board, changes string) {
 	t.Helper()
 	if err := b.Close(); err != nil {
@@ -393,7 +390,10 @@ func downgradeTestBoard(t *testing.T, b *Board, changes string) {
 	}
 	db := must(sql.Open("sqlite", filepath.Join(b.dataDir, "board.db")))
 	defer db.Close()
-	must(db.Exec(`DROP TABLE document_tasks;
+	must(db.Exec(`DROP INDEX steps_live;
+DROP INDEX events_parent_step;
+DROP INDEX runs_retry;
+DROP TABLE document_tasks;
 DROP TABLE documents;
 DROP TABLE document_versions;
 DROP TABLE document_folders;

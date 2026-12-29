@@ -1,44 +1,48 @@
 import { state as S, uid, esc, input, select, option, button, iconButton } from '../ui.js'
-import { definition, typeChoices, typeName } from '../fields.js'
+import { definition, typeChoices, typeName, builtinShapes } from '../fields.js'
 import { properties } from './document.js'
 
-export const mathNames = {
-  add: '加法',
-  sub: '减法',
-  mul: '乘法',
-  div: '除法',
-  mod: '取余',
-  pow: '幂',
-  min: '最小值',
-  max: '最大值',
-  abs: '绝对值',
-  round: '四舍五入',
-  floor: '向下取整',
-  ceil: '向上取整',
-  trunc: '截去小数',
+// 画布按节点反复读取名称和运算符，目录更换时才重建索引。
+let library, byKind
+export function nodeDefinition(kind) {
+  if (library !== S.nodes) {
+    library = S.nodes
+    byKind = new Map()
+    for (const { kind, name, configSchema } of library) {
+      const opNames = configSchema.op && Object.fromEntries(configSchema.op.map((o) => [o.value, o.label]))
+      byKind.set(kind, { name, configSchema, opNames })
+    }
+  }
+  return byKind.get(kind)
 }
-export const comparisons = {
-  eq: '等于',
-  ne: '不等于',
-  lt: '小于',
-  le: '小于等于',
-  gt: '大于',
-  ge: '大于等于',
-  contains: '包含',
-  starts: '开头是',
-  ends: '结尾是',
+
+// 旧图未填写可省略字段时，下拉框沿用原来的首项。
+export const fixedOptions = (kind, key, current) =>
+  nodeDefinition(kind).configSchema[key].map((o) => option(o.value, o.label, current)).join('')
+
+export const list = (items, current) => items.map((x) => option(x.id, x.name, current)).join('')
+export const typed = (arr, current) => arr.map((t) => option(t, typeName(t), current)).join('')
+
+export function shapeTypes(definitions = [...S.builtins, ...S.catalog.types]) {
+  return [
+    ...builtinShapes,
+    ...definitions
+      .filter((t) => t.kind === 'struct' && !builtinShapes.includes(t.id))
+      .map((t) => 'struct:' + t.id),
+  ]
 }
+
 export const options = (names, current) =>
   Object.entries(names)
     .map(([v, l]) => option(v, l, current))
     .join('')
 export function operators(type, current) {
-  return Object.entries(comparisons)
-    .filter(([v]) => {
+  return nodeDefinition('compare').configSchema.op
+    .filter(({ value: v }) => {
       if (type === 'text' || v === 'eq' || v === 'ne') return true
       return ['int', 'decimal'].includes(type) && ['lt', 'le', 'gt', 'ge'].includes(v)
     })
-    .map(([v, l]) => option(v, l, current))
+    .map((o) => option(o.value, o.label, current))
     .join('')
 }
 
@@ -152,10 +156,10 @@ function fieldOptions(type, current, mode) {
 }
 
 // 判断使用每行的左值输入，筛选和查找使用当前元素。右侧比较值都可以再连线。
-function conditionsEditor(host, c, element) {
+function conditionsEditor(host, kind, c, element) {
   const branch = !element
   host.innerHTML =
-    select('logic', '组合条件', options({ all: '全部满足', any: '满足任意一个' }, c.logic)) +
+    select('logic', '组合条件', fixedOptions(kind, 'logic', c.logic)) +
     '<div class="condition-rows stack"></div>' +
     button('add-condition', '添加条件', 'plus', 'btn compact') +
     '<small>在节点上填写比较值或连接数据。判断范围时可以组合上下限两个条件。</small>'
@@ -222,17 +226,13 @@ export function predicateEditor(el, kind, c) {
     (branch ? '' : select('field', '比较字段', '')) +
     '<div class="conditions stack"></div>' +
     (kind === 'array.find'
-      ? select(
-          'result',
-          '查找结果',
-          options({ item: '第一个匹配项', index: '首个匹配下标，未找到时返回 -1' }, c.result)
-        )
+      ? select('result', '查找结果', fixedOptions(kind, 'result', c.result))
       : '')
   const item = el.querySelector('[name=itemType]')
   const mode = el.querySelector('[name=mode]')
   const field = el.querySelector('[name=field]')
   const tests = el.querySelector('.conditions')
-  conditionsEditor(tests, c, item)
+  conditionsEditor(tests, kind, c, item)
   mode.onchange = () => {
     tests.hidden = mode.value === 'simple'
     if (field) field.closest('.field').hidden = !tests.hidden
@@ -257,7 +257,7 @@ export function arrayPropertyEditor(el, kind, c) {
   el.innerHTML =
     select('itemType', '元素类型', typeChoices(c.itemType, false)) +
     (mode === 'remove'
-      ? select('by', '移除方式', options({ value: '按值移除所有匹配项', index: '按下标移除一项' }, c.by))
+      ? select('by', '移除方式', fixedOptions(kind, 'by', c.by))
       : '') +
     select('path', mode === 'project' ? '提取属性' : mode === 'sort' ? '排序依据' : '比较依据', '') +
     (mode === 'sort'

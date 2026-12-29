@@ -2,6 +2,7 @@ package blueprint
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/kkqy/vibekanban/docs/design"
@@ -36,6 +37,20 @@ func TestTemplates(t *testing.T) {
 	g.Edges = append(g.Edges, edge)
 	if _, issues := Compile(g, c); len(issues) != 1 || issues[0].NodeID != edge.From[0] || issues[0].PortID != edge.From[1] {
 		t.Fatal("重复执行出口应定位到同一个源端口", issues)
+	}
+}
+
+func TestDraftLayoutMatchesCompile(t *testing.T) {
+	g := Graph{Format: 1, Nodes: []Node{
+		{ID: "start", Kind: "event.operation"},
+		{ID: "start", Kind: "ui.show"},
+		{Kind: "ui.show"},
+		{ID: "next", Kind: "ui.show"},
+	}}
+	plan, _ := Compile(g, Catalog{})
+	got := Layout(g, Catalog{})
+	if !reflect.DeepEqual(got, plan.Layout) || len(got) != 2 || len(got["start"].Ports) != 1 {
+		t.Fatal("草稿应保留未选择操作的入口引脚，忽略重复和空标识", got)
 	}
 }
 

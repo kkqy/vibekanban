@@ -64,20 +64,18 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 			}
 		}
 	})
-	api := func(pattern string, fn func(*http.Request) (any, error)) {
+	api := func(pattern string, fn endpoint) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			value, err := fn(r)
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
+			code := http.StatusOK
 			if err != nil {
-				code := http.StatusBadRequest
+				code = http.StatusBadRequest
 				if errors.Is(err, board.ErrMissing) {
 					code = http.StatusNotFound
 				}
-				w.WriteHeader(code)
 				value = map[string]string{"error": err.Error()}
 			}
-			json.NewEncoder(w).Encode(value)
+			writeJSON(w, code, value)
 		})
 	}
 

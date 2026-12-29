@@ -103,13 +103,6 @@ func (b *Board) Versions(id string) ([]VersionInfo, error) {
 }
 
 func (b *Board) plan(q queryer, id string, ver int) (*bp.Plan, error) {
-	if ver == 0 {
-		h, err := head(q, id)
-		if err != nil {
-			return nil, err
-		}
-		ver = h.SavedVersion
-	}
 	key := planKey{id, ver}
 	if plan := b.plans.get(key); plan != nil {
 		return plan, nil
@@ -144,13 +137,24 @@ func (b *Board) listeners(q queryer, pid string) ([]compiledVersion, error) {
 	return list, nil
 }
 
-func (b *Board) Validate(pid string, g bp.Graph) (*bp.Plan, []bp.Diagnostic, error) {
+func (b *Board) Ports(pid string, g bp.Graph, c *bp.Catalog) (map[string]bp.Descriptor, error) {
+	if c == nil {
+		current, err := catalog(b.db, pid)
+		if err != nil {
+			return nil, err
+		}
+		c = &current
+	}
+	return bp.Layout(g, *c), nil
+}
+
+func (b *Board) Validate(pid string, g bp.Graph) ([]bp.Diagnostic, error) {
 	c, err := catalog(b.db, pid)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	p, diagnostics := bp.Compile(g, c)
-	return p, diagnostics, nil
+	_, diagnostics := bp.Compile(g, c)
+	return diagnostics, nil
 }
 
 type preparedRevision struct {
@@ -271,34 +275,11 @@ func (b *Board) CreateBlueprint(pid, name string, enabled bool, g bp.Graph) (Blu
 	return h, err
 }
 
-func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool, g *bp.Graph) (Blueprint, error) {
-	return b.updateBlueprint(id, name, enabled, g, nil)
-}
-
-func (b *Board) SaveBlueprint(id string, baseVersion int, g bp.Graph) (Blueprint, error) {
-	return b.updateBlueprint(id, nil, nil, &g, &baseVersion)
-}
-
-func (b *Board) updateBlueprint(id string, name *string, enabled *bool, g *bp.Graph, baseVersion *int) (Blueprint, error) {
+func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool) (Blueprint, error) {
 	b.definitions.Lock()
 	defer b.definitions.Unlock()
-	h := Blueprint{ID: id}
-	var rev preparedRevision
-	if g != nil {
-		if err := b.db.QueryRow("SELECT project_id,saved_version FROM blueprints WHERE id=?", id).Scan(&h.ProjectID, &h.SavedVersion); err != nil {
-			return h, err
-		}
-		if baseVersion != nil && *baseVersion != h.SavedVersion {
-			return h, ErrBlueprintConflict
-		}
-		var err error
-		rev, err = prepareRevision(b.db, h, *g)
-		if err != nil {
-			return h, err
-		}
-	}
+	var h Blueprint
 	err := b.updateProject(&h.ProjectID, func(tx *sql.Tx) error {
-		// 编译期间可能有执行开始或结束，按提交时的状态决定是否立即切版。
 		var err error
 		h, err = head(tx, id)
 		if err != nil {
@@ -313,11 +294,34 @@ func (b *Board) updateBlueprint(id string, name *string, enabled *bool, g *bp.Gr
 		if enabled != nil {
 			h.Enabled = *enabled
 		}
-		if g != nil {
-			return saveRevision(tx, &h, rev)
-		}
 		_, err = tx.Exec("UPDATE blueprints SET name=?,enabled=? WHERE id=?", h.Name, h.Enabled, id)
 		return err
+	})
+	return h, err
+}
+
+func (b *Board) SaveBlueprint(id string, baseVersion int, g bp.Graph) (Blueprint, error) {
+	b.definitions.Lock()
+	defer b.definitions.Unlock()
+	h := Blueprint{ID: id}
+	if err := b.db.QueryRow("SELECT project_id,saved_version FROM blueprints WHERE id=?", id).Scan(&h.ProjectID, &h.SavedVersion); err != nil {
+		return h, err
+	}
+	if baseVersion != h.SavedVersion {
+		return h, ErrBlueprintConflict
+	}
+	rev, err := prepareRevision(b.db, h, g)
+	if err != nil {
+		return h, err
+	}
+	err = b.updateProject(&h.ProjectID, func(tx *sql.Tx) error {
+		// 编译期间可能有执行开始或结束，按提交时的状态决定是否立即切版。
+		var err error
+		h, err = head(tx, id)
+		if err != nil {
+			return err
+		}
+		return saveRevision(tx, &h, rev)
 	})
 	return h, err
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -314,7 +313,7 @@ func withoutVars(env []string, names ...string) []string {
 }
 
 // 两代 OpenCode 的免审批规则、MCP 和标题模型使用不同的配置格式。
-func (s Connection) openCodeSettings(selected map[string]any, v2 bool) (map[string]any, error) {
+func (s Connection) openCodeSettings(selected []Server, v2 bool) (map[string]any, error) {
 	config := map[string]any{}
 	if s.ID == "" {
 		// 原生模式保留宿主提供的内联配置，配置文件仍由客户端读取。
@@ -330,12 +329,12 @@ func (s Connection) openCodeSettings(selected map[string]any, v2 bool) (map[stri
 	} else {
 		config["permission"] = "allow"
 	}
-	if selected != nil {
+	if len(selected) > 0 {
 		servers := configSection(config, "mcp")
 		if v2 {
 			servers = configSection(servers, "servers")
 		}
-		maps.Copy(servers, selected["mcp"].(map[string]any))
+		addMCPServers(servers, "opencode", selected)
 	}
 	return config, nil
 }

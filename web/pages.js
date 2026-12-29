@@ -3,6 +3,7 @@ import {
   state,
   $,
   esc,
+  jsonPanel,
   button,
   empty,
   date,
@@ -19,10 +20,10 @@ import {
   graphName,
   taskEvents,
   documentEvents,
+  documentRoute,
   statusNames,
 } from './ui.js'
 import { recordQueue, requestButton } from './board.js'
-import { jsonPanel } from './detail.js'
 
 export function setupAgent(id) {
   const a = byID(state.providers, id)
@@ -149,7 +150,7 @@ function group({ event: ev, runs }, single = false) {
  ${state.style === 'd' ? icon('arrow', 15) : ''}<small>${runs.length} 次执行</small>
  ${ev.parentRunId ? actionLink('run/' + ev.parentRunId + '/' + ev.parentStepId, '上游执行', 'network', 'text-btn') : ''}</div></div>
  ${task ? `<p>${!state.cards.some((c) => c.task.id === task.id) ? esc(task.title) + '（已删除）' : actionLink('task/' + task.id, '#' + task.id + ' ' + task.title, 'file', 'text-btn')}</p>` : ''}
- ${doc ? actionLink('documents/' + doc.id + '?projectId=' + ev.projectId, doc.title + ' · v' + doc.version, 'file', 'text-btn') : ''}
+ ${doc ? actionLink(documentRoute(ev.projectId, doc.id), doc.title + ' · v' + doc.version, 'file', 'text-btn') : ''}
  ${single ? jsonPanel('事件数据', ev) : ''}</div>
  ${
    runs.length

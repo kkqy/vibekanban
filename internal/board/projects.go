@@ -114,8 +114,10 @@ func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 	p.ID = id
 	err = b.update(func(tx *sql.Tx) error {
 		client := bp.Text(p.Value["provider"])
-		if _, err := connection(tx, client, bp.Text(p.Value["supplierId"]), bp.Text(p.Value["model"]), options); err != nil {
-			return err
+		if supplier := bp.Text(p.Value["supplierId"]); supplier != "" && supplier != "native" {
+			if _, err := scanConnection(tx.QueryRow(supplierBindingSQL, supplier), client, "", options); err != nil {
+				return err
+			}
 		}
 		for _, id := range bp.Decode[[]string](p.Value["mcpIds"]) {
 			item, err := extension(tx, id)
@@ -127,7 +129,7 @@ func (b *Board) SaveProfile(id string, p Profile) (Profile, error) {
 			}
 		}
 		if launch := bp.Text(p.Value["launchId"]); launch != "" {
-			if _, err := b.provider(tx, client, launch); err != nil {
+			if _, err := b.configuredProvider(tx, client, launch); err != nil {
 				return err
 			}
 		}

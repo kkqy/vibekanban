@@ -23,6 +23,7 @@ import {
   select,
   changed,
   navigateOrRefresh,
+  selectProject,
   actionLink,
 } from './ui.js'
 import { agentFields, agentSelection, launchOptions, modelSuggestions, profileOptions, parameterForm, summary, includesType } from './fields.js'
@@ -119,12 +120,11 @@ export function projectEditor(project) {
         body.defaultProfileId = data.get('defaultProfileId') || null
       const saved = await save(body)
       if (!saved) return false
-      localStorage.setItem('vk-project', saved.id)
-      if (!editing) {
-        state.search = ''
-        state.archived = false
+      if (editing) changed()
+      else {
+        selectProject(saved.id)
         navigateOrRefresh('board')
-      } else changed()
+      }
       toast(editing ? '项目设置已保存' : '已打开项目「' + saved.name + '」')
     },
     editing ? 'editor project-editor' : 'editor project-editor project-creator'
@@ -333,7 +333,7 @@ export async function answerRequest(id) {
     toast('该请求已经结束')
     return
   }
-  const r = await request('runs/' + q.runId)
+  const r = await request('runs/' + q.runId + '?summary=true')
   const rev = await request('blueprints/' + r.run.blueprintId + '?version=' + r.run.version)
   const ctx = `<small>${esc(byID(state.projects, q.projectId)?.name)} / ${esc(rev.blueprint.name)} v${r.run.version}${q.taskIds.length ? ' / 任务 #' + q.taskIds.join('、#') : ''}</small>`
   if (q.kind === 'buttons' || q.kind === 'breakpoint') {

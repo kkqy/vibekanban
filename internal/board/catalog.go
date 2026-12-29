@@ -238,11 +238,7 @@ func checkOperation(c bp.Catalog, op *bp.Operation) error {
 	return nil
 }
 
-func (b *Board) CopyOperation(id, target string, defaults map[string]int64) (bp.Operation, error) {
-	return b.CopyOperationWithDocuments(id, target, defaults, nil)
-}
-
-func (b *Board) CopyOperationWithDocuments(id, target string, defaults map[string]int64, documentDefaults map[string]string) (bp.Operation, error) {
+func (b *Board) CopyOperation(id, target string, defaults map[string]int64, documentDefaults map[string]string) (bp.Operation, error) {
 	b.definitions.Lock()
 	defer b.definitions.Unlock()
 	var result bp.Operation
