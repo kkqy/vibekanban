@@ -3,7 +3,7 @@ import {
   modalForm, confirmAction, request, changed, toast,
 } from './ui.js'
 import { renderMaintenance } from './maintenance.js'
-import { appearancePanel } from './appearance.js'
+import { appearancePanel, selectAppearance } from './appearance.js'
 
 export function renderSettings(main, settings, keys) {
   if (!$('#runtime-settings')) {
@@ -29,6 +29,7 @@ export function renderSettings(main, settings, keys) {
         <section class="panel form-body" id="storage" aria-labelledby="storage-title"></section>
         <section class="panel form-body" id="backup" aria-labelledby="backup-title"></section>
       </div>`
+    main.querySelector('#format-on-save').onchange = e => selectAppearance(S, 'formatOnSave', e.target.checked)
     const tabs = main.querySelectorAll('.settings-tabs button')
     for (const tab of tabs) tab.onclick = () => {
       for (const button of tabs) {

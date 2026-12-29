@@ -7,11 +7,11 @@ export {
   drawSelection, dropCursor, rectangularSelection,
 } from '@codemirror/view'
 export {
-  history, historyKeymap, defaultKeymap, indentWithTab, undo, redo, undoDepth, redoDepth,
+  history, historyKeymap, defaultKeymap, indentWithTab, undo, redo, undoDepth, redoDepth, isolateHistory,
   selectAll, toggleComment, indentMore, indentLess,
 } from '@codemirror/commands'
 export {
-  indentUnit, indentOnInput, bracketMatching, syntaxHighlighting, foldGutter, foldKeymap, foldAll, unfoldAll,
+  indentUnit, indentOnInput, bracketMatching, syntaxHighlighting, syntaxTree, foldGutter, foldKeymap, foldAll, unfoldAll,
 } from '@codemirror/language'
 export { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 export { search, searchKeymap, gotoLine, openSearchPanel, highlightSelectionMatches } from '@codemirror/search'

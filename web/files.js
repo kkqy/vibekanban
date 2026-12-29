@@ -154,7 +154,7 @@ export function renderFiles(main) {
         const status = bar.querySelector('small')
         const lineEnd = text.match(/\r\n?|\n/)?.[0] || '\n'
         const session = files.documents.get(file) || {}
-        let editor, loading, markdownTimer
+        let editor, loading, markdownTimer, saving = false
 
         function renderMarkdown() {
           if (host.isConnected && !documentView.hidden)
@@ -167,7 +167,7 @@ export function renderFiles(main) {
           if (files.selected === file) tabs.querySelector('[aria-current]')?.classList.toggle('dirty', dirty)
           status.textContent = dirty ? '未保存' : '已保存'
           status.classList.toggle('unsaved', dirty)
-          save.disabled = !dirty
+          save.disabled = saving || !dirty
         }
 
         // 草稿保留编辑器的文本结构，保存和实际预览时才需要整份字符串。
@@ -182,21 +182,19 @@ export function renderFiles(main) {
           }
         }
 
-        async function showEditor() {
-          if (editor || loading) return
-          loading = true
+        function showEditor() {
+          if (loading) return loading
           host.innerHTML = '<span class="muted">正在打开编辑器…</span>'
-          try {
-            const { openEditor } = await import('./file-editor.js')
+          loading = import('./file-editor.js').then(async ({ openEditor }) => {
             if (!host.isConnected) return
             files.documents.set(file, session)
             editor = await openEditor(host, { file, text, lineEnd, session, draft: drafts.get(file), changed, save })
             if (editor) activeEditor = editor
-          } catch (err) {
+          }).catch(err => {
             host.textContent = '编辑器加载失败，' + err.message
-          } finally {
-            loading = false
-          }
+            loading = null
+          })
+          return loading
         }
 
         updateStatus()
@@ -231,23 +229,35 @@ export function renderFiles(main) {
           modes.querySelector('[data-mode=' + start + ']').click()
         } else showEditor()
         save.onclick = async () => {
-          const doc = drafts.get(file)
+          saving = true
           save.disabled = true
-          editor?.lock(true)
+          let formatError
           try {
+            // 回到只显示预览的网页时，草稿可能还没有对应的编辑视图。
+            if (state.formatOnSave) await showEditor()
+            editor?.lock(true)
+            if (state.formatOnSave && editor?.format) {
+              try {
+                await editor.format()
+              } catch (err) {
+                formatError = err.message
+              }
+            }
+            const doc = drafts.get(file) ?? session.saved
             const value = doc.sliceString(0, doc.length, lineEnd)
             await request(url, 'PUT', { text: value })
             text = value
             session.saved = doc
             drafts.delete(file)
-            updateStatus()
             if (page) website.change(file, true)
-            toast('已保存 ' + file)
+            if (formatError) toast('已保存原文，未能格式化。' + formatError, true)
+            else toast('已保存 ' + file)
           } catch (err) {
-            save.disabled = false
             toast(err.message, true)
           } finally {
+            saving = false
             editor?.lock(false)
+            updateStatus()
           }
         }
       } else if (kind === 'binary') {

@@ -125,6 +125,12 @@
 .code-language {color:var(--code-text);font-weight:550}
 .code-language svg {color:var(--code-accent)}
 .code-status button {height:25px;padding-inline:5px;border-radius:4px}
+.code-status [data-format][aria-busy=true] {cursor:progress;opacity:1;color:var(--code-accent)}
+.code-status [data-format][aria-busy=true] svg {display:none}
+.code-status [data-format][aria-busy=true]::before {
+  content:'';width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;
+  border-radius:50%;animation:spin 1s linear infinite
+}
 .code-status [data-position] {margin-left:auto}
 .code-status [data-wrap][aria-pressed=true] {background:var(--code-selection)}
 .code-menu {
@@ -137,29 +143,34 @@
 .code-menu button:enabled:is(:hover,:focus-visible) {color:var(--code-accent);background:var(--code-line);outline:0}
 .code-menu button span {font:11px/1.4 var(--mono);color:var(--code-muted)}
 .code-menu hr {border:none;border-top:1px solid var(--code-edge);margin:4px 5px}
-@container (max-width:490px) {
+@container (max-width:535px) {
   .code-status {gap:5px;padding-inline:7px}
   .code-status [data-wrap] span {display:none}
+}
+@container (max-width:490px) {
   .file-editor .cm-editor .cm-line {padding-inline:7px}
   .file-editor .cm-editor .cm-indent-markers::before {left:7px}
   .file-editor .cm-lineNumbers .cm-gutterElement {min-width:26px;padding-inline:5px 3px}
   .file-editor .cm-foldGutter .cm-gutterElement {width:16px}
 }
-@container (max-width:390px) {
-  .code-status .code-encoding,.code-status .code-ending {display:none}
+@container (max-width:445px) {
   .code-status {gap:3px;font-size:11px}
-}
-@container (max-width:301px) {
-  .file-editor .cm-search input.cm-textfield {width:100%}
   .code-status .code-language svg {display:none}
+}
+@container (max-width:398px) {
+  .code-status .code-encoding,.code-status .code-ending {display:none}
+}
+@container (max-width:330px) {
+  .file-editor .cm-search input.cm-textfield {width:100%}
+  .code-status [data-format] span {display:none}
   .code-status .code-language {display:block;overflow:hidden;text-overflow:ellipsis}
   .code-status button {flex:none}
 }
-@container (max-width:210px) {
+@container (max-width:235px) {
   .code-status .code-language {display:none}
   .code-status {padding-inline:3px;gap:0}
   .code-status button {padding-inline:3px}
 }
-@container (max-width:155px) {
+@container (max-width:180px) {
   .code-status [data-position] {display:none}
 }

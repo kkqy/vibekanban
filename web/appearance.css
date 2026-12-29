@@ -20,6 +20,7 @@
 .appearance-title {display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
 .appearance-title:not(:first-child) {padding-top:20px;border-top:1px solid var(--line);margin-top:6px}
 .appearance-title small {font-size:13px}
+.appearance-title .format-on-save {margin-left:auto;align-self:center}
 .layout-options,.blueprint-options,.editor-options {display:grid;gap:clamp(8px,1vw,20px)}
 .layout-options {grid-template-columns:repeat(5,minmax(0,1fr))}
 .blueprint-options,.editor-options {grid-template-columns:repeat(6,minmax(0,1fr))}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/format"
 	"net/http"
 	"os"
 	"slices"
@@ -150,6 +151,17 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 		return readProjectContent(f)
 	})
 	route("PUT /projects/{projectId}/file", 200, body(func(r *http.Request, input struct{ Text *string }) (any, error) { return saveProjectText(b, r, input) }))
+	// 只整理传入的 Go 源码或选中的语句，写回文件仍由用户的保存操作完成。
+	route("POST /format/go", 200, body(func(_ *http.Request, input struct{ Text *string }) (any, error) {
+		if input.Text == nil {
+			return nil, errors.New("请提供 Go 源码")
+		}
+		source, err := format.Source([]byte(*input.Text))
+		if err != nil {
+			return nil, fmt.Errorf("请检查 Go 语法，%w", err)
+		}
+		return bp.Values{"text": string(source)}, nil
+	}))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/media", func(w http.ResponseWriter, r *http.Request) { serveProjectMedia(b, w, r) })
 	route("POST /projects/{projectId}/web-preview", 200, body(func(r *http.Request, input webPreviewInput) (any, error) {
 		return previews.publish(b, r, input)

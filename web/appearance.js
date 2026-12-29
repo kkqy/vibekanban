@@ -33,6 +33,7 @@ export function readAppearance() {
     view: viewFor(style),
     blueprintStyle: Object.hasOwn(blueprints, blueprintStyle) ? blueprintStyle : 'original',
     editorTheme: Object.hasOwn(editorThemes, editorTheme) ? editorTheme : 'follow',
+    formatOnSave: localStorage.getItem('vk-editor-format-on-save') === 'true',
   }
 }
 
@@ -45,6 +46,9 @@ export function selectAppearance(state, kind, value) {
   } else if (kind === 'editor') {
     localStorage.setItem('vk-editor-theme', value)
     state.editorTheme = value
+  } else if (kind === 'formatOnSave') {
+    localStorage.setItem('vk-editor-format-on-save', String(value))
+    state.formatOnSave = value
   } else {
     localStorage.setItem('vk-blueprint-style', value)
     state.blueprintStyle = value
@@ -140,7 +144,9 @@ export function appearancePanel(state) {
     <div class="layout-options" role="group" aria-labelledby="layout-title">${choices('style',state.style,styles)}</div>
     <div class="appearance-title"><h2 id="blueprint-title">蓝图风格</h2><small>独立应用于蓝图编辑和执行回放。</small></div>
     <div class="blueprint-options" role="group" aria-labelledby="blueprint-title">${choices('blueprint',state.blueprintStyle,blueprints)}</div>
-    <div class="appearance-title"><h2 id="editor-title">编辑器配色</h2><small>用于项目文件的源码和分栏编辑。</small></div>
+    <div class="appearance-title"><h2 id="editor-title">编辑器配色</h2><small>用于项目文件的源码和分栏编辑。</small>
+      <label class="check-line format-on-save"><input id="format-on-save" type="checkbox" ${state.formatOnSave ? 'checked' : ''}>保存时自动格式化</label>
+    </div>
     <div class="editor-options" role="group" aria-labelledby="editor-title">${choices('editor',state.editorTheme,editorThemes)}</div>
   </section>`
 }

@@ -16,6 +16,7 @@
 | 版本管理 | `POST /providers/{providerId}/versions`，`POST /providers/{providerId}/install` 或 `POST /providers/{providerId}/install/cancel` | 启动和取消操作返回 202。安装期间客户端页单独读取 `GET /providers` 更新进度和日志，结束后各页同步客户端状态 |
 | 项目和看板 | `GET /projects` → `GET /projects/{projectId}/board`，按需读 `/catalog` | 按返回顺序分列，标题区显示项目说明或路径及固定操作。卡片上的进度和请求数单独展示 |
 | 项目文件 | `GET /projects/{projectId}/files`、`GET / PUT /projects/{projectId}/file`、`GET /projects/{projectId}/media` | `path` 相对于项目目录。按需展开文件树，文本用 `text` 保存，媒体通过独立资源地址加载 |
+| Go 格式化 | `POST /format/go` | 请求和响应均使用 `text`。只处理传入的源码或语句，不访问项目目录 |
 | 网页预览 | `POST /projects/{projectId}/web-preview` | 提交根目录、已有主机名和完整草稿，使用返回的 `host` 打开网站。预览不写入项目文件 |
 | 任务 | `POST /projects/{projectId}/tasks`，`GET / PATCH / DELETE /tasks/{taskId}` | 写入响应含 `events[]` 及非删除时的最新任务。无匹配入口时仍显示卡片，归档用 `archived`，移动用 `status, beforeId`。详情的 `results[]` 包含每条成果的输出和步骤链接，`sessions[]` 列出按名称关联的会话 |
 | 定义 | `GET /projects/{projectId}/catalog`，`POST /projects/{projectId}/types` 或 `/operations`，按定义 ID 更新 | `listenerCount` 统计匹配的生效入口。新增操作后立即刷新节点面板，定义本身不触发 |
@@ -143,6 +144,8 @@
 [`navigation.js`](../../web/navigation.js) 将项目功能与全局管理分开。`#projects` 可按项目名和目录搜索。`#settings` 中的外观由 [`appearance.js`](../../web/appearance.js) 管理，五套界面、六套蓝图和六种编辑器配色分别读取 `vk-style`、`vk-blueprint-style` 和 `vk-editor-theme`，切换不发起设置写入。每套界面独立保存明暗偏好和任务视图，侧栏工作台沿用原有偏好。
 
 [`files.js`](../../web/files.js) 只在显示文本编辑区时加载 [`file-editor.js`](../../web/file-editor.js)。CodeMirror 6 和按需加载的语言模块由 [`tools/web/codemirror.mjs`](../../tools/web/codemirror.mjs) 打包到 `web/vendor/editor`，随 Go 程序发布。每个项目按路径保留文档状态和滚动位置，切换时销毁当前视图。草稿沿用编辑器的文本结构，预览时转换为字符串，保存时按文件原有的换行格式写回。自动换行使用当前浏览器的 `vk-editor-wrap` 偏好。
+
+[`file-format.js`](../../web/file-format.js) 将整份文档或选区的格式化结果写成一次独立的编辑操作。浏览器首次需要 Prettier 时启动模块工作线程，按需从 `web/vendor/prettier` 加载插件。Go 通过当前看板服务的 `go/format` 处理。两种方式都无需外部格式化服务。浏览器用 `vk-editor-format-on-save` 记住保存时自动格式化的选择。
 
 [`app.js`](../../web/app.js) 按当前路由取数。
 

@@ -1,5 +1,6 @@
 import { icon } from './icons.js'
 import { toast } from './ui.js'
+import { fileFormatter, formattingEdit } from './file-format.js'
 import {
   Compartment, EditorState, EditorView, StateEffect, Text, languageFor, keymap,
   lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, dropCursor, rectangularSelection,
@@ -55,6 +56,7 @@ function editorExtensions(doc, name, language, wrap) {
 export async function openEditor(host, { file, text, lineEnd, session, draft, changed, save }) {
   const descriptor = languageFor(file)
   const name = descriptor?.name ?? '纯文本'
+  const parser = fileFormatter(file, name)
   const language = await descriptor?.load()
   if (!host.isConnected) return
   const wrap = localStorage.getItem('vk-editor-wrap') === 'true'
@@ -75,12 +77,14 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
     <div class="code-status">
       <span class="code-language">${icon('braces',14)}${name}</span>
       <button type="button" data-find aria-label="查找" title="查找 (Ctrl / ⌘ + F)">${icon('search',14)}</button>
+      ${parser ? `<button type="button" data-format aria-label="格式化文档" title="格式化文档 (Shift + Alt + F)">${icon('format',15)}<span>格式化</span></button>` : ''}
       <button type="button" data-wrap aria-label="自动换行" title="自动换行 (Alt + Z)">${icon('wrap',15)}<span>自动换行</span></button>
       <button type="button" data-position title="跳转到行 (Ctrl + G)"></button>
       <span class="code-encoding">UTF-8</span><span class="code-ending">${ending}</span>
     </div>`
   const position = host.querySelector('[data-position]')
   const wrapButton = host.querySelector('[data-wrap]')
+  const formatButton = host.querySelector('[data-format]')
   function updatePosition(state) {
     const head = state.selection.main.head
     const line = state.doc.lineAt(head)
@@ -95,6 +99,39 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
     },
   })
   updatePosition(view.state)
+  function lock(locked) {
+    if (!host.isConnected) return
+    if (formatButton) formatButton.disabled = locked
+    view.dispatch({ effects: editing.reconfigure(locked ? EditorState.readOnly.of(true) : []) })
+  }
+  async function format(selected = false) {
+    formatButton.setAttribute('aria-busy', 'true')
+    try {
+      const edit = await formattingEdit(view.state, parser, selected)
+      if (edit && host.isConnected) view.dispatch(edit)
+      return !!edit
+    } finally {
+      formatButton.removeAttribute('aria-busy')
+    }
+  }
+  async function formatCommand(selected = false) {
+    if (view.state.readOnly) return
+    lock(true)
+    save.disabled = true
+    try {
+      const updated = await format(selected)
+      if (host.isConnected) toast(updated ? '已格式化' : '格式无需调整')
+    } catch (err) {
+      toast((selected ? '请选中完整的代码片段。' : '格式化失败。') + err.message, true)
+    } finally {
+      lock(false)
+      save.disabled = view.state.doc.eq(session.saved)
+    }
+  }
+  if (formatButton) formatButton.onclick = () => {
+    view.focus()
+    formatCommand()
+  }
   position.onclick = () => gotoLine(view)
   host.querySelector('[data-find]').onclick = () => openSearchPanel(view)
   wrapButton.setAttribute('aria-pressed', String(wrap))
@@ -110,6 +147,10 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
       save.click()
+    } else if (e.shiftKey && e.altKey && e.code === 'KeyF') {
+      e.preventDefault()
+      if (formatButton) formatButton.click()
+      else toast('当前文件类型暂不支持格式化')
     } else if (e.altKey && e.key.toLowerCase() === 'z') {
       e.preventDefault()
       wrapButton.click()
@@ -118,7 +159,7 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
   view.contentDOM.oncontextmenu = e => {
     if (e.shiftKey) return
     e.preventDefault()
-    showMenu(host, view, e)
+    showMenu(host, view, e, parser && formatCommand)
   }
 
   function rememberScroll() {
@@ -126,9 +167,8 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
   }
   return {
     rememberScroll,
-    lock(locked) {
-      if (host.isConnected) view.dispatch({ effects: editing.reconfigure(locked ? EditorState.readOnly.of(true) : []) })
-    },
+    lock,
+    format: parser && format,
     destroy() {
       rememberScroll()
       // 跳行框绑定旧视图。移除临时追加的扩展，保留各文件的选区、折叠与历史。
@@ -140,7 +180,7 @@ export async function openEditor(host, { file, text, lineEnd, session, draft, ch
   }
 }
 
-function showMenu(host, view, event) {
+function showMenu(host, view, event, format) {
   const { state } = view
   const mac = /Mac/.test(navigator.platform)
   const mod = mac ? '⌘' : 'Ctrl+'
@@ -154,6 +194,10 @@ function showMenu(host, view, event) {
     ['切换行注释', mod + '/', toggleComment], ['增加缩进', mod + ']', indentMore], ['减少缩进', mod + '[', indentLess],
     ['全部折叠', '', foldAll], ['全部展开', '', unfoldAll],
   ]
+  if (format) items.push(
+    ['格式化文档', mac ? '⇧⌥F' : 'Shift+Alt+F', () => format(), state.readOnly],
+    ['格式化选中代码', '', () => format(true), state.readOnly || state.selection.main.empty],
+  )
   async function clipboard(key) {
     try {
       if (key === 'V') {
@@ -174,7 +218,7 @@ function showMenu(host, view, event) {
   menu.popover = 'auto'
   menu.setAttribute('role', 'menu')
   menu.innerHTML = items.map(([name, key, , disabled], i) =>
-    `${[2,6,9,12].includes(i) ? '<hr>' : ''}<button type="button" role="menuitem" data-index="${i}" ${disabled ? 'disabled' : ''}>${name}<span>${key}</span></button>`
+    `${[2,6,9,12,14].includes(i) ? '<hr>' : ''}<button type="button" role="menuitem" data-index="${i}" ${disabled ? 'disabled' : ''}>${name}<span>${key}</span></button>`
   ).join('')
   menu.onclick = e => {
     const action = e.target.closest('button')

@@ -295,6 +295,25 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /format/go:
+    post:
+      summary: 格式化 Go 源码或声明、语句片段
+      description: 仅处理请求中的文本。格式化结果返回编辑器，不读取或写入项目文件。
+      operationId: formatGoSource
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+      responses:
+        "200":
+          description: 格式化后的文本
+          content:
+            application/json:
+              schema: {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /projects/{projectId}/media:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}

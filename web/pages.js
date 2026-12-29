@@ -228,6 +228,7 @@ export function systemInfo(online) {
 export function keyboardHelp() {
   const keys = state.page === 'files' ? [
     ['保存文件', 'Ctrl / ⌘ + S'],
+    ['格式化文档', 'Shift + Alt / ⌥ + F'],
     ['查找', 'Ctrl / ⌘ + F'],
     ['替换', 'Ctrl + H / ⌥⌘F'],
     ['跳转到行', 'Ctrl + G'],

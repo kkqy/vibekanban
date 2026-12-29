@@ -43,3 +43,17 @@ func TestProjectFiles(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String(), w.Header())
 	}
 }
+
+func TestFormatGoSource(t *testing.T) {
+	c := newAPIClient(t)
+	for _, test := range []struct{ input, want string }{
+		{"package demo\nfunc sum(a,b int)int{return a+b}", "package demo\n\nfunc sum(a, b int) int { return a + b }\n"},
+		{"value:=a+b", "value := a + b"},
+	} {
+		got := request[map[string]string](c, "POST", "format/go", map[string]string{"text": test.input}, 200)
+		if got["text"] != test.want {
+			t.Errorf("格式化 %q 得到 %q，期望 %q", test.input, got["text"], test.want)
+		}
+	}
+	request[any](c, "POST", "format/go", map[string]string{"text": "value :="}, 422)
+}

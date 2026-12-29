@@ -36,6 +36,8 @@ go build -o vibekanban .
 
 编辑器按文件名自动高亮代码，能识别 HTML 里的 CSS 和 JavaScript。右键可查找、替换、折叠代码或切换行注释。点击底部行号可以跳转，按 `Alt+Z` 切换自动换行。可在「系统设置 → 外观 → 编辑器配色」中独立选择配色，默认跟随界面的明暗模式。
 
+点击编辑器底部的「格式化」或按 `Shift+Alt+F` 整理整份文件。只需整理一段代码时，选中后右键点击「格式化选中代码」。格式化结果可以一次撤销。支持 HTML、CSS、JavaScript、TypeScript、JSON、Markdown、YAML 和 Go。在「系统设置 → 外观」可开启「保存时自动格式化」，默认关闭。
+
 打开 `.html` 或 `.htm` 默认显示可交互的网页。选「分栏」可以边改边看，也可以切到「源码」、全屏查看或在新标签页打开。先打开网页，再选同一站点的 CSS、JavaScript 或 JSON 文件，右边会继续显示该网页。修改样式时会保留页面上的操作状态。只有点击保存或使用保存快捷键才会写回项目。
 
 网站默认以项目目录为根。比如网页放在 `docs/demo/index.html`，其中的 `/images/logo.png` 实际位于 `docs/demo/images/logo.png`，请点击预览栏的「项目根目录」，选择 `docs/demo`。浏览器会为每个项目记住选择。本机直连无需配置，远程使用请查看[静态网页预览](docs/configuration.md#静态网页预览)。
@@ -166,7 +168,7 @@ node --test tools/web/*.test.mjs
 docker compose config --quiet
 ```
 
-预构建的 X6、Markdown 渲染器、CodeMirror 6 和许可证位于 [web/vendor](web/vendor)。更新前端依赖或编辑器语言列表时执行 `npm ci --prefix tools/web` 和 `npm run --prefix tools/web build`。
+预构建的 X6、Markdown 渲染器、CodeMirror 6、Prettier 和许可证位于 [web/vendor](web/vendor)。更新前端依赖或编辑器语言列表时执行 `npm ci --prefix tools/web` 和 `npm run --prefix tools/web build`。
 
 测试使用临时 Git 仓库、本机模拟客户端和 MCP 服务，无需真实模型账号。[构建工作流](.github/workflows/build.yml) 在拉取请求和主分支提交时验证代码、构建六种可执行文件并启动容器检查访问控制。Linux 程序会通过 [appimagetool](https://github.com/AppImage/appimagetool) 打包为两种架构的 AppImage，并在对应架构的运行器上启动，检查版本号。AppImage 与镜像还会运行[发行检查](tools/smoke.mjs)，实际创建临时项目、读取模板并执行蓝图。
 
