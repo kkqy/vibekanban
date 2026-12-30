@@ -1,36 +1,8 @@
--- VibeKanban 基础结构 v4，依次应用 sessions.sql（v5）、automation.sql（v6）、documents.sql（v7）和 runtime_indexes.sql（v8）。
+-- VibeKanban 基础结构 v4，依次应用 automation.sql（v6）、documents.sql（v7）和 runtime_indexes.sql（v8）。
 -- 由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
 -- 连接打开时在事务外启用 foreign_keys 和 WAL。旧 tasks、events 仅供历史读取。
 -- 时间为 UTC 毫秒。表外生成的不透明 ID 使用 TEXT，任务、步骤和日志使用递增整数。
-CREATE TABLE IF NOT EXISTS extensions (
-    id TEXT PRIMARY KEY,
-    body TEXT NOT NULL
-);
-
-CREATE TABLE agent_profiles (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    value_json TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
--- 每个外部客户端独立选择启动方案。只保存配置引用。
-CREATE TABLE agent_launches (
-    provider TEXT PRIMARY KEY,
-    settings_json TEXT NOT NULL
-);
-
--- 供应商共用协议、接口和模型目录，按需保存客户端例外。未绑定时沿用客户端原生配置。
-CREATE TABLE suppliers (
-    id TEXT PRIMARY KEY,
-    body TEXT NOT NULL
-);
-
-CREATE TABLE agent_defaults (
-    provider TEXT PRIMARY KEY,
-    supplier_id TEXT NOT NULL REFERENCES suppliers(id)
-);
-
+-- 代理配置、客户端、扩展和会话由 Agent 模块建表。
 CREATE TABLE projects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,

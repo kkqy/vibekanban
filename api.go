@@ -4,21 +4,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/board"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules"
 )
 
-type endpoint func(*http.Request) (any, error)
-type routeFunc func(pattern string, status int, fn endpoint)
+type endpoint = modhost.Endpoint
+type routeFunc = modhost.Route
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -26,16 +25,10 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	json.NewEncoder(w).Encode(value)
 }
 
-type malformed struct{ error }
+type malformed = modhost.Malformed
 
 func body[T any](fn func(*http.Request, T) (any, error)) endpoint {
-	return func(r *http.Request) (any, error) {
-		var val T
-		if err := json.NewDecoder(r.Body).Decode(&val); err != nil {
-			return nil, malformed{fmt.Errorf("请求内容无效 %w", err)}
-		}
-		return fn(r, val)
-	}
+	return modhost.Body(fn)
 }
 
 func failure(err error) (int, bp.Values) {
@@ -49,6 +42,8 @@ func failure(err error) (int, bp.Values) {
 		status, code = 400, "bad_request"
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, board.ErrMissing):
 		status, code, msg = 404, "not_found", board.ErrMissing.Error()
+	case errors.Is(err, board.ErrModuleDisabled):
+		status, code = 409, "module_disabled"
 	case errors.Is(err, board.ErrOperationUnavailable), errors.Is(err, board.ErrBlueprintConflict), errors.Is(err, board.ErrConflict), errors.Is(err, board.ErrProjectConflict), errors.Is(err, board.ErrDocumentConflict):
 		status, code = 409, "conflict"
 	case errors.As(err, &issues):
@@ -63,32 +58,8 @@ func failure(err error) (int, bp.Values) {
 	return status, out
 }
 
-func providerViews(b *board.Board) ([]bp.Values, error) {
-	providers, err := b.Providers()
-	if err != nil {
-		return nil, err
-	}
-	items := make([]bp.Values, 0, len(providers))
-	for _, p := range providers {
-		models := []string{}
-		if model := p.Launches.Current().Model; model != "" {
-			models = append(models, model)
-		}
-		items = append(items, bp.Values{
-			"id": p.ID, "name": p.Name, "available": p.Available, "models": models,
-			"executable": p.Executable, "problem": p.Problem, "launches": p.Launches,
-			"managed": p.Managed, "installation": b.Installation(p.ID), "keyName": agent.ClientKey(p.ID),
-			"package":   agent.ClientPackage(p.ID),
-			"protocols": agent.Protocols(p.ID), "defaultSupplierId": p.DefaultSupplierID,
-			"customModel": true, "sessions": true, "tools": true, "skills": true,
-			"structured": "validated", "progress": true, "usage": true,
-		})
-	}
-	return items, nil
-}
-
-func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
-	route := func(pattern string, status int, fn endpoint) {
+func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews, api func(string, endpoint)) {
+	var route routeFunc = func(pattern string, status int, fn endpoint) {
 		method, path, _ := strings.Cut(pattern, " ")
 		mux.HandleFunc(method+" /api/v1"+path, func(w http.ResponseWriter, r *http.Request) {
 			code := status
@@ -107,10 +78,12 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	registerBlueprints(b, route)
 	registerOperations(b, route)
 	registerHistory(b, route)
-	registerAgents(b, route)
+	legacy := modhost.Route(func(pattern string, _ int, fn endpoint) { api(pattern, fn) })
+	b.RegisterModuleRoutes(route, legacy)
 }
 
 func registerSettings(b *board.Board, route routeFunc) {
+	route("GET /modules/pages", 200, func(r *http.Request) (any, error) { return b.ModulePages(), nil })
 	route("GET /modules", 200, func(r *http.Request) (any, error) { return b.Modules() })
 	type moduleUpdate struct {
 		Enabled  bool              `json:"enabled"`
@@ -125,7 +98,7 @@ func registerSettings(b *board.Board, route routeFunc) {
 		if raw := r.URL.Query().Get("days"); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil {
-				return nil, malformed{errors.New("保留天数应为整数")}
+				return nil, malformed{Err: errors.New("保留天数应为整数")}
 			}
 			days = n
 		}
@@ -135,13 +108,7 @@ func registerSettings(b *board.Board, route routeFunc) {
 		return b.CleanHistory(input.Days)
 	}))
 	route("PUT /settings", 200, body(func(r *http.Request, s board.Settings) (any, error) { return b.SaveSettings(s) }))
-	route("GET /settings/keys", 200, func(r *http.Request) (any, error) { return b.Keys() })
-	route("PUT /settings/keys/{name}", 200, body(func(r *http.Request, in struct{ Value string }) (any, error) {
-		return b.SetKey(r.PathValue("name"), in.Value, false)
-	}))
-	route("DELETE /settings/keys/{name}", 200, func(r *http.Request) (any, error) {
-		return b.SetKey(r.PathValue("name"), "", true)
-	})
+
 }
 
 func registerProjects(b *board.Board, route routeFunc) {
@@ -193,11 +160,8 @@ func registerBlueprints(b *board.Board, route routeFunc) {
 		}
 		types := make([]builtin, 0, len(bp.Builtins()))
 		for _, d := range bp.Builtins() {
-			if d.ID == "provider" {
-				d.Members = slices.DeleteFunc(slices.Clone(d.Members), func(m bp.Member) bool { return m.ID == "api" })
-			}
 			t := owners[d.ID]
-			t.TypeDef = d
+			t.TypeDef = d.Visible()
 			types = append(types, t)
 		}
 		return types, nil
@@ -278,14 +242,14 @@ func registerBlueprints(b *board.Board, route routeFunc) {
 	route("GET /blueprints/{blueprintId}/versions", 200, func(r *http.Request) (any, error) { return b.Versions(r.PathValue("blueprintId")) })
 	route("POST /blueprints/{blueprintId}/versions", 201, body(func(r *http.Request, v save) (any, error) {
 		if v.BaseVersion <= 0 {
-			return nil, malformed{errors.New("请提供编辑时的蓝图版本")}
+			return nil, malformed{Err: errors.New("请提供编辑时的蓝图版本")}
 		}
 		return b.SaveBlueprint(r.PathValue("blueprintId"), v.BaseVersion, v.Graph)
 	}))
 	route("GET /blueprints/{blueprintId}/active-steps", 200, func(r *http.Request) (any, error) {
 		version, err := strconv.Atoi(r.URL.Query().Get("version"))
 		if err != nil || version <= 0 {
-			return nil, malformed{errors.New("请提供有效的蓝图版本")}
+			return nil, malformed{Err: errors.New("请提供有效的蓝图版本")}
 		}
 		return b.ActiveSteps(r.PathValue("blueprintId"), version)
 	})
@@ -318,7 +282,7 @@ func registerHistory(b *board.Board, route routeFunc) {
 				if val := q.Get(key); val != "" {
 					t, err := time.Parse(time.RFC3339Nano, val)
 					if err != nil {
-						return nil, malformed{errors.New("时间格式应为 RFC 3339")}
+						return nil, malformed{Err: errors.New("时间格式应为 RFC 3339")}
 					}
 					*dest = t
 				}
@@ -342,7 +306,7 @@ func registerHistory(b *board.Board, route routeFunc) {
 		if q.Has("limit") {
 			limit, err := strconv.Atoi(q.Get("limit"))
 			if err != nil || limit < 1 || limit > 100 {
-				return nil, malformed{errors.New("每页应为 1 到 100 个步骤")}
+				return nil, malformed{Err: errors.New("每页应为 1 到 100 个步骤")}
 			}
 			f.Limit = limit
 		}
@@ -351,11 +315,11 @@ func registerHistory(b *board.Board, route routeFunc) {
 				continue
 			}
 			if f.Cursor != "" {
-				return nil, malformed{errors.New("只能指定一个分页位置")}
+				return nil, malformed{Err: errors.New("只能指定一个分页位置")}
 			}
 			id, err := strconv.ParseInt(q.Get(key), 10, 64)
 			if err != nil || id < 0 || id == 0 && key != "after" {
-				return nil, malformed{errors.New("步骤编号无效")}
+				return nil, malformed{Err: errors.New("步骤编号无效")}
 			}
 			f.Cursor, f.StepID = key, id
 		}
@@ -376,76 +340,4 @@ func registerHistory(b *board.Board, route routeFunc) {
 	})
 	route("GET /requests/{requestId}", 200, func(r *http.Request) (any, error) { return b.Request(r.PathValue("requestId")) })
 	route("POST /requests/{requestId}/answer", 200, body(func(r *http.Request, v board.Answer) (any, error) { return b.Answer(r.PathValue("requestId"), v) }))
-}
-
-func registerAgents(b *board.Board, route routeFunc) {
-	route("GET /profiles", 200, func(r *http.Request) (any, error) { return b.Profiles() })
-	route("POST /profiles", 201, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile("", v) }))
-	route("PUT /profiles/{profileId}", 200, body(func(r *http.Request, v board.Profile) (any, error) { return b.SaveProfile(r.PathValue("profileId"), v) }))
-	route("GET /suppliers", 200, func(r *http.Request) (any, error) {
-		if r.URL.Query().Get("summary") == "true" {
-			return b.SupplierSummaries()
-		}
-		return b.Suppliers()
-	})
-	route("GET /suppliers/{supplierId}", 200, func(r *http.Request) (any, error) {
-		return b.Supplier(r.PathValue("supplierId"))
-	})
-	route("POST /suppliers", 201, body(func(r *http.Request, s board.SupplierConfig) (any, error) {
-		return b.ConfigureSupplier(r.Context(), "", s)
-	}))
-	route("PUT /suppliers/{supplierId}", 200, body(func(r *http.Request, s board.SupplierConfig) (any, error) {
-		return b.ConfigureSupplier(r.Context(), r.PathValue("supplierId"), s)
-	}))
-	route("POST /suppliers/{supplierId}/models/refresh", 200, func(r *http.Request) (any, error) {
-		return b.RefreshSupplierModels(r.Context(), r.PathValue("supplierId"))
-	})
-	route("PUT /suppliers/{supplierId}/models", 200, body(func(r *http.Request, in struct {
-		DefaultModel string
-		Models       []agent.Model
-	}) (any, error) {
-		return b.SaveSupplierModels(r.PathValue("supplierId"), in.DefaultModel, in.Models)
-	}))
-	route("POST /suppliers/{supplierId}/apply", 200, body(func(r *http.Request, targets board.SupplierTargets) (any, error) {
-		return targets, b.ApplySupplier(r.PathValue("supplierId"), targets)
-	}))
-	route("DELETE /suppliers/{supplierId}", 200, func(r *http.Request) (any, error) {
-		id := r.PathValue("supplierId")
-		return bp.Values{"id": id}, b.RemoveSupplier(id)
-	})
-	route("PUT /providers/{providerId}/supplier", 200, body(func(r *http.Request, v struct {
-		SupplierID string `json:"supplierId"`
-	}) (any, error) {
-		return v, b.SetDefaultSupplier(r.PathValue("providerId"), v.SupplierID)
-	}))
-	route("GET /providers", 200, func(r *http.Request) (any, error) { return providerViews(b) })
-	route("PUT /providers/{providerId}/launches", 200, body(func(r *http.Request, set agent.LaunchSet) (any, error) {
-		return b.SaveLaunches(r.PathValue("providerId"), set)
-	}))
-	route("POST /providers/{providerId}/versions", 200, func(r *http.Request) (any, error) {
-		return b.ClientVersions(r.Context(), r.PathValue("providerId"))
-	})
-	route("POST /providers/{providerId}/install", 202, body(func(r *http.Request, v struct{ Action, Version string }) (any, error) {
-		return b.StartInstallation(r.PathValue("providerId"), v.Action, v.Version)
-	}))
-	route("POST /providers/{providerId}/install/cancel", 202, func(r *http.Request) (any, error) {
-		id := r.PathValue("providerId")
-		return bp.Values{"id": id}, b.CancelInstallation(id)
-	})
-	route("GET /extensions", 200, func(r *http.Request) (any, error) { return b.Extensions() })
-	route("POST /extensions", 201, body(func(r *http.Request, v agent.Extension) (any, error) { return b.SaveExtension("", v) }))
-	route("GET /extensions/{extensionId}", 200, func(r *http.Request) (any, error) { return b.Extension(r.PathValue("extensionId")) })
-	route("PUT /extensions/{extensionId}", 200, body(func(r *http.Request, v agent.Extension) (any, error) {
-		return b.SaveExtension(r.PathValue("extensionId"), v)
-	}))
-	route("DELETE /extensions/{extensionId}", 200, func(r *http.Request) (any, error) {
-		id := r.PathValue("extensionId")
-		return bp.Values{"id": id}, b.RemoveExtension(id)
-	})
-	route("PUT /extensions/activation", 200, body(func(r *http.Request, v board.ExtensionSelection) (any, error) {
-		return v, b.SetExtensions(v)
-	}))
-	route("POST /extensions/{extensionId}/tools", 200, body(func(r *http.Request, v struct{ ProjectID string }) (any, error) {
-		return b.Tools(r.Context(), v.ProjectID, r.PathValue("extensionId"))
-	}))
 }

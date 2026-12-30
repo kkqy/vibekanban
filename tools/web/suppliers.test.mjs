@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { state } = await import('../../web/ui.js')
 const { agentSelection, agentModels, supplierOptions } = await import('../../web/fields.js')
-const { clientRoute, routeLabel } = await import('../../web/supplier-forms.js')
-const { modelFields, modelSummary } = await import('../../web/model-options.js')
+const { clientRoute } = await import('../../web/supplier-forms.js')
+const { modelFields, modelSummary, routeLabel } = await import('../../web/model-options.js')
 const { callAgent } = await import('../../web/blueprint/config.js')
 
 test('原生优先，转接方向由客户端指向供应商主要协议', () => {

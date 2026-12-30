@@ -36,6 +36,8 @@ for (const path of [
   '/clients.js',
   '/settings.js',
   '/modules.js',
+  '/modules/agent.js',
+  '/modules/agent-forms.js',
   '/maintenance.js',
   '/monitor.js',
   '/manage-forms.js',
@@ -47,6 +49,9 @@ for (const path of [
   assert.ok((await response.text()).length > 0)
 }
 
+const pages = await api('modules/pages')
+assert.ok(pages.some(p => p.moduleId === 'agent' && p.path === 'agents'))
+assert.ok(pages.some(p => p.moduleId === 'agent' && p.path === 'suppliers'))
 const settings = await api('settings')
 assert.ok(settings.concurrency >= 1 && settings.projectsDir && settings.importDir)
 assert.ok((await api('settings/keys')).every((key) => key.name && !('value' in key)))

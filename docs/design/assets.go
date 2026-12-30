@@ -6,9 +6,6 @@ import "embed"
 //go:embed schema.sql
 var BaseSchema string
 
-//go:embed sessions.sql
-var SessionSchema string
-
 //go:embed automation.sql
 var AutomationSchema string
 

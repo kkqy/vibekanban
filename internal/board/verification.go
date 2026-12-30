@@ -7,6 +7,7 @@ import (
 
 	"github.com/kkqy/vibekanban/docs/design"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 type VerificationTemplate struct {
@@ -29,7 +30,7 @@ func (b *Board) CreateVerification(pid string, v VerificationTemplate) (Blueprin
 		return Blueprint{}, errors.New("修复次数不能为负数")
 	}
 	if v.ReviewerID != "" {
-		if _, err := profile(b.db, v.ReviewerID); err != nil {
+		if _, err := service.LoadProfile(b.db, v.ReviewerID); err != nil {
 			return Blueprint{}, err
 		}
 	}

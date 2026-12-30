@@ -111,10 +111,32 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /modules/pages:
+    get:
+      summary: 读取已启用模块的管理页面
+      operationId: listModulePages
+      responses:
+        "200":
+          description: 用于全局导航和页面加载，停用的模块仍保留在模块管理列表中。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - {$ref: "#/components/schemas/ModulePage"}
+                    - type: object
+                      required: [moduleId]
+                      properties:
+                        moduleId: {type: string}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /modules/{moduleId}:
     put:
       summary: 更新所有项目共用的模块开关和设置
       operationId: saveModule
+      description: 停用时暂停相关蓝图的新触发和新执行重试。已有执行继续。该模块的管理接口仍可读取，写入返回 409 和 module_disabled。
       parameters:
         - {name: moduleId, in: path, required: true, schema: {type: string}}
       requestBody:
@@ -2489,9 +2511,16 @@ components:
             properties:
               value: {type: string}
               label: {type: string}
+    ModulePage:
+      type: object
+      required: [path, name, icon]
+      properties:
+        path: {type: string, description: 页面路由名，例如 agents。}
+        name: {type: string}
+        icon: {type: string}
     ModuleView:
       type: object
-      required: [id, name, description, version, icon, enabled, problem, settings, fields, nodes, types, blueprints]
+      required: [id, name, description, version, icon, enabled, problem, settings, fields, nodes, types, blueprints, pages]
       properties:
         id: {type: string}
         name: {type: string}
@@ -2501,6 +2530,7 @@ components:
         enabled: {type: boolean}
         problem: {type: string, description: 可用时为空字符串，停用或缺少依赖时说明原因。}
         settings: {type: object, additionalProperties: {type: string}}
+        pages: {type: array, items: {$ref: "#/components/schemas/ModulePage"}}
         fields: {type: array, items: {$ref: "#/components/schemas/ModuleOption"}}
         types: {type: array, items: {$ref: "#/components/schemas/TypeDef"}}
         nodes:
@@ -2805,6 +2835,7 @@ components:
       properties:
         moduleId: {type: string}
         icon: {type: string}
+        editor: {type: string, description: 自定义编辑器标识，省略时使用通用表单。}
         configFields: {type: array, items: {$ref: "#/components/schemas/ModuleOption"}}
         problem: {type: string, description: 节点目录中的模块不可用原因。}
         kind: {"type": "string"}

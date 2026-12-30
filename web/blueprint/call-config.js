@@ -1,4 +1,4 @@
-import { state as S, esc, jsonPanel, uid, byID, option, area, select, button, post, actionLink } from '../ui.js'
+import { state as S, moduleEnabled, esc, jsonPanel, uid, byID, option, area, select, button, post, actionLink } from '../ui.js'
 import { fieldsEditor, wiredOnly } from '../fields.js'
 import { properties } from './document.js'
 import { list, typed } from './options.js'
@@ -192,6 +192,7 @@ export function toolEditor(el, c) {
       fetch.disabled = true
       msg.textContent = ''
       try {
+        if (!moduleEnabled('agent')) throw Error('Agent 模块已停用')
         if (!service.value) throw Error('请选择 MCP 服务')
         tools = await post('extensions/' + encodeURIComponent(service.value) + '/tools', {
           projectId: S.project.id,

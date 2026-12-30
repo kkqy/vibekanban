@@ -19,7 +19,7 @@ export function nodeConfig({ kind, config }) {
     el.read = () => Object.fromEntries(fields.map((s) => [s.name, s.value]))
   }
   const definition = nodeDefinition(kind)
-  if (definition?.moduleId) {
+  if (definition?.moduleId && !definition.editor) {
     readFields(moduleFields(definition.configFields || [], c))
     return el
   }
@@ -43,7 +43,7 @@ export function nodeConfig({ kind, config }) {
     readFields(choice('type', kind.startsWith('compare.') ? '比较值类型' : '数值类型'))
     return el
   }
-  switch (kind) {
+  switch (definition?.editor || kind) {
     case 'call.return':
       readFields(select('operationId', '返回结果的操作',
         S.catalog.operations.map(o => option(o.id, targetNames[o.target] + '操作 · ' + o.name, c.operationId)).join(''),
@@ -58,7 +58,10 @@ export function nodeConfig({ kind, config }) {
       templateEditor(el, kind, c)
       break
     case 'mcp.call':
-      toolEditor(el, c)
+      if (definition?.problem) {
+        el.textContent = definition.problem + '，现有工具签名将保留。'
+        el.read = () => c
+      } else toolEditor(el, c)
       break
     case 'agent.profile':
       readFields(select('profileId', '代理配置', list(S.profiles, c.profileId), 'required'))

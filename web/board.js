@@ -2,6 +2,7 @@ import { icon } from './icons.js'
 import { viewKey } from './appearance.js'
 import {
   state as S,
+  moduleEnabled,
   $,
   $$,
   esc,
@@ -24,13 +25,14 @@ import {
 } from './ui.js'
 
 export function onboarding() {
+  const agents = moduleEnabled('agent')
   return `<section class="welcome">
  <div><h2>从一个项目开始</h2>
- <p>新建空白项目、打开已有目录，或克隆 Git 仓库。写下需求后，蓝图会安排代理执行。</p>
+ <p>新建空白项目、打开已有目录，或克隆 Git 仓库。写下需求后，用蓝图自动处理任务。</p>
  <div class="actions">${button('project-new', '新建项目', 'plus', 'btn primary')}
- ${actionLink('agents', '配置代理', 'robot', 'link')}</div></div>
+ ${agents ? actionLink('agents', '配置代理', 'robot', 'link') : ''}</div></div>
  <img src="/welcome.svg" width="590" height="212" alt=""></section>
- <div class="work-lanes intro">${stages.map((s, i) => lane(s, [], ['添加需求，或从项目盘点导入', '跟踪进度，回答代理的问题', '检查成果，归档已完成的任务'][i])).join('')}</div>`
+ <div class="work-lanes intro">${stages.map((s, i) => lane(s, [], [agents ? '添加需求，或从项目盘点导入' : '添加需求', '跟踪进度，处理待办', '检查成果，归档已完成的任务'][i])).join('')}</div>`
 }
 function trigger(op, taskId, short = false, documentId = '') {
   return button(
@@ -89,7 +91,7 @@ export function renderBoard() {
     <label class="search">${icon('search', 16)}<input type="search" id="search" autocomplete="off" aria-label="搜索任务" placeholder="搜索标题、内容或编号"><kbd>/</kbd></label>
   </div>
   <div class="work-notes row wrap">${S.blueprints.some((h) => h.enabled && !h.problem) ? '' : actionLink('blueprints', '暂无蓝图接收事件，管理蓝图')}
-    ${!S.project.defaultProfileId ? button('project-edit', '设置默认代理') : profile?.value.provider === 'api' ? actionLink('agents', '默认代理已停用，更换代理') : ''}</div>
+    ${!moduleEnabled('agent') ? '' : !S.project.defaultProfileId ? button('project-edit', '设置默认代理') : profile?.value.provider === 'api' ? actionLink('agents', '默认代理已停用，更换代理') : ''}</div>
   <section id="tasks" aria-label="项目任务"></section>`
   // 后台刷新仅更新卡片时保留搜索框和输入焦点。
   if (!$('#tasks') || lastBoard !== html) $('#main').innerHTML = lastBoard = html

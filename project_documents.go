@@ -31,7 +31,7 @@ func registerDocuments(mux *http.ServeMux, b *board.Board, route routeFunc) {
 		if q.Has("taskId") {
 			id, err := strconv.ParseInt(q.Get("taskId"), 10, 64)
 			if err != nil || id <= 0 {
-				return nil, malformed{errors.New("任务编号应为正整数")}
+				return nil, malformed{Err: errors.New("任务编号应为正整数")}
 			}
 			f.TaskID = id
 		}
@@ -53,7 +53,7 @@ func registerDocuments(mux *http.ServeMux, b *board.Board, route routeFunc) {
 	route("GET /projects/{projectId}/documents/{id}/versions/{version}", 200, func(r *http.Request) (any, error) {
 		version, err := strconv.ParseInt(r.PathValue("version"), 10, 64)
 		if err != nil || version < 1 {
-			return nil, malformed{errors.New("文档版本应为正整数")}
+			return nil, malformed{Err: errors.New("文档版本应为正整数")}
 		}
 		return b.DocumentVersion(r.PathValue("projectId"), r.PathValue("id"), version)
 	})

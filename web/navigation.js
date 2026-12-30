@@ -1,12 +1,14 @@
 import { icon } from './icons.js'
-import { $, state as S, esc, iconButton, button, actionLink, showModal } from './ui.js'
+import { moduleRoute } from './modules.js'
+import { $, state as S, moduleEnabled, esc, iconButton, button, actionLink, showModal } from './ui.js'
 
 const features = [
   ['board','任务看板','board'], ['documents','项目文档','file'], ['files','项目文件','folder'], ['blueprints','蓝图','network'],
   ['requests','待处理','inbox'], ['history','执行记录','history'],
 ]
-const system = [['agents','代理中心','robot'], ['suppliers','供应商','layers'], ['settings','系统设置','settings']]
-const names = Object.fromEntries([...features, ...system, ['projects','全部项目','grid']].map(([key, name, glyph]) => [key, { name, glyph }]))
+function systemLinks() {
+  return [...S.modulePages.map(p => [p.path, p.name, p.icon]), ['settings','系统设置','settings']]
+}
 const recent = new Map()
 let lastNavigation
 
@@ -21,10 +23,11 @@ function projectButton(project) {
 }
 
 export function navigation(online) {
+  const system = systemLinks()
   const active = ({
-    extensions:'agents', task:'board', blueprint:'blueprints', operations:'blueprints', types:'blueprints',
+    task:'board', blueprint:'blueprints', operations:'blueprints', types:'blueprints',
     run:'history', event:'history', monitor:'history', calls:'history', artifacts:'history',
-  })[S.page] || S.page
+  })[S.page] || moduleRoute(S.page)
   const style = S.style
   const folded = style === 'a' && localStorage.getItem('vk-sidebar-compact') === 'true'
   const panel = $('#app-navigation')
@@ -34,20 +37,21 @@ export function navigation(online) {
   const list = S.projects.slice(0,3)
   if (S.project && !list.some(p => p.id === S.project.id)) list[2] = S.project
   const visible = list.filter(p => style !== 'c' || p.id !== S.project.id)
-  const signature = JSON.stringify([style, theme, folded, active, S.project?.id, S.project?.path,
+  const signature = JSON.stringify([style, theme, system, folded, active, S.project?.id, S.project?.path,
     list.map(p => [p.id,p.name]), pending, online, S.session?.username, S.session?.local,
     S.data.activeAgents, S.data.concurrency])
   if (lastNavigation === signature) return
   lastNavigation = signature
-  const current = names[active] || names.board
+  const names = Object.fromEntries([...features, ...system, ['projects','全部项目','grid']].map(([key, name, glyph]) => [key, { name, glyph }]))
+  const current = names[active] || { name: '模块不可用' }
   document.title = [current.name, S.project?.name, 'VibeKanban'].filter(Boolean).join(' — ')
   $('#app-shell').classList.toggle('compact-sidebar', folded)
   const brand = '<a class="brand" href="#board" aria-label="VibeKanban 任务看板"><img src="/logo.svg" alt="" width="29" height="29"><b>VibeKanban</b></a>'
   const link = ([key, name, glyph]) => {
     const text = style === 'b' ? ({board:'看板',documents:'文档',files:'文件',history:'记录',agents:'代理'})[key] || name : name
     const count = key === 'requests' && pending ? `<b class="pending-count">${pending}</b>` : ''
-    return `<a class="nav-item" href="#${key}" aria-label="${name}" title="${name}" ${key === active ? 'aria-current="page"' : ''}>
-      ${icon(glyph)}<span>${text}</span>${count}</a>`
+    return `<a class="nav-item" href="#${esc(key)}" aria-label="${esc(name)}" title="${esc(name)}" ${key === active ? 'aria-current="page"' : ''}>
+      ${icon(glyph)}<span>${esc(text)}</span>${count}</a>`
   }
   const edit = `<button class="nav-item" data-do="project-edit" aria-label="项目设置" title="项目设置">${icon('settings')}<span>项目设置</span></button>`
   const functions = S.project ? `<nav class="project-links" aria-label="${esc(S.project.name)}的功能">${features.map(link).join('')}${edit}</nav>` : ''
@@ -55,7 +59,7 @@ export function navigation(online) {
   const global = `<nav class="system-links" aria-label="全局管理">${system.map(link).join('')}${help}</nav>`
   const statusControl = `<button class="nav-capacity" id="connection" data-do="system" title="${status}，查看运行状态" aria-label="${status}，查看运行状态">
     <span class="status-dot${online ? ' online' : ''}"></span>${icon('activity',16)}
-    <span>代理</span><b>${S.data.activeAgents ?? 0} / ${S.data.concurrency ?? 0}</b></button>`
+    ${moduleEnabled('agent') || S.data.activeAgents ? `<span>代理</span><b>${S.data.activeAgents ?? 0} / ${S.data.concurrency ?? 0}</b>` : '<span>运行状态</span>'}</button>`
   const utils = `<div class="nav-utils">${statusControl}${iconButton('keys','键盘快捷键','keyboard')}
     ${iconButton('theme',theme === 'dark' ? '切换到浅色' : '切换到深色',theme === 'dark' ? 'sun' : 'moon','id="theme"')}
     ${S.session && !S.session.local ? iconButton('logout','退出登录（' + S.session.username + '）','logout','id="logout"') : ''}</div>`
@@ -74,7 +78,7 @@ export function navigation(online) {
   } else if (style === 'b') {
     const key = S.project?.id
     const currentTab = names[active] ? active : 'board'
-    const tabs = [...(recent.get(key) || []).filter(id => id !== currentTab),currentTab].slice(-5)
+    const tabs = [...(recent.get(key) || []).filter(id => id !== currentTab && names[id]),currentTab].slice(-5)
     recent.set(key,tabs)
     panel.innerHTML = `<header class="project-strip">${brand}${projectTabs}
       <button type="button" class="quick-open" data-do="go-to">${icon('search',15)}查找功能<kbd>G</kbd></button>${utils}</header>
@@ -121,7 +125,7 @@ export function updateProjectRequests(main) {
 
 export function findFeature() {
   const items = [...(S.project ? [...features, ['calls','调用记录','bolt'], ['artifacts','产物','download']] : []),
-    ['projects','全部项目','grid'], ...system, ['settings/modules','模块管理','blocks'],
+    ['projects','全部项目','grid'], ...systemLinks(), ['settings/modules','模块管理','blocks'],
     ['settings/apps','外部应用','globe'], ['monitor','运行监控','activity']]
   showModal('查找功能', `<div class="modal-body feature-finder">
     <input type="search" placeholder="输入功能名称" aria-label="查找功能" autofocus>

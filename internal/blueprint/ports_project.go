@@ -143,19 +143,6 @@ func (p *portBuilder) board() {
 			output = "删除前任务"
 		}
 		p.output("task", output, "task")
-	case "task.session.get", "task.session.set", "task.session.remove":
-		if n.Kind != "task.session.get" {
-			p.standardAction()
-		}
-		p.input("task", "目标任务", "task").Required = true
-		p.input("name", "会话名称", "text").Required = true
-		switch n.Kind {
-		case "task.session.get":
-			p.output("value", "会话", "session")
-		case "task.session.set":
-			p.input("session", "会话", "session").Required = true
-			p.output("session", "会话", "session")
-		}
 	case "task.history", "task.results":
 		p.input("task", "目标任务", "task").Required = true
 		if n.Kind == "task.history" {

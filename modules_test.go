@@ -1,7 +1,9 @@
 package main
 
 import (
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
@@ -33,5 +35,50 @@ func TestModuleCatalogByInstance(t *testing.T) {
 		return d["id"] == "git.commit" && d["moduleId"] == "git" && d["moduleName"] == "Git"
 	}) {
 		t.Fatal("停用模块不应导致类型丢失")
+	}
+}
+
+func TestAgentModulePagesAndRoutes(t *testing.T) {
+	c := newAPIClient(t)
+	pages := func() []board.ModulePage { return request[[]board.ModulePage](c, "GET", "modules/pages", nil, 200) }
+	toggle := func(enabled bool) board.ModuleView {
+		return request[board.ModuleView](c, "PUT", "modules/agent", bp.Values{"enabled": enabled}, 200)
+	}
+	before := request[bp.Values](c, "POST", "profiles", bp.Values{"name": "保留配置", "value": bp.Values{"provider": "codex", "model": "", "instructions": "", "skillIds": []string{}, "mcpIds": []string{}}}, 201)
+	m := toggle(false)
+	if len(m.Pages) != 2 || len(m.Nodes) != 9 || slices.ContainsFunc(pages(), func(p board.ModulePage) bool { return p.ModuleID == "agent" }) {
+		t.Fatal("停用后应保留模块目录、隐藏管理入口", m)
+	}
+	for _, p := range []string{"profiles", "suppliers", "providers/codex/install", "extensions/mock/tools"} {
+		if got := request[bp.Values](c, "POST", p, bp.Values{}, 409); got["code"] != "module_disabled" {
+			t.Fatal(p, got)
+		}
+	}
+	for _, p := range []string{"import", "mcp/test"} {
+		r := httptest.NewRequest("POST", "http://localhost/api/"+p, nil)
+		r.RemoteAddr = "127.0.0.1:10001"
+		w := httptest.NewRecorder()
+		c.ServeHTTP(w, r)
+		if w.Code != 409 {
+			t.Fatalf("旧接口 %s 未检查模块开关 %d", p, w.Code)
+		}
+	}
+	project := c.project("无代理项目")
+	pr := request[board.Project](c, "GET", strings.TrimSuffix(project, "/"), nil, 200)
+	if pr.DefaultProfileID != "" {
+		t.Fatal("停用期间不应自动创建默认配置")
+	}
+	for _, h := range request[[]board.Blueprint](c, "GET", project+"blueprints", nil, 200) {
+		if h.Problem == "" {
+			t.Fatal("代理模板应暂停接收事件", h)
+		}
+	}
+	toggle(true)
+	if !slices.ContainsFunc(pages(), func(p board.ModulePage) bool { return p.ModuleID == "agent" && p.Path == "agents" }) {
+		t.Fatal("未恢复代理中心")
+	}
+	profiles := request[[]bp.Values](c, "GET", "profiles", nil, 200)
+	if len(profiles) != 1 || profiles[0]["id"] != before["id"] {
+		t.Fatal("重新启用后应保留原配置", profiles)
 	}
 }

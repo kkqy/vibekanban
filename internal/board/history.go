@@ -9,6 +9,7 @@ import (
 	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 type Card struct {
@@ -98,16 +99,7 @@ func (b *Board) TaskDetail(id int64, summary bool) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := collect(b.db, `SELECT t.name,s.id,json_extract(s.binding_json,'$.agent.provider'),s.updated_at,coalesce(json_extract(s.binding_json,'$.directoryChanged'),0)
-		FROM task_sessions t JOIN sessions s ON t.session_id=s.id WHERE t.task_id=? ORDER BY t.name`, func(row scanner) (object, error) {
-		var name, ref, provider string
-		var ts int64
-		var changed bool
-		if err := row.Scan(&name, &ref, &provider, &ts, &changed); err != nil {
-			return nil, err
-		}
-		return object{"name": name, "id": ref, "provider": provider, "updatedAt": stamp(ts), "directoryChanged": changed}, nil
-	}, id)
+	sessions, err := service.TaskSessions(b.db, id)
 	if err != nil {
 		return nil, err
 	}

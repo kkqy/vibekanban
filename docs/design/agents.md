@@ -2,18 +2,26 @@
 
 [设计总览](../design.md) · [图定义](graph.md) · [重启恢复](runtime.md#重启恢复) · [现有导入来源](../configuration.md#扩展)
 
+## 模块职责
+
+在「系统设置 → 模块管理」启停 Agent 模块。停用后，生效版使用 Agent 模块的蓝图暂停接收新事件。已开始的执行和其他蓝图可以继续运行。恢复后可沿用原有代理配置和会话。
+
+- [模块定义](../../internal/modules/agents/nodes.go)提供「代理和工具」和「任务管理」中的九个节点、代理类型、客户端枚举、管理页面及[节点帮助](../../internal/modules/agents/help.json)。会话沿用只传标识的运行时引用。节点标识和已有引脚保持不变。
+- [代理服务](../../internal/modules/agents/service/service.go)管理配置、供应商、客户端、MCP 服务和技能。它通过[管理接口](../../internal/modules/agents/service/routes.go)提供读写操作，复用看板的数据库、提交和通知机制。
+- [看板调度器](../../internal/board/scheduler.go)决定何时运行步骤，[名额策略](../../internal/modules/agents/runner_slots.go)检查全局和项目并发上限，同一会话按顺序续接。[看板](../../internal/board/external.go)记录调用阶段和进度，停止时取消执行上下文。代理模块负责准备和调用客户端、校验回复、绑定会话。
+
 ## 供应商、客户端与代理配置
 
 看板负责选择外部客户端、准备本次输入、调度进程并记录执行结果。配置时可以查询模型目录。登录、推理请求、工具使用、上下文保留和压缩由客户端负责。
 
 - [供应商](../../internal/agent/supplier.go)保存统一地址、协议、密钥引用、默认模型、客户端例外和模型目录。`clients` 根据协议和例外生成，按客户端 ID 返回 `protocol, baseUrl, models, auth, modelOptions`。未保存统一地址的旧记录继续按原 `clients` 读取。`provider` 表示启动哪个客户端，`supplierId` 表示访问哪家服务。
 - [启动方案](../../internal/agent/launch.go)用 `id, name, executable, config, model, modelOptions` 描述一种启动方式。程序路径留空时优先使用看板安装的版本，找不到时按 `PATH` 查找。原生配置仅保存名称或路径，当前选择由客户端各自的 `activeId` 表示，空值恢复默认。
-- [方案存取](../../internal/board/launches.go)按客户端保存完整列表。`PUT /api/v1/providers/{providerId}/launches` 一次提交列表和当前选择。所有项目共享，代理配置可以固定使用其中一种。已开始的进程保留原参数。检测只检查程序是否可执行、配置路径是否存在且类型匹配。配置名称、登录、模型和工具可用性由客户端实际执行时确认。
-- [代理配置](../../internal/board/projects.go)维护用于工作的命名配置。保存新的配置及切换项目默认时只接受外部代理。旧配置保留 ID 和历史，替换其中的代理类型后原引用继续生效。旧固定值要由用户明确更换，执行时不会自动转给其他客户端。
+- [方案存取](../../internal/modules/agents/service/launches.go)按客户端保存完整列表。`PUT /api/v1/providers/{providerId}/launches` 一次提交列表和当前选择。所有项目共享，代理配置可以固定使用其中一种。已开始的进程保留原参数。检测只检查程序是否可执行、配置路径是否存在且类型匹配。配置名称、登录、模型和工具可用性由客户端实际执行时确认。
+- [代理配置](../../internal/modules/agents/service/profiles.go)维护用于工作的命名配置。保存新的配置及切换项目默认时只接受外部代理。旧配置保留 ID 和历史，替换其中的代理类型后原引用继续生效。旧固定值要由用户明确更换，执行时不会自动转给其他客户端。
 
 ### 模型发现与应用
 
-[保存供应商](../../internal/board/suppliers.go)时先验证名称、地址、协议和已有引用。可用 `apiKey` 写入独立密钥文件，未指定引用名时自动生成。保存后按记录 ID 重新读取供应商和密钥，再发起 [GET 模型目录](../../internal/agent/discovery.go)。查询期间不占用数据库事务。密钥缺失时返回 `missingKey`，获取失败时随保存结果返回 `refreshError`。手动刷新只接受路径中的 ID，失败时保留原目录。切换统一地址会清空旧地址的自动目录。
+[保存供应商](../../internal/modules/agents/service/suppliers.go)时先验证名称、地址、协议和已有引用。可用 `apiKey` 写入独立密钥文件，未指定引用名时自动生成。保存后按记录 ID 重新读取供应商和密钥，再发起 [GET 模型目录](../../internal/agent/discovery.go)。查询期间不占用数据库事务。密钥缺失时返回 `missingKey`，获取失败时随保存结果返回 `refreshError`。手动刷新只接受路径中的 ID，失败时保留原目录。切换统一地址会清空旧地址的自动目录。
 
 普通页面用 `GET /api/v1/suppliers?summary=true` 读取摘要。摘要省略顶层的手工模型 `models` 和有效目录 `catalog`，保留各客户端的实际协议、地址和默认模型。服务端在查询时剔除模型参数，只有按协议自动选择默认模型时才另读模型标识，按发现目录、手工配置的顺序复用客户端选择规则。旧版记录保留原有 `clients`。
 
@@ -85,7 +93,7 @@
 
 ## 执行接口和调用记录
 
-[运行引擎](../../internal/board/external.go)负责准备请求和校验具名输出。[Runner](../../internal/board/store.go) 接收 [agent.Request](../../internal/agent/agent.go)，根据 [命令行适配器](../../internal/agent/cli.go) 启动进程。命令异常退出时同时保留可得的标准输出与错误信息。
+[代理调用](../../internal/modules/agents/service/runner.go)负责准备请求和校验具名输出。[Runner](../../internal/modules/agents/service/service.go) 接收 [agent.Request](../../internal/agent/agent.go)，根据 [命令行适配器](../../internal/agent/cli.go) 启动进程。命令异常退出时同时保留可得的标准输出与错误信息。
 
 | 边界 | 输入 | 返回和副作用 |
 | --- | --- | --- |
@@ -104,11 +112,11 @@
 
 ### 客户端安装与密钥
 
-[安装任务](../../internal/board/install.go)只由用户在客户端页面发起。每个客户端最多有一项待完成的操作，所有客户端共用一个安装名额，不占代理并发名额。任务状态及最近 80 行日志保留在内存，经事件流通知页面更新。进程退出会取消安装，重启和保存设置都不会发起安装。
+[安装任务](../../internal/modules/agents/service/install.go)只由用户在客户端页面发起。每个客户端最多有一项待完成的操作，所有客户端共用一个安装名额，不占代理并发名额。任务状态及最近 80 行日志保留在内存，经事件流通知页面更新。进程退出会取消安装，重启和保存设置都不会发起安装。
 
 [安装器](../../internal/agent/install.go)按固定包名和正式版本号执行 npm。优先复用已准备好的独立环境或系统环境。[运行环境](../../internal/agent/node.go)按平台选择官方包，校验后仅解压 Node.js 和 npm。安装在独立目录完成，检查入口及版本命令后再将目录切换为 `cli/<客户端>`。卸载保留系统程序和共享运行环境。
 
-[运行设置](../../internal/board/settings.go)在数据目录下保存 `settings.json` 和独立的 `credentials.json`。配置写入成功后替换内存快照，调度器重新检查队列。密钥按本次调用解析，客户端原生密钥仅传给对应客户端，供应商和 MCP 按名称引用。后台值不写入看板进程环境、代理配置或会话绑定。
+[运行设置](../../internal/board/settings.go)在数据目录下保存 `settings.json`。[密钥管理](../../internal/modules/agents/service/keys.go)将密钥单独写入 `credentials.json`。配置写入成功后替换内存快照，调度器重新检查队列。密钥按本次调用解析，客户端原生密钥仅传给对应客户端，供应商和 MCP 按名称引用。后台值不写入看板进程环境、代理配置或会话绑定。
 
 ### 客户端原生配置
 
@@ -134,7 +142,7 @@
 
 `config.args` 使用带类型的具名输入，`template` 是文本段和引用段的有序数组。`{"input":"card","path":["title"]}` 只插入标题，`{"input":"card"}` 插入完整任务。文本原样插入，数字、逻辑、结构体和数组用 JSON 表达。缺省可选字段用空片段表示，输入记录仍保留未提供语义。每轮按需加入输出约束。代理指令、技能正文和 MCP 说明仅在首轮写入提示词，MCP 服务配置每轮提供。其余任务、变量、历史和未引用字段不自动拼入。
 
-[会话绑定](../../internal/board/sessions.go)将蓝图引用映射到原生会话。首轮客户端正常返回会话标识时，`agent.call` 输出 `session`。自定义启动脚本可直接返回符合下方格式的结果，无会话标识时仅支持单次调用。续接成功时 `session.continue` 传出同一个引用。缺少会话、客户端拒绝恢复或返回不同标识时走失败分支。
+[会话绑定](../../internal/modules/agents/service/sessions.go)将蓝图引用映射到原生会话。首轮客户端正常返回会话标识时，`agent.call` 输出 `session`。自定义启动脚本可直接返回符合下方格式的结果，无会话标识时仅支持单次调用。续接成功时 `session.continue` 传出同一个引用。缺少会话、客户端拒绝恢复或返回不同标识时走失败分支。
 
 | 客户端 | [回复解析](../../internal/agent/reply.go) | 续接命令参数 |
 | --- | --- | --- |
@@ -149,7 +157,7 @@
 
 ## 无人值守回复与具名输出
 
-[蓝图引擎](../../internal/blueprint/agent.go)为「调用 Agent」和「继续会话」生成相同的执行约定。每轮在任务、技能和 MCP 说明之后追加指令，要求代理根据项目现状自主选择方案、验证成果并给出结论。代理无法独立解决的问题以受阻或失败结束。只有显式交互节点和断点创建待处理请求。
+[代理回复协议](../../internal/modules/agents/service/reply.go)为「调用 Agent」和「继续会话」生成相同的执行约定。每轮在任务、技能和 MCP 说明之后追加指令，要求代理根据项目现状自主选择方案、验证成果并给出结论。代理无法独立解决的问题以受阻或失败结束。只有显式交互节点和断点创建待处理请求。
 
 四种客户端都按下列格式提供最终回复。例如，开发代理完成了一次评估并给出业务结论。
 
@@ -172,7 +180,7 @@
 
 Codex 新建和续接都使用 [`--output-schema`](https://learn.chatgpt.com/docs/non-interactive-mode) 传入根据业务类型生成的 JSON Schema，`--json` 用于读取事件。协议转接或供应商可能无法保留原生约束，因此所有客户端都使用同一套回复校验。生成问卷等任务可以正常返回问句，校验不根据标点猜测是否需要交互。
 
-遇到非结构化提问、缺失状态、格式错误或业务字段校验失败时，[看板](../../internal/board/external.go)向同一原生会话说明错误，要求沿用现有进度，最多修正两次。三轮共用一个步骤、一次并发名额和一个截止时间。无会话、修正耗尽、明确受阻或失败、程序出错和超时都直接走失败出口。若自动修正调用报错，失败出口仍可读取上一轮已确认的会话引用。用户停止或服务中断仍遵循[执行状态规则](runtime.md#执行状态与停止)。
+遇到非结构化提问、缺失状态、格式错误或业务字段校验失败时，[代理调用](../../internal/modules/agents/service/runner.go)向同一原生会话说明错误，要求沿用现有进度，最多修正两次。三轮共用一个步骤、一次并发名额和一个截止时间。无会话、修正耗尽、明确受阻或失败、程序出错和超时都直接走失败出口。若自动修正调用报错，失败出口仍可读取上一轮已确认的会话引用。用户停止或服务中断仍遵循[执行状态规则](runtime.md#执行状态与停止)。
 
 例如「后续工作」第二项没有标题时，`error_json` 提供可定位路径，原始回复留在 `outputs_json.raw`。
 
@@ -190,7 +198,7 @@ Codex 新建和续接都使用 [`--output-schema`](https://learn.chatgpt.com/doc
 ## 扩展和独立工具
 
 - 复用 [import.go](../../internal/agent/import.go) 和 `POST /api/import`。扫描本机、上传或粘贴先预览 `items, problems`，勾选后用 `source + 换行 + id` 作为 `selected` 项提交原请求。导入覆盖统一列表的相应条目，保留已启用的客户端并更新来源，不修改原代理配置。技能保存正文和可用资源目录。只有正文时按实际可用内容呈现。
-- [扩展管理](../../internal/board/extensions.go)允许新建、编辑、移除、按客户端单项或批量启停。列表只返回摘要。编辑详情用 `••••••` 替代 MCP 环境变量和请求头的明文值，沿用占位符时按原键取回旧值。技能编辑和导出保留名称、说明和正文。
+- [扩展管理](../../internal/modules/agents/service/extensions.go)允许新建、编辑、移除、按客户端单项或批量启停。列表只返回摘要。编辑详情用 `••••••` 替代 MCP 环境变量和请求头的明文值，沿用占位符时按原键取回旧值。技能编辑和导出保留名称、说明和正文。
 - 选择 MCP 或技能时，按 ID 从库解析，保留 [agent.go](../../internal/agent/agent.go) 的技能正文与资源路径注入。`[]` 表示应用本次不附加该类扩展，客户端自行读取的原生配置另行说明。库条目已移除时指出缺失项。
 - 独立 `mcp.call` 的 `config` 保存 `serverId, tool, inputSchema, outputSchema`，输出声明可缺省。可通过 `inputTypes` 按参数名绑定项目类型，通过 `outputType` 指定结果类型。编辑时读取服务工具目录，按参数属性生成引脚，用 `inputSchema.required` 标记运行时必填项，默认值仍按引脚规则设置。字符串、数值、逻辑、同型数组按对应类型映射，枚举与固定对象绑定明确的类型定义。无法表达的参数用标注为 JSON 的文本输入，调用前解析。工具必填项取参后仍缺少时，指明字段并走失败出口。
 - 调用复用 [mcp.go](../../internal/agent/mcp.go) 的连接逻辑，按实际参数调用一次。可映射的结果在 `value` 输出对应类型，否则 `value:text` 为 JSON 文本，`raw` 保留原始结果。工具报告失败走失败出口。独立调用没有 Agent 步骤，不消耗 Agent 并发额度，重启按外部调用处理。

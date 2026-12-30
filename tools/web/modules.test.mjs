@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { state, blankGraph } = await import('../../web/ui.js')
 const { icon } = await import('../../web/icons.js')
-const { renderModules, moduleActions } = await import('../../web/modules.js')
+const { navigation } = await import('../../web/navigation.js')
+const { renderModules, moduleActions, moduleViews, moduleRoute } = await import('../../web/modules.js')
 const { catalogPage } = await import('../../web/catalog.js')
 const { palette, paletteGroups } = await import('../../web/blueprint/palette.js')
 const { visibleGraph } = await import('../../web/blueprint/document.js')
@@ -104,4 +105,59 @@ test('设置中可定位跨项目依赖，停用时保留当前模块配置', as
   })
   await moduleActions['module-toggle']({ id: m.id })
   assert.deepEqual(sent, ['/api/v1/modules/report', 'PUT', { enabled: false, settings: m.settings }])
+})
+
+test('代理模块启停同步更新导航、最近访问和管理入口，旧扩展页仍加载代理模块', async t => {
+  const panel = {}
+  const shell = { classList: { toggle() {} } }
+  globalThis.document = {
+    documentElement: { dataset: { theme: 'light' } },
+    querySelector: key => key === '#app-navigation' ? panel : shell,
+  }
+  t.after(() => delete globalThis.document)
+  const pages = [
+    { moduleId: 'agent', path: 'agents', name: '代理中心', icon: 'robot' },
+    { moduleId: 'agent', path: 'suppliers', name: '供应商', icon: 'layers' },
+  ]
+  const host = {}
+  const agent = { id: 'agent', name: 'Agent', pages, nodes: [], fields: [], types: [], blueprints: [] }
+  Object.assign(state, { style: 'b', page: 'extensions', project: null, modulePages: pages })
+  navigation(true)
+  assert.match(panel.innerHTML, /href="#agents"[^>]*aria-current="page"/)
+  assert.match(panel.innerHTML, /href="#suppliers"/)
+  const view = await moduleViews.get(moduleRoute(state.page))()
+  assert.equal(typeof view.actions['extension-new'], 'function')
+  assert.equal(view, await moduleViews.get('suppliers')())
+  renderModules(host, [{ ...agent, enabled: true }])
+  assert.match(host.innerHTML, /href="#agents".*href="#suppliers"/s)
+
+  state.modulePages = []
+  navigation(true)
+  renderModules(host, [{ ...agent, enabled: false }])
+  assert.doesNotMatch(panel.innerHTML + host.innerHTML, /href="#(?:agents|suppliers)"/)
+  assert.match(panel.innerHTML, /href="#settings"/)
+})
+
+test('模块专用编辑器保留项目代理、模板预设和停用时的 MCP 签名', t => {
+  const definition = (kind, preset = {}) => ({
+    kind, name: kind, editor: kind, moduleId: 'agent', configSchema: {}, menu: { group: '代理和工具', style: 'action', order: 1, preset },
+  })
+  const preset = { args: [], outputs: [], template: [] }
+  state.nodes = [definition('agent.profile'), definition('agent.call', preset), definition('session.continue', preset)]
+  state.profiles = [{ id: 'review', name: '审查员' }]
+  state.project = { defaultProfileId: 'review' }
+  const [profile, call, resume] = palette({ g: blankGraph() })
+  assert.equal(profile.config.profileId, 'review')
+  assert.deepEqual(call.config, preset)
+  assert.deepEqual(resume.config, preset)
+  globalThis.document = { createElement: () => ({ querySelectorAll: () => [{ name: 'profileId', value: 'review' }] }) }
+  t.after(() => delete globalThis.document)
+  const editor = nodeConfig(profile)
+  assert.match(editor.innerHTML, /审查员/)
+  assert.deepEqual(editor.read(), profile.config)
+  state.nodes = [{ ...definition('mcp.call'), problem: 'Agent 模块已停用' }]
+  const config = { tool: 'read', serverId: 'files', inputSchema: { type: 'object' } }
+  const tool = nodeConfig({ kind: 'mcp.call', config })
+  assert.match(tool.textContent, /已停用/)
+  assert.deepEqual(tool.read(), config)
 })

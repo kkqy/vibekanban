@@ -9,6 +9,7 @@ import (
 	"github.com/kkqy/vibekanban/docs/design"
 	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
@@ -26,11 +27,11 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	ask := func(tid int64, text string) string {
 		return must(b.Trigger(op.ID, TriggerInput{TaskID: tid, Args: object{"message": text}})).RunIDs[0]
 	}
-	profile := must(profile(b.db, p.DefaultProfileID))
+	profile := must(service.LoadProfile(b.db, p.DefaultProfileID))
 	profile.Value["instructions"] = "只讨论需求"
-	must(b.SaveProfile(profile.ID, profile))
+	must(b.Agents.SaveProfile(profile.ID, profile))
 	launch := agent.Launch{ID: "design", Name: "讨论", Model: "first-model"}
-	must(b.SaveLaunches("claude", agent.LaunchSet{ActiveID: launch.ID, Items: []agent.Launch{launch}}))
+	must(b.Agents.SaveLaunches("claude", agent.LaunchSet{ActiveID: launch.ID, Items: []agent.Launch{launch}}))
 	initial := ask(first, "如何拆解")
 	start := runner.next(t)
 	if start.SessionID != "" || !strings.Contains(start.Prompt, "只讨论需求") || !strings.Contains(start.Prompt, "订单") {
@@ -42,8 +43,8 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	if len(links) != 1 || links[0]["name"] != "需求讨论" || links[0]["provider"] != "claude" || links[0]["updatedAt"] == "" {
 		t.Fatal("任务详情应显示关联的会话", links)
 	}
-	ref := object{"session": object{"id": links[0]["id"]}}
-	must(b.SaveLaunches("claude", agent.LaunchSet{Items: []agent.Launch{}}))
+	ref := object{"id": links[0]["id"]}
+	must(b.Agents.SaveLaunches("claude", agent.LaunchSet{Items: []agent.Launch{}}))
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	defer b.Close()
 	resume := ask(first, "补充说明")
 	one := runner.next(t)
-	if one.SessionID == "" || one.SessionID == sessionID(ref) || one.SessionDir != start.SessionDir || one.Launch != launch || one.Model != launch.Model || one.Prompt != "补充说明" {
+	if one.SessionID == "" || one.SessionID == service.SessionID(ref) || one.SessionDir != start.SessionDir || one.Launch != launch || one.Model != launch.Model || one.Prompt != "补充说明" {
 		t.Fatal("重启后丢失会话或重复附加首轮上下文", one.Request)
 	}
 	// 确认第二次调用已经排队，再发起另一张卡片的独立调用，无须等待第一轮回复。
@@ -124,7 +125,7 @@ func TestNamedSessionsResumeAfterRestartAndShareSlots(t *testing.T) {
 	 {"id":"remove","kind":"task.session.remove","inputs":{"task":{"default":{"resolve":"task","taskId":CARD}},"name":{"default":"需求讨论"}}}],
 	 "edges":[{"kind":"exec","from":["event","next"],"to":["remove","in"]}]}`, "CARD", encode(first)))
 	waitRun(t, b, must(b.Trigger(unlink.ID, TriggerInput{})).RunIDs[0], "completed")
-	s := must(readSession(b.db, p.ID, ref))
+	s := must(service.ReadSession(b.db, p.ID, ref))
 	if s.NativeID != one.SessionID || len(must(b.TaskDetail(first, true))["sessions"].([]object)) != 0 {
 		t.Fatal("移除关联不应删除会话")
 	}
@@ -185,7 +186,7 @@ func TestSessionSurvivesOutputFailureAndVariableReset(t *testing.T) {
 	}
 	ask.summary("已通过")
 	waitRun(t, b, id, "completed")
-	if must(readSession(b.db, p.ID, object{"session": ref})).NativeID != ask.SessionID {
+	if must(service.ReadSession(b.db, p.ID, ref)).NativeID != ask.SessionID {
 		t.Fatal("重置变量不应删除原会话")
 	}
 }

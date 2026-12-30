@@ -50,10 +50,12 @@ export function palette(s, bound, selectedVariable) {
     const { group, style } = menu
     const add = (config, caption = name, extra) =>
       list.push({ group, style, kind, config, name: caption, ...extra })
-    if (node.moduleId) {
-      const { configFields = [], problem } = node
-      if (!bound || !problem)
-        add(Object.fromEntries(configFields.map(f => [f.key, f.default ?? ''])), name, { problem })
+    if (node.problem) {
+      if (!bound) add({}, name, { problem: node.problem })
+      continue
+    }
+    if (node.moduleId && !node.editor) {
+      add(Object.fromEntries((node.configFields || []).map(f => [f.key, f.default ?? ''])))
       continue
     }
     const target = operationTarget(kind)

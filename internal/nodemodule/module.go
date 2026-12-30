@@ -4,6 +4,7 @@ package nodemodule
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 )
@@ -11,7 +12,16 @@ import (
 // Values 与蓝图引擎使用相同的值表示。数值用 float64，数组用 []any，对象用 Values。
 type Values = map[string]any
 
+type Page struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Icon string `json:"icon"`
+}
+
 type Module struct {
+	// Schema 在看板启动事务中执行，需支持重复执行。停用不删除数据。
+	Schema                               string
+	Pages                                []Page
 	ID, Name, Version, Description, Icon string
 	Types                                []TypeDef
 	Nodes                                []Node
@@ -41,16 +51,27 @@ func (o Option) Validate(v string) error {
 	return nil
 }
 
-// Node 的动作执行 Execute，数据节点按需调用 Evaluate 并返回一个 value。
+// Node 可提供可重复执行的查询 Execute、纯计算 Evaluate，或通过 Runtime 交给宿主执行。
 type Node struct {
-	Kind     string                                           `json:"kind"`
-	Name     string                                           `json:"name"`
-	Icon     string                                           `json:"-"`
-	Inputs   []Field                                          `json:"-"`
-	Outputs  []Field                                          `json:"-"`
-	Config   []Option                                         `json:"-"`
-	Execute  func(context.Context, Execution) (Values, error) `json:"-"`
-	Evaluate func(inputs, config Values) (any, error)         `json:"-"`
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	Icon    string   `json:"-"`
+	Group   string   `json:"-"`
+	Style   string   `json:"-"`
+	Preset  Values   `json:"-"`
+	Editor  string   `json:"-"`
+	Inputs  []Field  `json:"-"`
+	Outputs []Field  `json:"-"`
+	Config  []Option `json:"-"`
+
+	// Dynamic 根据配置补充固定引脚之后的数据输入和输出。
+	Dynamic  func(config Values, runtimeReference func(string) string) (inputs, outputs []Field, err error) `json:"-"`
+	Validate func(config Values) error                                                                      `json:"-"`
+
+	Runtime      string                                           `json:"-"`
+	SessionInput string                                           `json:"-"`
+	Execute      func(context.Context, Execution) (Values, error) `json:"-"`
+	Evaluate     func(inputs, config Values) (any, error)         `json:"-"`
 }
 
 // ConfigValues 只补齐未指定的选项，旧图无需改写配置。
@@ -74,6 +95,7 @@ type Execution struct {
 }
 
 type Field struct {
+	Advanced    bool   `json:"-"`
 	ID          string `json:"id"`
 	Key         string `json:"key,omitempty"`
 	Name        string `json:"name"`
@@ -95,8 +117,32 @@ type TypeDef struct {
 	Members []Member `json:"members,omitempty"`
 }
 
+// Visible 供设置页和编辑器使用，历史图仍可读取已下架的枚举值。
+func (d TypeDef) Visible() TypeDef {
+	if len(d.Members) > 0 {
+		d.Members = slices.DeleteFunc(slices.Clone(d.Members), func(m Member) bool { return m.Hidden })
+	}
+	return d
+}
+
 type Member struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Value any    `json:"value"`
+	Hidden bool   `json:"-"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Value  any    `json:"value"`
+}
+
+func Text(v any) string { s, _ := v.(string); return s }
+
+// 图配置和运行值使用同一种 JSON 表示，只在需要具名字段时解码。
+func Decode[T any](v any) T {
+	var out T
+	if v == nil {
+		return out
+	}
+	b, err := json.Marshal(v)
+	if err == nil {
+		_ = json.Unmarshal(b, &out)
+	}
+	return out
 }

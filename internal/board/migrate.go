@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kkqy/vibekanban/docs/design"
+	"github.com/kkqy/vibekanban/internal/modules"
 )
 
 type LegacyTask struct {
@@ -50,10 +51,7 @@ var migrations = [...]string{
 	2: `ALTER TABLE projects ADD COLUMN commands_json TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE steps ADD COLUMN wake_at INTEGER;
   CREATE INDEX steps_wake ON steps(wake_at) WHERE phase='waiting' AND wake_at IS NOT NULL;`,
-	3: "CREATE TABLE agent_launches (provider TEXT PRIMARY KEY, settings_json TEXT NOT NULL)",
-	4: `CREATE TABLE suppliers (id TEXT PRIMARY KEY,body TEXT NOT NULL);
-  CREATE TABLE agent_defaults (provider TEXT PRIMARY KEY, supplier_id TEXT NOT NULL REFERENCES suppliers(id));`,
-	5:  design.SessionSchema,
+	// v3 至 v5 的启动方案、供应商和会话表已移入 Agent 模块。
 	6:  design.AutomationSchema,
 	7:  design.DocumentSchema,
 	8:  design.RuntimeIndexes,
@@ -74,13 +72,22 @@ func (b *Board) migrate() error {
 	if err := b.writer.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version == schemaVersion {
-		return nil
-	}
 	if version < 0 || version > schemaVersion {
 		return fmt.Errorf("不支持数据库版本 %d", version)
 	}
 	return b.update(func(tx *sql.Tx) error {
+		// 先建立模块表，让旧看板迁移和项目默认配置可以在同一事务内访问。
+		for _, m := range modules.All() {
+			if m.Schema == "" {
+				continue
+			}
+			if _, err := tx.Exec(m.Schema); err != nil {
+				return fmt.Errorf("初始化 %s 模块数据失败 %w", m.Name, err)
+			}
+		}
+		if version == schemaVersion {
+			return nil
+		}
 		from := version
 		if version == 0 {
 			if _, err := tx.Exec(design.BaseSchema); err != nil {
@@ -89,6 +96,9 @@ func (b *Board) migrate() error {
 			from = 4
 		}
 		for _, upgrade := range migrations[from+1:] {
+			if upgrade == "" {
+				continue
+			}
 			if _, err := tx.Exec(upgrade); err != nil {
 				return err
 			}

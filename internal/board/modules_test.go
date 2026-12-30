@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules"
 	nm "github.com/kkqy/vibekanban/internal/nodemodule"
 )
 
@@ -158,5 +159,31 @@ func TestModuleOutputAndDeadline(t *testing.T) {
 	}
 	if _, d := b.executeModule(w, &m, &node); d == nil || !strings.Contains(d.Message, "超过时限") {
 		t.Fatal("未按看板时限取消模块动作", d)
+	}
+}
+
+func TestModuleServiceBindings(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	for _, m := range modules.All() {
+		service := b.services[m.ID]
+		for _, n := range m.Nodes {
+			switch n.Runtime {
+			case "":
+				continue
+			case "read":
+				if service.Read != nil {
+					continue
+				}
+			case "write":
+				if service.Write != nil {
+					continue
+				}
+			case "call", "tool":
+				if service.Invoke != nil {
+					continue
+				}
+			}
+			t.Errorf("节点 %s 缺少 %s 执行入口", n.Kind, n.Runtime)
+		}
 	}
 }

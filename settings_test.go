@@ -13,6 +13,7 @@ import (
 	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/board"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 func TestSettingsMigrationAndPrivateKeys(t *testing.T) {
@@ -42,7 +43,7 @@ func TestSettingsMigrationAndPrivateKeys(t *testing.T) {
 		t.Fatal(dirs)
 	}
 	sup := agent.Supplier{Name: "团队", KeyEnv: "TEAM_TOKEN", Clients: map[string]agent.Endpoint{"claude": {Protocol: "anthropic", BaseURL: "https://example.test"}}}
-	if !request[board.SupplierInfo](c, "POST", "suppliers", sup, 201).MissingKey {
+	if !request[service.SupplierInfo](c, "POST", "suppliers", sup, 201).MissingKey {
 		t.Fatal("未标识缺少密钥")
 	}
 	const value = "only-in-the-key-file"
@@ -76,11 +77,11 @@ func TestSettingsMigrationAndPrivateKeys(t *testing.T) {
 	if loaded := request[board.Settings](c, "GET", "settings", nil, 200); loaded != s {
 		t.Fatal(loaded)
 	}
-	if request[[]board.SupplierInfo](c, "GET", "suppliers", nil, 200)[0].MissingKey {
+	if request[[]service.SupplierInfo](c, "GET", "suppliers", nil, 200)[0].MissingKey {
 		t.Fatal("重启后未加载已保存的密钥")
 	}
 	t.Setenv("TEAM_TOKEN", "from-environment")
-	cleared := request[board.KeyStatus](c, "DELETE", path, nil, 200)
+	cleared := request[service.KeyStatus](c, "DELETE", path, nil, 200)
 	if cleared.Saved || !cleared.Environment {
 		t.Fatal(cleared)
 	}
@@ -130,7 +131,7 @@ SCRIPT
 		deadline := time.After(6 * time.Second)
 		for {
 			ch := c.board.Changed()
-			job := c.board.Installation("codex")
+			job := c.board.Agents.Installation("codex")
 			if job == nil {
 				t.Fatal("缺少安装任务")
 			}
@@ -144,13 +145,13 @@ SCRIPT
 			}
 		}
 	}
-	if c.board.Installation("codex") != nil || c.board.Installation("claude") != nil {
+	if c.board.Agents.Installation("codex") != nil || c.board.Agents.Installation("claude") != nil {
 		t.Fatal("旧版 VK_CLI 不应再触发安装")
 	}
 	settings := request[bp.Values](c, "GET", "settings", nil, 200)
 	settings["preinstall"] = []string{"codex"}
 	saved := request[bp.Values](c, "PUT", "settings", settings, 200)
-	if _, present := saved["preinstall"]; present || c.board.Installation("codex") != nil {
+	if _, present := saved["preinstall"]; present || c.board.Agents.Installation("codex") != nil {
 		t.Fatal("保存旧版设置不应保留自动安装选项或触发安装")
 	}
 	endpoint := "providers/codex/install"

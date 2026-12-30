@@ -9,6 +9,8 @@ import (
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/modules"
+	"github.com/kkqy/vibekanban/internal/modules/agents"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 type work struct {
@@ -18,7 +20,8 @@ type work struct {
 	node         bp.Node
 	project      Project
 	inputs       bp.Evaluation
-	session      *session
+	commit       func(*sql.Tx) error
+	sessionID    string
 	taskVersions map[int64]int64
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -64,10 +67,10 @@ func (b *Board) schedule() {
 }
 
 // 取参后才能确定续接的会话。等待时让出名额，调度器按步骤顺序重新分配。
-func (b *Board) waitForTurn(w *work, id string) {
+func (b *Board) waitForTurn(w *work) {
 	b.mu.Lock()
 	call := b.active[w.step.ID]
-	call.session = id
+	call.session = w.sessionID
 	call.wait = make(chan struct{})
 	b.active[w.step.ID] = call
 	b.notify(viewChange{project: w.run.ProjectID})
@@ -133,14 +136,10 @@ func (b *Board) claim() (*work, error) {
 // 已取参的会话与新步骤共用同一条队列，均受断点、全局和项目上限约束。
 // 只查候选节点的标识，不为每个排队代理加载步骤上下文和运行检查点。
 func (b *Board) nextStep(tx *sql.Tx) (int64, error) {
-	remaining := b.Concurrency()
-	used := map[string]int{}
-	busy := map[string]bool{}
+	slots := agents.NewSlots(b.Concurrency())
 	for _, call := range b.active {
 		if call.agent && call.wait == nil {
-			remaining--
-			used[call.projectID]++
-			busy[call.session] = true
+			slots.Take(call.projectID, call.session)
 		}
 	}
 	rows, err := tx.Query(`SELECT s.id,s.phase,s.node_id,r.blueprint_id,r.version,p.id,p.concurrency
@@ -157,26 +156,23 @@ func (b *Board) nextStep(tx *sql.Tx) (int64, error) {
 		if err := rows.Scan(&id, &phase, &node, &blueprint, &version, &pid, &limit); err != nil {
 			return 0, err
 		}
-		free := remaining > 0 && (limit == 0 || used[pid] < limit)
 		if phase == "evaluating" {
 			call := b.active[id]
 			if call.wait == nil {
 				continue
 			}
 			if call.agent {
-				if !free || call.session != "" && busy[call.session] {
+				if !slots.Available(pid, limit, call.session) {
 					continue
 				}
-				busy[call.session] = true
-				remaining--
-				used[pid]++
+				slots.Take(pid, call.session)
 			}
 			close(call.wait)
 			call.wait = nil
 			b.active[id] = call
 			continue
 		}
-		if !free {
+		if !slots.Available(pid, limit, "") {
 			plan, err := b.plan(tx, blueprint, version)
 			if err != nil {
 				return 0, err
@@ -203,9 +199,11 @@ func (b *Board) perform(w *work) {
 	if !delayDone && evaluate {
 		w.inputs, d = b.resolve(w)
 	}
-	if d == nil && w.node.Kind == "session.continue" {
-		if id := sessionID(w.inputs.Values); id != "" {
-			b.waitForTurn(w, id)
+	m, def := modules.Lookup(w.node.Kind)
+	if d == nil && def != nil && def.SessionInput != "" {
+		w.sessionID = service.SessionID(w.inputs.Values[def.SessionInput])
+		if w.sessionID != "" {
+			b.waitForTurn(w)
 		}
 	}
 	external := false
@@ -226,16 +224,22 @@ func (b *Board) perform(w *work) {
 					}
 				}()
 			}
-		case "agent.call", "session.continue", "mcp.call", "file.write", "file.append", "project.command":
+		case "file.write", "file.append", "project.command":
 			external = true
-			out, call, d = b.external(w)
+			out, call, d = b.projectAction(w)
 			if w.node.Kind == "project.command" && d == nil && out["code"] != 0 {
 				exit = "notPassed"
 			}
 		default:
-			if m, node := modules.Lookup(w.node.Kind); node != nil && node.Execute != nil {
+			if def == nil {
+				break
+			}
+			if def.Execute != nil {
 				external = true
-				out, d = b.executeModule(w, m, node)
+				out, d = b.executeModule(w, m, def)
+			} else if def.Runtime == "call" || def.Runtime == "tool" {
+				external = true
+				out, call, d = b.invokeModule(w, m.ID, def)
 			}
 		}
 	}
@@ -287,11 +291,8 @@ func (b *Board) perform(w *work) {
 					}
 				}
 			}
-			if w.session != nil && out["session"] != nil {
-				ts := now()
-				_, err = tx.Exec(`INSERT INTO sessions(id,project_id,binding_json,created_at,updated_at) VALUES(?,?,?,?,?)
-					ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at`, w.session.ID, w.project.ID, encode(w.session), ts, ts)
-				if err != nil {
+			if w.commit != nil {
+				if err := w.commit(tx); err != nil {
 					return err
 				}
 			}

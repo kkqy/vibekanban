@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kkqy/vibekanban/docs/design"
+	"github.com/kkqy/vibekanban/internal/modules/agents"
 )
 
 func TestUpgradeKeepsOperationEvents(t *testing.T) {
@@ -18,7 +19,7 @@ func TestUpgradeKeepsOperationEvents(t *testing.T) {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			dir := testDataDir(t, 1)
 			db := must(sql.Open("sqlite", filepath.Join(dir, "board.db")))
-			must(db.Exec(design.BaseSchema + strings.Join(migrations[5:version+1], "\n") + `
+			must(db.Exec(agents.Schema + design.BaseSchema + strings.Join(migrations[5:version+1], "\n") + `
 	INSERT INTO projects(id,name,path,created_at,updated_at) VALUES('p','项目','.',1,2);
 	INSERT INTO operations VALUES('op','p','盘点','project','inventory',1,'[]');
 	INSERT INTO trigger_events(id,project_id,kind,source,operation_id,payload_json,created_at,root_id)

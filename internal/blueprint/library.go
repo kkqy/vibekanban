@@ -1,6 +1,7 @@
 package blueprint
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -58,9 +59,6 @@ var nodeGroups = []struct {
 		{"task.restore", "恢复任务", nil},
 		{"task.delete", "删除任务", nil},
 		{"task.note", "追加任务记录", nil},
-		{"task.session.get", "获取任务会话", nil},
-		{"task.session.set", "设置任务会话", nil},
-		{"task.session.remove", "移除任务会话", nil},
 	}},
 	{"文档管理", "action", false, []nodeEntry{
 		{"document.list", "获取文档列表", nil},
@@ -103,14 +101,6 @@ var nodeGroups = []struct {
 		{"once", "执行一次", nil},
 		{"gate", "开关", nil},
 		{"end", "成功结束", nil},
-	}},
-	{"代理和工具", "action", false, []nodeEntry{
-		{"agent.call", "调用 Agent", Values{"args": []Field{}, "outputs": []Field{}, "template": []Values{}}},
-		{"session.continue", "继续会话", Values{"args": []Field{}, "outputs": []Field{}, "template": []Values{}}},
-		{"session.agent", "获取会话代理", nil},
-		{"mcp.call", "调用 MCP 工具", nil},
-		{"agent.default", "获取项目默认代理", nil},
-		{"agent.profile", "读取代理配置", nil},
 	}},
 	{"触发操作", "action", false, []nodeEntry{
 		{"operation.emit.project", "触发项目操作", nil},
@@ -256,9 +246,20 @@ func Library() []Descriptor {
 		})
 	}
 	list := make([]Descriptor, 0, len(nodeNames))
+	// 模块可以向已有分类添加节点。手册按目录顺序分段，同一分类的条目须连续。
+	var order []string
+	groups := map[string][]*Menu{}
+	add := func(d Descriptor) {
+		group := d.Menu.Group
+		if len(groups[group]) == 0 {
+			order = append(order, group)
+		}
+		groups[group] = append(groups[group], d.Menu)
+		list = append(list, d)
+	}
 	for _, group := range nodeGroups {
 		for _, node := range group.entries {
-			menu := &Menu{Group: group.name, Style: group.style, Order: len(list), Open: group.open, Preset: node.preset}
+			menu := &Menu{Group: group.name, Style: group.style, Open: group.open, Preset: node.preset}
 			config := Values{}
 			maps.Copy(config, node.preset)
 			switch node.kind {
@@ -292,14 +293,21 @@ func Library() []Descriptor {
 				d.Config = options
 			}
 			d.Menu = menu
-			list = append(list, d)
+			add(d)
 		}
 	}
 	for _, m := range modules.All() {
 		for _, node := range m.Nodes {
-			d, _ := Describe(Node{Kind: node.Kind}, graph, catalog)
-			d.Menu = &Menu{Group: m.Name, Style: d.Category, Order: len(list)}
-			list = append(list, d)
+			d, _ := Describe(Node{Kind: node.Kind, Config: node.Preset}, graph, catalog)
+			d.Menu = &Menu{Group: cmp.Or(node.Group, m.Name), Style: cmp.Or(node.Style, d.Category), Preset: node.Preset}
+			add(d)
+		}
+	}
+	next := 0
+	for _, group := range order {
+		for _, menu := range groups[group] {
+			menu.Order = next
+			next++
 		}
 	}
 	// 接口保持按种类排列，编辑器另按菜单顺序展示。

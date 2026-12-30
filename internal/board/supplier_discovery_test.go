@@ -8,14 +8,15 @@ import (
 	"testing"
 
 	"github.com/kkqy/vibekanban/internal/agent"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 func TestGeminiInvestigatorNeedsSupplier(t *testing.T) {
 	b, _ := openBoard(t, 1)
-	s := must(b.SaveSupplier("", agent.Supplier{Name: "团队", BaseURL: "https://team.example", Protocols: []string{"openai"}}))
+	s := must(b.Agents.SaveSupplier("", agent.Supplier{Name: "团队", BaseURL: "https://team.example", Protocols: []string{"openai"}}))
 	options := agent.ModelOptions{InvestigatorModel: "investigate"}
-	native := must(connection(b.db, "gemini", "native", "main", options))
-	relay := must(connection(b.db, "gemini", s.ID, "main", options))
+	native := must(service.Connection(b.db, "gemini", "native", "main", options))
+	relay := must(service.Connection(b.db, "gemini", s.ID, "main", options))
 	if native.ModelOptions.InvestigatorModel != "" || relay.ModelOptions != options || relay.ClientProtocol != "gemini" {
 		t.Fatal(native, relay)
 	}
@@ -43,13 +44,13 @@ func TestSupplierDiscoveryPath(t *testing.T) {
 			s := agent.Supplier{Name: "共享服务", BaseURL: gateway.URL + tc.base, Protocols: []string{"openai", "responses"},
 				Overrides:      map[string]agent.Endpoint{"gemini": {Protocol: "openai", BaseURL: gateway.URL + "/separate"}},
 				OpenAIFallback: true}
-			saved := must(b.SaveSupplier("", s))
+			saved := must(b.Agents.SaveSupplier("", s))
 			if saved.OpenAIFallback || saved.Clients["codex"].BaseURL != gateway.URL+tc.normal {
 				t.Fatal("不能由保存请求指定目录回退状态")
 			}
-			must(b.RefreshSupplierModels(t.Context(), saved.ID))
+			must(b.Agents.RefreshSupplierModels(t.Context(), saved.ID))
 			s.OpenAIFallback = false
-			if saved = must(b.SaveSupplier(saved.ID, s)); saved.BaseURL != s.BaseURL || !saved.OpenAIFallback {
+			if saved = must(b.Agents.SaveSupplier(saved.ID, s)); saved.BaseURL != s.BaseURL || !saved.OpenAIFallback {
 				t.Fatal("保存同一地址时应保留目录确认的路径")
 			}
 			if err := b.Close(); err != nil {
@@ -58,7 +59,7 @@ func TestSupplierDiscoveryPath(t *testing.T) {
 			restarted := must(Open(t.Context(), b.dataDir, runner))
 			defer restarted.Close()
 			for _, client := range []string{"codex", "claude", "gemini", "opencode"} {
-				conn := must(connection(restarted.db, client, saved.ID, "", agent.ModelOptions{}))
+				conn := must(service.Connection(restarted.db, client, saved.ID, "", agent.ModelOptions{}))
 				want := tc.fallback
 				if client == "gemini" {
 					want = "/separate"
@@ -68,7 +69,7 @@ func TestSupplierDiscoveryPath(t *testing.T) {
 				}
 			}
 			canonical.Store(true)
-			fresh := must(restarted.RefreshSupplierModels(t.Context(), saved.ID))
+			fresh := must(restarted.Agents.RefreshSupplierModels(t.Context(), saved.ID))
 			if fresh.OpenAIFallback || fresh.Clients["claude"].BaseURL != gateway.URL+tc.normal {
 				t.Fatal("常规路径恢复后应重新使用常规路径")
 			}

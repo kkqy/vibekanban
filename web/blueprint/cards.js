@@ -111,15 +111,6 @@ const icons = {
   'task.get': 'file',
   'board.list': 'board',
   'file.read': 'file',
-  'agent.call': 'robot',
-  'session.continue': 'session',
-  'session.agent': 'robot',
-  'task.session.get': 'session',
-  'task.session.set': 'save',
-  'task.session.remove': 'close',
-  'agent.profile': 'robot',
-  'agent.default': 'robot',
-  'mcp.call': 'plug',
   'ui.input': 'keyboard',
   'ui.show': 'eye',
   'ui.choose.single': 'list',
@@ -196,7 +187,8 @@ function caption(s, n) {
     return field?.name || '整个值'
   }
   const definition = nodeDefinition(n.kind)
-  if (definition?.moduleId) return (!s.detail && definition.problem) || (n.label ? definition.name : definition.menu.group)
+  if (!s.detail && definition?.problem) return definition.problem
+  if (definition?.moduleId && !definition.editor) return n.label ? definition.name : definition.menu.group
   const original = n.label && ['action', 'function'].includes(n.category) && definition?.name
   if (original && !n.kind.startsWith('array.')) return original
   const event = changeEventDefinition(n.kind)

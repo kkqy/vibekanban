@@ -1,4 +1,4 @@
-package blueprint
+package service
 
 import (
 	"cmp"
@@ -6,9 +6,11 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"strings"
+
+	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
-func (p *Plan) AgentInstructions(n Node) string {
+func Instructions(catalog bp.Catalog, fields []bp.Field) string {
 	var prompt strings.Builder
 	prompt.WriteString(`本轮为无人值守任务。请先核对当前进度，接着完成剩余工作，不要重复执行已完成的操作。遇到选项或歧义时，查阅项目代码、文档和规范，在授权范围内自行选择方案，并简要说明依据。独立验证结果，如实报告。不要请求确认、等待用户回复或用提问代替成果。只有任务明确要求时，计划、问卷等才是最终成果。
 
@@ -18,7 +20,6 @@ func (p *Plan) AgentInstructions(n Node) string {
 - failed 表示执行失败且无法自行修复，reason 必须写明失败原因。
 blocked 和 failed 时，summary 可说明已完成的部分或填空字符串，outputs 填 null，不要编造结果。
 `)
-	fields := n.Fields("outputs")
 	if len(fields) == 0 {
 		prompt.WriteString("completed 时，summary 必须提供实际成果的完整正文，不能为空，outputs 填 null。")
 		return prompt.String()
@@ -30,12 +31,12 @@ blocked 和 failed 时，summary 可说明已完成的部分或填空字符串�
 		for strings.HasSuffix(t, "[]") {
 			t = strings.TrimSuffix(t, "[]")
 		}
-		d, ok := p.Catalog.Type(t)
+		d, ok := catalog.Type(t)
 		if !ok || used[t] {
 			return
 		}
 		used[t] = true
-		fmt.Fprintf(&prompt, "%s 定义 %s\n", t, Render(d))
+		fmt.Fprintf(&prompt, "%s 定义 %s\n", t, bp.Render(d))
 		for _, f := range d.Fields {
 			describe(f.Type)
 		}
@@ -47,64 +48,64 @@ blocked 和 failed 时，summary 可说明已完成的部分或填空字符串�
 	return prompt.String()
 }
 
-func (p *Plan) AgentSchema(n Node) []byte {
+func Schema(catalog bp.Catalog, fields []bp.Field) []byte {
 	scalars := map[string]string{"text": "string", "int": "integer", "decimal": "number", "bool": "boolean"}
-	var schema func(string) Values
-	object := func(fields []Field) Values {
-		properties := Values{}
+	var schema func(string) bp.Values
+	object := func(fields []bp.Field) bp.Values {
+		properties := bp.Values{}
 		required := make([]string, 0, len(fields))
 		for _, f := range fields {
 			properties[f.ID] = schema(f.Type)
 			required = append(required, f.ID)
 		}
-		return Values{"type": "object", "additionalProperties": false, "properties": properties, "required": required}
+		return bp.Values{"type": "object", "additionalProperties": false, "properties": properties, "required": required}
 	}
-	schema = func(t string) Values {
+	schema = func(t string) bp.Values {
 		if element, array := strings.CutSuffix(t, "[]"); array {
-			return Values{"type": "array", "items": schema(element)}
+			return bp.Values{"type": "array", "items": schema(element)}
 		}
 		if primitive, ok := scalars[t]; ok {
-			return Values{"type": primitive}
+			return bp.Values{"type": primitive}
 		}
-		d, _ := p.Catalog.Type(t)
+		d, _ := catalog.Type(t)
 		if d.Kind == "enum" {
 			values := make([]any, len(d.Members))
 			for i, member := range d.Members {
 				values[i] = member.Value
 			}
-			return Values{"type": scalars[d.Base], "enum": values}
+			return bp.Values{"type": scalars[d.Base], "enum": values}
 		}
 		return object(d.Fields)
 	}
 
-	outputs := Values{"type": "null"}
-	if fields := n.Fields("outputs"); len(fields) != 0 {
-		outputs = Values{"anyOf": []Values{object(fields), outputs}}
+	outputs := bp.Values{"type": "null"}
+	if len(fields) != 0 {
+		outputs = bp.Values{"anyOf": []bp.Values{object(fields), outputs}}
 	}
-	data, _ := json.Marshal(Values{
+	data, _ := json.Marshal(bp.Values{
 		"type": "object", "additionalProperties": false,
 		"required": []string{"status", "reason", "summary", "outputs"},
-		"properties": Values{
-			"status":  Values{"type": "string", "enum": []string{"completed", "blocked", "failed"}},
-			"reason":  Values{"type": "string"},
-			"summary": Values{"type": "string"},
+		"properties": bp.Values{
+			"status":  bp.Values{"type": "string", "enum": []string{"completed", "blocked", "failed"}},
+			"reason":  bp.Values{"type": "string"},
+			"summary": bp.Values{"type": "string"},
 			"outputs": outputs,
 		},
 	}, json.Deterministic(true))
 	return data
 }
 
-// AgentReply 将业务引脚与执行说明分开。客户端可能省略空字段，只校验当前状态需要的内容。
-func (p *Plan) AgentReply(n Node, raw string) (values Values, summary string, issue *Diagnostic) {
+// Reply 将业务引脚与执行说明分开。客户端可能省略空字段，只校验当前状态需要的内容。
+func Reply(catalog bp.Catalog, nodeID string, fields []bp.Field, raw string) (values bp.Values, summary string, issue *bp.Diagnostic) {
 	var reply struct {
 		Status  string         `json:"status"`
 		Reason  string         `json:"reason"`
 		Summary string         `json:"summary"`
 		Outputs jsontext.Value `json:"outputs"`
 	}
-	out := Values{"raw": raw}
-	invalid := func(message string) (Values, string, *Diagnostic) {
-		return out, "", &Diagnostic{Code: "output_format", NodeID: n.ID, Message: message}
+	out := bp.Values{"raw": raw}
+	invalid := func(message string) (bp.Values, string, *bp.Diagnostic) {
+		return out, "", &bp.Diagnostic{Code: "output_format", NodeID: nodeID, Message: message}
 	}
 	if err := json.Unmarshal([]byte(raw), &reply, json.RejectUnknownMembers(true)); err != nil {
 		return invalid("代理没有按约定格式返回完整结果")
@@ -116,13 +117,12 @@ func (p *Plan) AgentReply(n Node, raw string) (values Values, summary string, is
 			return invalid("代理没有说明受阻或失败的原因")
 		}
 		out["raw"] = cmp.Or(strings.TrimSpace(reply.Summary), reason)
-		return out, "", &Diagnostic{Code: "agent_" + reply.Status, NodeID: n.ID, Message: reason}
+		return out, "", &bp.Diagnostic{Code: "agent_" + reply.Status, NodeID: nodeID, Message: reason}
 	case "completed":
 	default:
 		return invalid("代理没有说明本轮是已完成、受阻还是失败")
 	}
 
-	fields := n.Fields("outputs")
 	if len(fields) == 0 {
 		if strings.TrimSpace(reply.Summary) == "" || len(reply.Outputs) != 0 && reply.Outputs.Kind() != 'n' {
 			return invalid("代理应将完整成果写入回复正文，留空具名输出")
@@ -131,14 +131,14 @@ func (p *Plan) AgentReply(n Node, raw string) (values Values, summary string, is
 		return out, "", nil
 	}
 
-	var answer Values
+	var answer bp.Values
 	if err := json.Unmarshal(reply.Outputs, &answer); err != nil || answer == nil {
 		return invalid("代理没有按要求提供具名输出")
 	}
 	for _, f := range fields {
-		if d := p.Catalog.Check(f.Type, answer[f.ID], f.ID); d != nil {
+		if d := catalog.Check(f.Type, answer[f.ID], f.ID); d != nil {
 			d.Code = "output_type"
-			d.NodeID = n.ID
+			d.NodeID = nodeID
 			d.PortID = f.ID
 			d.Message = "输出「" + f.Name + "」" + d.Message
 			return out, "", d

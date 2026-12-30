@@ -43,7 +43,7 @@ func registerOperations(b *board.Board, route routeFunc) {
 func startOperation(b *board.Board, r *http.Request, app *board.ExternalApp, key string) (any, error) {
 	var in board.CallInput
 	if err := json.UnmarshalRead(r.Body, &in, json.RejectUnknownMembers(true)); err != nil || in.Args == nil {
-		return nil, malformed{errors.New("请提交包含 args 对象的 JSON 请求，可选填 externalId")}
+		return nil, malformed{Err: errors.New("请提交包含 args 对象的 JSON 请求，可选填 externalId")}
 	}
 	return b.StartCall(app, key, r.Header.Get("Idempotency-Key"), in)
 }

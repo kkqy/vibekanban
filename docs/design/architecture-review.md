@@ -22,7 +22,7 @@
 
 ### Web 与 HTTP
 
-基线每轮同时读 `/api/board` 和 `/api/v1/providers`，两次进入 [`Board.Providers`](../../internal/board/launches.go)。两个接口改为共用 `providerViews`，整页刷新从前者的 `agents` 取列表。四个客户端每轮合计少做 4 次托管安装检测和 4 次启动方案查询。原接口仍可独立使用，[冒烟检查](../../tools/smoke.mjs)比较两份响应。
+基线每轮同时读 `/api/board` 和 `/api/v1/providers`，两次进入 [`Board.Providers`](../../internal/modules/agents/service/launches.go)。两个接口改为共用 `providerViews`，整页刷新从前者的 `agents` 取列表。四个客户端每轮合计少做 4 次托管安装检测和 4 次启动方案查询。原接口仍可独立使用，[冒烟检查](../../tools/smoke.mjs)比较两份响应。
 
 在同一个项目下，用模拟接口记录 [`load()`](../../web/app.js) 到导航渲染前的请求次数。首次指以该页启动，后续指同页再刷新一次。未计登录、SSE、静态资源、组件补充查询或通知引起的下一轮刷新。
 
@@ -79,7 +79,7 @@ Go 1.27.5，Linux amd64，Ryzen 7 7840HS，`-cpu=1`，5 轮取中位数。Board 
 
 ### 1. 供应商目录按需读取
 
-普通页面请求 [`GET /api/v1/suppliers?summary=true`](../../internal/board/suppliers.go)，保留四种客户端的接入和模型选择，省去 `models` 和 `catalog`。未设默认模型时仍需读取模型标识，按协议选出首项。无参数列表保持完整，供应商页用它跨目录搜索。模型选择器另取 `GET /api/v1/suppliers/{id}`，切换供应商时须重载参数。浏览器已验证同名 `gpt-2` 的参数会随供应商切换。
+普通页面请求 [`GET /api/v1/suppliers?summary=true`](../../internal/modules/agents/service/suppliers.go)，保留四种客户端的接入和模型选择，省去 `models` 和 `catalog`。未设默认模型时仍需读取模型标识，按协议选出首项。无参数列表保持完整，供应商页用它跨目录搜索。模型选择器另取 `GET /api/v1/suppliers/{id}`，切换供应商时须重载参数。浏览器已验证同名 `gpt-2` 的参数会随供应商切换。
 
 单个本机供应商手工设置 1、16、1,024 个带参数模型时，原完整响应分别为 926、4,976、277,136 B。以下对比完整列表和摘要。双供应商样本中，逐家按 ID 获取的详情与原列表中的对应项一致。
 
@@ -153,7 +153,7 @@ Go 1.27.5，Linux amd64，Ryzen 7 7840HS，`-cpu=1`，5 轮取中位数。Board 
 | [执行查询](../../internal/board/history.go)和[画布](../../web/blueprint/document.js) | 编辑器按实际版本一次获取活动步骤。按端点合并连线，按可见节点归集步骤和错误来源，节点与属性区共用 | 增加一个只读接口和随可见图重建的内存索引。单次执行回放仍取完整步骤列表 |
 | [页面加载](../../web/app.js)和[任务抽屉](../../web/detail.js) | 按页面读取项目数据，按需加载编辑器和输出模块。任务摘要只统计成果，打开成果页才取正文。看板、列表和归档本地切换 | 首次进入按需加载的页面多一次模块加载。新增页面要明确[取数范围](web.md#页面与组件)。摘要和全文共用筛选条件，计数仍需检查任务专属记录 |
 | [文档备份](../../internal/board/backup_documents.go) | 目录、文档、全部版本各查一次，按文档编号归组，保留回收站、任务关联和顺序。空项目只查前两项 | 需要一张文档编号对照表。仅一篇、一个版本的样本从 97.9 增至 136.3 µs |
-| [客户端](../../internal/agent/cli.go)和[供应商](../../internal/board/suppliers.go) | 合并 MCP 配置组装。继承默认扩展时才查一次，显式空列表仍然有效。保存代理配置只校验启动方案和供应商兼容性，实际调用才检测安装和解析候选模型 | SQLite 仍解析供应商 JSON。单模型样本写入耗时 2.18 → 2.21 ms，主要收益是大目录下分配量减少 |
+| [客户端](../../internal/agent/cli.go)和[供应商](../../internal/modules/agents/service/suppliers.go) | 合并 MCP 配置组装。继承默认扩展时才查一次，显式空列表仍然有效。保存代理配置只校验启动方案和供应商兼容性，实际调用才检测安装和解析候选模型 | SQLite 仍解析供应商 JSON。单模型样本写入耗时 2.18 → 2.21 ms，主要收益是大目录下分配量减少 |
 | [迁移](../../internal/board/migrate.go)和[索引](runtime_indexes.sql) | 新旧库共用逐版脚本。状态只统计未结束步骤，清理历史按外键查关联事件和重试 | 版本 7 升到 8 只建三个部分索引，增加首次启动时间、存储和相关写入开销。[升级前停服备份](../configuration.md#升级和回退)，回退要恢复原备份 |
 
 ### 实测结果

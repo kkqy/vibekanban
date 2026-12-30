@@ -1,5 +1,5 @@
 import {
-  $, state as S, actionLink, button, input, option, select, modalForm, confirmAction,
+  $, state as S, moduleEnabled, actionLink, button, input, option, select, modalForm, confirmAction,
   request, post, toast, navigateOrRefresh, selectProject, fileSize,
 } from './ui.js'
 import { profileOptions } from './fields.js'
@@ -132,8 +132,9 @@ function restoreForm() {
       if (missing.size) {
         const choices = profileOptions()
         if (!choices) {
-          profiles.innerHTML = '<p>当前看板没有可选的代理配置。请先在代理中心新建配置，再回来选择备份文件。</p>' +
-            actionLink('agents', '前往代理中心', 'robot')
+          profiles.innerHTML = moduleEnabled('agent')
+            ? '<p>当前看板没有可选的代理配置。请先在代理中心新建配置，再回来选择备份文件。</p>' + actionLink('agents', '前往代理中心', 'robot')
+            : '<p>此备份需要代理配置。请先启用 Agent 模块，再创建配置。</p>' + actionLink('settings/modules', '模块管理', 'blocks')
           return
         }
         profiles.innerHTML = '<p>备份中的以下代理配置在当前看板不可用。请逐一选择替代配置。</p>' +

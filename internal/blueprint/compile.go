@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/modules"
 )
 
 type Plan struct {
@@ -70,8 +72,16 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			issue(n.ID, "", err.Error())
 			continue
 		}
-		if d.ModuleID != "" && !slices.Contains(p.Modules, d.ModuleID) {
-			p.Modules = append(p.Modules, d.ModuleID)
+		m, def := modules.Lookup(n.Kind)
+		if def != nil {
+			if !slices.Contains(p.Modules, m.ID) {
+				p.Modules = append(p.Modules, m.ID)
+			}
+			if def.Validate != nil {
+				if err := def.Validate(n.Config); err != nil {
+					issue(n.ID, "", err.Error())
+				}
+			}
 		}
 		for _, field := range d.ConfigFields {
 			if v, ok := n.Config[field.Key]; ok {
@@ -102,7 +112,29 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			if err := c.Check(n.Str("type"), n.Config["value"]); err != nil {
 				issue(n.ID, "value", err.Error())
 			}
-		case "agent.call", "session.continue", "text.format":
+		case "ui.input":
+			fields := n.Fields("fields")
+			for _, f := range fields {
+				if ref := c.runtimeReference(f.Type); ref != "" {
+					issue(n.ID, f.ID, ref+"不能手工输入，可通过「请求单选」或「请求多选」选择已有"+ref)
+				}
+			}
+			if len(fields) == 0 {
+				issue(n.ID, "", "至少需要一个输入字段")
+			}
+			if err := c.CheckFields(fields, true); err != nil {
+				issue(n.ID, "", err.Error())
+			}
+		case "ui.choose.multiple":
+			if lo, hi := n.ChoiceLimits(); lo < 0 || hi < lo {
+				issue(n.ID, "items", "请检查最少和最多选择数量")
+			}
+		case "project.command":
+			if n.Str("commandId") == "" {
+				issue(n.ID, "", "请选择项目命令")
+			}
+		}
+		if n.Kind == "text.format" || def != nil && def.Runtime == "call" {
 			args := n.Fields("args")
 			if err := c.CheckFields(args, true); err != nil {
 				issue(n.ID, "", err.Error())
@@ -127,35 +159,6 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 				if _, err := c.FieldType(args[idx].Type, Decode[[]string](part["path"]), false); err != nil {
 					issue(n.ID, "prompt", err.Error())
 				}
-			}
-		case "ui.input":
-			fields := n.Fields("fields")
-			for _, f := range fields {
-				if ref := c.runtimeReference(f.Type); ref != "" {
-					issue(n.ID, f.ID, ref+"不能手工输入，可通过「请求单选」或「请求多选」选择已有"+ref)
-				}
-			}
-			if len(fields) == 0 {
-				issue(n.ID, "", "至少需要一个输入字段")
-			}
-			if err := c.CheckFields(fields, true); err != nil {
-				issue(n.ID, "", err.Error())
-			}
-		case "ui.choose.multiple":
-			if lo, hi := n.ChoiceLimits(); lo < 0 || hi < lo {
-				issue(n.ID, "items", "请检查最少和最多选择数量")
-			}
-		case "mcp.call":
-			if n.Str("serverId") == "" || n.Str("tool") == "" {
-				issue(n.ID, "", "请选择服务和工具")
-			}
-		case "project.command":
-			if n.Str("commandId") == "" {
-				issue(n.ID, "", "请选择项目命令")
-			}
-		case "agent.profile":
-			if n.Str("profileId") == "" {
-				issue(n.ID, "", "请选择代理配置")
 			}
 		}
 		for _, pin := range d.Ports {

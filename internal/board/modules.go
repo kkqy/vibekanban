@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules"
 	nm "github.com/kkqy/vibekanban/internal/nodemodule"
 )
@@ -24,6 +25,7 @@ type moduleConfig struct {
 type moduleSettings map[string]moduleConfig
 
 type ModuleView struct {
+	Pages       []nm.Page         `json:"pages"`
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
@@ -87,6 +89,47 @@ func (settings moduleSettings) problems() map[string]string {
 	return problems
 }
 
+var ErrModuleDisabled = errors.New("模块已停用")
+
+func (b *Board) RegisterModuleRoutes(route, legacy modhost.Route) {
+	for id, m := range b.services {
+		if m.Register == nil {
+			continue
+		}
+		check := func() error { return b.requireModule(id) }
+		m.Register(route.ForModule(check), legacy.ForModule(check))
+	}
+}
+
+func (b *Board) requireModule(id string) error {
+	if b.ModuleEnabled(id) {
+		return nil
+	}
+	return fmt.Errorf("%w，请前往「系统设置 → 模块管理」重新启用", ErrModuleDisabled)
+}
+
+func (b *Board) ModuleEnabled(id string) bool {
+	return (*b.modules.Load())[id].Enabled
+}
+
+type ModulePage struct {
+	nm.Page
+	ModuleID string `json:"moduleId"`
+}
+
+func (b *Board) ModulePages() []ModulePage {
+	pages := []ModulePage{}
+	for _, m := range modules.All() {
+		if !b.ModuleEnabled(m.ID) {
+			continue
+		}
+		for _, page := range m.Pages {
+			pages = append(pages, ModulePage{Page: page, ModuleID: m.ID})
+		}
+	}
+	return pages
+}
+
 func (b *Board) ModuleProblems() map[string]string {
 	return b.modules.Load().problems()
 }
@@ -106,9 +149,12 @@ func (b *Board) Modules() ([]ModuleView, error) {
 		cfg := settings[m.ID]
 		view := ModuleView{
 			ID: m.ID, Name: m.Name, Description: m.Description, Version: m.Version, Icon: m.Icon,
-			Enabled: cfg.Enabled, Problem: problems[m.ID], Settings: maps.Clone(cfg.Settings),
-			Fields: append([]nm.Option{}, m.Settings...), Types: append([]nm.TypeDef{}, m.Types...),
+			Pages: append([]nm.Page{}, m.Pages...), Enabled: cfg.Enabled, Problem: problems[m.ID], Settings: maps.Clone(cfg.Settings),
+			Fields: append([]nm.Option{}, m.Settings...), Types: make([]nm.TypeDef, len(m.Types)),
 			Nodes: m.Nodes, Blueprints: []ModuleBlueprint{},
+		}
+		for j, d := range m.Types {
+			view.Types[j] = d.Visible()
 		}
 		index[m.ID] = len(views)
 		views = append(views, view)

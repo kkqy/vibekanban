@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kkqy/vibekanban/internal/agent"
+	"github.com/kkqy/vibekanban/internal/modules/agents"
 )
 
 // 每次保存完整替换一份设置。调度和取参只读当前快照，已启动的调用沿用原参数。
@@ -58,9 +57,8 @@ func (s *Settings) normalize() error {
 	return nil
 }
 
-func loadSettings(dataDir string) (Settings, agent.Keys, error) {
+func loadSettings(dataDir string) (Settings, error) {
 	var s Settings
-	keys := agent.Keys{}
 	data, err := os.ReadFile(filepath.Join(dataDir, "settings.json"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -72,24 +70,16 @@ func loadSettings(dataDir string) (Settings, agent.Keys, error) {
 		s.Concurrency, _ = strconv.Atoi(cmp.Or(os.Getenv("VK_CONCURRENCY"), "3"))
 		s.Timeout = cmp.Or(os.Getenv("VK_TIMEOUT"), "30m")
 	case err != nil:
-		return s, nil, err
+		return s, err
 	default:
 		if err := json.Unmarshal(data, &s); err != nil {
-			return s, nil, fmt.Errorf("读取 settings.json 失败 %w", err)
+			return s, fmt.Errorf("读取 settings.json 失败 %w", err)
 		}
 	}
 	if err := s.normalize(); err != nil {
-		return s, nil, err
+		return s, err
 	}
-	data, err = os.ReadFile(filepath.Join(dataDir, "credentials.json"))
-	if err == nil {
-		if json.Unmarshal(data, &keys) != nil || keys == nil {
-			return s, nil, errors.New("无法解析 credentials.json，请检查密钥文件")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return s, nil, err
-	}
-	return s, keys, nil
+	return s, nil
 }
 
 // 临时文件仅供服务账户读写，写完后在同一数据目录内替换。
@@ -121,6 +111,10 @@ func (b *Board) Settings() Settings {
 }
 
 func (b *Board) SaveSettings(s Settings) (Settings, error) {
+	if !b.ModuleEnabled(agents.ID) {
+		current := b.Settings()
+		s.DefaultAgent, s.Concurrency, s.ImportDir = current.DefaultAgent, current.Concurrency, current.ImportDir
+	}
 	if err := s.normalize(); err != nil {
 		return s, err
 	}
@@ -133,55 +127,4 @@ func (b *Board) SaveSettings(s Settings) (Settings, error) {
 	b.notify(viewChange{global: true})
 	b.mu.Unlock()
 	return s, nil
-}
-
-type KeyStatus struct {
-	Name        string `json:"name"`
-	Saved       bool   `json:"saved"`
-	Environment bool   `json:"environment"`
-}
-
-func (b *Board) Keys() ([]KeyStatus, error) {
-	names, err := collect(b.db, `SELECT json_extract(body,'$.keyEnv') FROM suppliers
-		WHERE json_extract(body,'$.keyEnv') != ''`, scanString)
-	if err != nil {
-		return nil, err
-	}
-	keys := *b.keys.Load()
-	for _, a := range b.runner.Agents() {
-		if name := agent.ClientKey(a.ID); name != "" {
-			names = append(names, name)
-		}
-	}
-	names = slices.AppendSeq(names, maps.Keys(keys))
-	slices.Sort(names)
-	var result []KeyStatus
-	for _, name := range slices.Compact(names) {
-		result = append(result, KeyStatus{name, keys[name] != "", os.Getenv(name) != ""})
-	}
-	return result, nil
-}
-
-func (b *Board) SetKey(name, value string, remove bool) (KeyStatus, error) {
-	if !agent.ValidKeyName(name) {
-		return KeyStatus{}, errors.New("请填写有效的密钥名称，例如 TEAM_API_KEY")
-	}
-	value = strings.TrimSpace(value)
-	if !remove && value == "" {
-		return KeyStatus{}, errors.New("请填写密钥")
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	keys := maps.Clone(*b.keys.Load())
-	if remove {
-		delete(keys, name)
-	} else {
-		keys[name] = value
-	}
-	if err := b.saveJSON("credentials.json", keys); err != nil {
-		return KeyStatus{}, err
-	}
-	b.keys.Store(&keys)
-	b.notify(viewChange{global: true})
-	return KeyStatus{name, !remove, os.Getenv(name) != ""}, nil
 }

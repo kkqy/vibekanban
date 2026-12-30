@@ -130,22 +130,6 @@ func writeFile(base string, appendMode bool, in object) (object, error) {
 	return object{"path": name, "files": []string{name}, "bytes": count}, nil
 }
 
-func workingDir(base, dir string) (string, error) {
-	if dir == "" || dir == "." {
-		return base, nil
-	}
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return "", err
-	}
-	defer root.Close()
-	info, err := root.Stat(dir)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("工作目录不可用，请选择项目内的目录 %s", dir)
-	}
-	return filepath.Join(base, dir), nil
-}
-
 func executeCommand(ctx context.Context, dir string, c ProjectCommand) (object, error) {
 	cmd := exec.CommandContext(ctx, c.Program, c.Args...)
 	cmd.Dir = dir

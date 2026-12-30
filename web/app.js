@@ -14,7 +14,6 @@ import {
   relative,
   duration,
   toast,
-  showModal,
   confirmAction,
   empty,
   button,
@@ -30,7 +29,6 @@ import {
   historyPage,
   renderHistory,
   eventPage,
-  setupAgent,
   systemInfo,
   keyboardHelp,
 } from './pages.js'
@@ -38,14 +36,9 @@ import {
   projectEditor,
   taskEditor,
   triggerOperation,
-  profileEditor,
-  launchEditor,
-  saveLaunches,
   answerRequest,
-  importForm,
 } from './forms.js'
-import { renderManager, manageActions } from './manage.js'
-import { renderSuppliers, supplierActions } from './suppliers.js'
+import { moduleRoute, moduleViews } from './modules.js'
 import { renderSettings, settingsActions } from './settings.js'
 import { accessActions } from './access.js'
 import { monitorContent, monitorRoute } from './monitor.js'
@@ -121,7 +114,9 @@ async function load(changes) {
   const [page, id, tab] = (route || 'board').split('/')
   const query = new URLSearchParams(search)
   const graph = ['blueprint', 'run'].includes(page)
-  const management = ['agents', 'extensions', 'suppliers', 'settings', 'monitor', 'projects'].includes(page)
+  const modulePath = moduleRoute(page)
+  const loadModule = moduleViews.get(modulePath)
+  const management = !!loadModule || ['settings', 'monitor', 'projects'].includes(page)
   const first = hash !== rendered || !S.loaded
   const full = changes.global || (first && !(S.page === 'task' && page === 'board'))
   if (!full) {
@@ -132,21 +127,17 @@ async function load(changes) {
     // 其他项目也会影响全局待办数。日志和安装进度仅在对应面板打开时读取。
     if (management || !changes.projects.has(S.project?.id)) {
       const pid = query.get('projectId')
-      const [requests, providers, monitor] = await Promise.all([
+      const [requests, monitor] = await Promise.all([
         changes.projects.size ? request('requests?summary=true') : null,
-        changes.installation && page === 'agents' && id === 'clients' ? request('providers') : null,
         page === 'monitor' && (pid ? changes.projects.has(pid) : changes.projects.size)
           ? request('monitor?' + query) : null,
+        view?.refreshModule?.(main, changes),
       ])
       if (hash !== location.hash) return
       if (requests) {
         S.requests = requests
         navigation(online)
         if (page === 'projects') updateProjectRequests(main)
-      }
-      if (providers) {
-        S.providers = S.data.agents = providers
-        renderManager(main, false)
       }
       if (monitor) $('#monitor').innerHTML = monitorContent(query, monitor)
       if (page === 'run' && changes.steps.size) editor.refreshLogs(changes.steps)
@@ -161,7 +152,8 @@ async function load(changes) {
   else if (page === 'blueprint' && !editor?.matches(page, id, tab))
     more = 'blueprints/' + id + (tab ? '?version=' + encodeURIComponent(tab) : '')
   else if (page === 'task') more = 'tasks/' + id + (tab === 'results' ? '' : '?summary=true')
-  const [data, projects, profiles, suppliers, requests, extra, nodes, builtins, nextView] =
+  const pages = full ? request('modules/pages') : Promise.resolve(S.modulePages)
+  const [data, projects, profiles, suppliers, requests, extra, nodes, builtins, modulePages, nextView] =
     await Promise.all([
       full ? api('board') : S.data,
       full ? request('projects') : S.projects,
@@ -171,7 +163,8 @@ async function load(changes) {
       page === 'settings' ? Promise.all([request('settings'), request('settings/keys'), request('apps'), request('modules')]) : more ? request(more) : null,
       graph && full ? request('nodes') : S.nodes,
       S.loaded ? S.builtins : request('types'),
-      loadView(page),
+      pages,
+      loadModule ? pages.then(list => list.some(p => p.path === modulePath) ? loadModule() : null) : loadView(page),
     ])
   const linked =
     (page === 'calls' && extra?.projectId) ||
@@ -213,7 +206,8 @@ async function load(changes) {
     projects,
     project,
     profiles,
-    providers: data.agents,
+    providers: data.agents || [],
+    modulePages,
     suppliers,
     requests,
     blueprints: blueprints || [],
@@ -228,6 +222,7 @@ async function load(changes) {
     loaded: true,
   })
   navigation(online)
+  if (loadModule && view && !nextView) $('#modal').close()
   if (view !== nextView || !project) view?.closeEditor?.()
   view = nextView
   if (editor && !editor.matches(page, id, tab)) {
@@ -236,7 +231,10 @@ async function load(changes) {
   }
   main.classList.toggle('studio', graph && !!project)
   if (S.page !== 'task' && drawer.open) drawer.close()
-  if (graph && project) {
+  if (loadModule) {
+    if (view) view.render(main, first)
+    else main.innerHTML = empty('blocks', '模块不可用', '请在模块管理中检查启用状态和依赖。', actionLink('settings/modules', '模块管理', 'blocks'))
+  } else if (graph && project) {
     if (editor) await editor.refresh(extra, tab, modulesChanged)
     else editor = await view.openStudio(main, page, id, tab, extra)
   } else if (!project && !management && S.page !== 'requests') {
@@ -263,19 +261,12 @@ async function load(changes) {
         main.innerHTML = catalogPage()
         bindCatalog()
         break
-      case 'agents':
-      case 'extensions':
-        renderManager(main, first)
-        break
       case 'requests':
         main.innerHTML = requestsPage()
         break
       case 'settings':
         renderSettings(main, ...extra)
         if (first && ['apps', 'modules'].includes(id)) $('[aria-controls=settings-' + id + ']').click()
-        break
-      case 'suppliers':
-        renderSuppliers(main, first)
         break
       case 'event':
         main.innerHTML = eventPage(extra)
@@ -363,7 +354,6 @@ const actions = {
   ...workActions,
   ...settingsActions,
   ...accessActions,
-  ...supplierActions,
   theme: () => {
     const mode = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
     localStorage.setItem(themeKey(S.style), mode)
@@ -435,49 +425,6 @@ const actions = {
   'op-list': ({ task, documentId }) => operationMenu(task, documentId),
   trigger: ({ op, task, documentId }) => triggerOperation(byID(S.catalog.operations, op), task, documentId),
   answer: ({ id }) => answerRequest(id),
-  'profile-new': () => profileEditor(),
-  'profile-edit': ({ id }) => profileEditor(byID(S.profiles, id)),
-  'profile-copy': ({ id }) => {
-    const p = byID(S.profiles, id)
-    profileEditor({ name: p.name + ' 副本', value: p.value })
-  },
-  'profile-default': async ({ id }) => {
-    await patch('projects/' + S.project.id, { defaultProfileId: id })
-    toast('已设置当前项目的默认代理')
-    changed()
-  },
-  'launch-edit': ({ agent }) => launchEditor(byID(S.providers, agent)),
-  setup: ({ agent }) => setupAgent(agent),
-  ...manageActions,
-  import: () => importForm(),
-  source: ({ source }) => importForm(source),
-  test: async ({ ext }, el) => {
-    const old = el.innerHTML
-    el.innerHTML = '<span class="spinner"></span>正在连接'
-    try {
-      const tools = await api('mcp/test?id=' + encodeURIComponent(ext), 'POST')
-      showModal(
-        '连接成功',
-        `<div class="modal-body"><p>${esc(byID(S.data.extensions, ext).name)} 提供 ${tools?.length || 0} 个工具</p>
- <div class="choices">${(tools || []).map((t) => `<code>${esc(t)}</code>`).join('')}</div></div>`
-      )
-    } finally {
-      el.innerHTML = old
-    }
-  },
-  'remove-ext': async ({ ext }) => {
-    if (
-      !(await confirmAction(
-        '移除扩展？',
-        '将从看板移除「' + byID(S.data.extensions, ext).name + '」。已保存的原始文件会保留。',
-        '移除'
-      ))
-    )
-      return
-    await request('extensions/' + encodeURIComponent(ext), 'DELETE')
-    toast('已移除扩展')
-    changed()
-  },
 }
 
 document.addEventListener('click', async (e) => {
@@ -505,16 +452,7 @@ document.addEventListener('change', async (e) => {
   const el = e.target
   if (el.id === 'monitor-project') location.hash = monitorRoute(el.value, S.query.get('state'))
   if (el.name === 'call-operation') location.hash = el.value ? 'calls?operationId=' + encodeURIComponent(el.value) : 'calls'
-  if (el.dataset.launch) {
-    const provider = byID(S.providers, el.dataset.launch)
-    try {
-      await saveLaunches(provider, { ...provider.launches, activeId: el.value })
-    } catch (err) {
-      el.value = provider.launches.activeId
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-      toast(err.message, true)
-    }
-  }
+  if (view?.change) await view.change(el)
 })
 document.addEventListener('submit', (e) => {
   if (!e.target.matches('.history-filters')) return

@@ -24,6 +24,7 @@ type Port struct {
 }
 
 type Descriptor struct {
+	Editor       string       `json:"editor,omitempty"`
 	ModuleID     string       `json:"moduleId,omitempty"`
 	Icon         string       `json:"icon,omitempty"`
 	ConfigFields []nm.Option  `json:"configFields,omitempty"`
@@ -117,17 +118,29 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 	}
 	if m, def := modules.Lookup(n.Kind); def != nil {
 		p.Name, p.Icon, p.ModuleID, p.ConfigFields = def.Name, cmp.Or(def.Icon, m.Icon), m.ID, def.Config
-		if def.Execute != nil {
+		p.Editor = def.Editor
+		if def.Execute != nil || def.Runtime != "" && def.Runtime != "read" {
 			p.standardAction()
 		}
-		for _, f := range def.Inputs {
+		inputs, outputs := def.Inputs, def.Outputs
+		var err error
+		if def.Dynamic != nil {
+			var args, results []Field
+			args, results, err = def.Dynamic(n.Config, c.runtimeReference)
+			inputs, outputs = slices.Concat(inputs, args), slices.Concat(outputs, results)
+		}
+		for _, f := range inputs {
 			if f.Rule == nil {
 				f.Rule = Values{"optional": true}
 			}
-			p.param(f).Required = f.Required
+			pin := p.param(f)
+			pin.Required, pin.Advanced = f.Required, f.Advanced
 		}
-		for _, f := range def.Outputs {
+		for _, f := range outputs {
 			p.output(f.ID, f.Name, f.Type)
+		}
+		if err != nil {
+			return p.Descriptor, err
 		}
 	} else {
 		if p.Name == "" {
@@ -185,8 +198,6 @@ func (p *portBuilder) define(g Graph, c Catalog) error {
 		p.project()
 	case "ui", "debug":
 		return p.interaction()
-	case "agent", "session", "mcp":
-		return p.agent(c)
 	case "variable", "constant", "field", "struct", "convert":
 		return p.object(g, c)
 	case "array":

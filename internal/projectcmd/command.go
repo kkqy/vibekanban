@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/kkqy/vibekanban/internal/agent"
@@ -45,4 +47,21 @@ func Git(ctx context.Context, program, dir, index string, args ...string) ([]byt
 		return nil, fmt.Errorf("Git %s 失败（%w）%s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return out.Bytes(), nil
+}
+
+// WorkingDir 将项目命令和代理的相对工作目录解析到项目内。
+func WorkingDir(base, dir string) (string, error) {
+	if dir == "" || dir == "." {
+		return base, nil
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := root.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("工作目录不可用，请选择项目内的目录 %s", dir)
+	}
+	return filepath.Join(base, dir), nil
 }

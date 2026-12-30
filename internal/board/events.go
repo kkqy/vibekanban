@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 func resolveDefault(q queryer, p Project, typ string, v any) (any, error) {
@@ -20,7 +21,7 @@ func resolveDefault(q queryer, p Project, typ string, v any) (any, error) {
 		if value["resolve"] == "profile" {
 			id = bp.Text(value["profileId"])
 		}
-		record, err := profile(q, id)
+		record, err := service.LoadProfile(q, id)
 		return record.Value, err
 	}
 	if typ == "task" && value["resolve"] == "task" {

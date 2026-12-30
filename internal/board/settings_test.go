@@ -1,6 +1,10 @@
 package board
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
+)
 
 func TestSettingsWakeQueueAndKeepActiveCall(t *testing.T) {
 	b, runner := openBoard(t, 1)
@@ -9,11 +13,11 @@ func TestSettingsWakeQueueAndKeepActiveCall(t *testing.T) {
       {"id":"e","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
       {"id":"a","kind":"agent.call","inputs":{"prompt":{"default":"验证"}}}],
       "edges":[{"kind":"exec","from":["e","next"],"to":["a","in"]}]}`)
-	must(b.SetKey("TEST_KEY", "first", false))
+	must(b.Agents.SetKey("TEST_KEY", "first", false))
 	r1 := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	first := runner.next(t)
 	r2 := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
-	must(b.SetKey("TEST_KEY", "second", false))
+	must(b.Agents.SetKey("TEST_KEY", "second", false))
 	s := b.Settings()
 	s.Concurrency = 2
 	s.DefaultAgent = "codex"
@@ -27,7 +31,7 @@ func TestSettingsWakeQueueAndKeepActiveCall(t *testing.T) {
 	waitRun(t, b, r1, "completed")
 	waitRun(t, b, r2, "completed")
 	created := must(b.SaveProject("", object{"name": "新项目", "path": t.TempDir()}))
-	if must(profile(b.db, created.DefaultProfileID)).Value["provider"] != "codex" {
+	if must(service.LoadProfile(b.db, created.DefaultProfileID)).Value["provider"] != "codex" {
 		t.Fatal("新项目未应用最新默认客户端")
 	}
 }

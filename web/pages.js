@@ -1,6 +1,7 @@
 import { icon } from './icons.js'
 import {
   state,
+  moduleEnabled,
   $,
   esc,
   jsonPanel,
@@ -9,7 +10,6 @@ import {
   date,
   showModal,
   projectName,
-  byID,
   actionLink,
   select,
   input,
@@ -25,35 +25,6 @@ import {
   fileSize,
 } from './ui.js'
 import { recordQueue, requestButton } from './board.js'
-
-export function setupAgent(id) {
-  const a = byID(state.providers, id)
-  const supplier = byID(state.suppliers, a.defaultSupplierId)
-  const key = supplier ? supplier.keyEnv : a.keyName
-  const login = {codex:' login', claude:' auth login', gemini:'', opencode:' auth login'}[id]
-  const managed = a.managed && a.executable === a.managed.executable
-  const windows = a.executable?.includes('\\')
-  const quote = (path) => "'" + path.replaceAll("'", windows ? "''" : "'\\''") + "'"
-  let command = quote(a.executable || id)
-  if (windows) {
-    if (managed && a.executable.endsWith('.js')) command = quote(a.managed.node || 'node') + ' ' + command
-    command = '& ' + command
-  } else if (managed && a.managed.node) {
-    command = 'PATH=' + quote(a.managed.node.slice(0, -5)) + ':"$PATH" ' + command
-  }
-  showModal(
-    esc(a.name),
-    `<div class="modal-body guide">
-    <h3>使用密钥</h3>
-    <p>${supplier ? '默认供应商为「' + esc(supplier.name) + '」。' : ''}${key ? '可在系统设置中保存密钥，也可以使用服务端环境变量。' : '当前供应商未指定密钥名称，可在供应商设置中修改。'}</p>
-    ${key ? `<div>${button('key-edit', '设置 ' + esc(key), '', 'btn compact', `data-name="${esc(key)}"`)}</div>` : ''}
-    <h3>使用客户端账号</h3>
-    ${a.executable ? `<p>在看板运行环境中以同一用户执行以下命令${windows ? '（PowerShell）' : ''}。Docker 部署请在容器内执行。</p>
-    <pre>${esc(command + login)}</pre>` : '<p>请先安装客户端，或在启动方案中指定程序路径。</p>'}
-    <p>检测到程序不代表已登录。会话与上下文压缩由客户端管理。</p>
-  </div><footer>${button('close', '知道了', '', 'btn primary')}</footer>`
-  )
-}
 
 function taskLinks(ids) {
   if (!ids.length) return '<small>未关联任务</small>'
@@ -278,7 +249,7 @@ export function systemInfo(online) {
     ['当前账号', state.session?.local ? '本机免登录' : state.session?.username || '正在读取'],
     ['连接状态', online ? '已连接' : '正在重连'],
     ['待处理', state.requests.length + ' 个请求'],
-    ['运行中代理', data.activeAgents + ' / ' + data.concurrency],
+    ...(moduleEnabled('agent') || data.activeAgents ? [['运行中代理', data.activeAgents + ' / ' + data.concurrency]] : []),
     ['单次调用时限', data.timeout],
     ['当前版本', data.version],
   ]

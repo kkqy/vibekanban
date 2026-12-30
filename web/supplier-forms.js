@@ -3,7 +3,7 @@ import {
   changed, navigateOrRefresh,
 } from './ui.js'
 import { sectionEditor } from './manage-forms.js'
-import { effortField, modelFields, readModelFields } from './model-options.js'
+import { effortField, modelFields, readModelFields, routeLabel } from './model-options.js'
 
 export const protocols = {
   responses: 'OpenAI Responses',
@@ -19,18 +19,11 @@ const templates = [
   ['CLIProxyAPI', 'http://127.0.0.1:8317', Object.keys(protocols)],
   ['多协议网关', '', Object.keys(protocols)],
 ]
-const shortProtocol = { responses: 'Responses', openai: 'Chat', anthropic: 'Messages', gemini: 'Gemini' }
 
 export function clientRoute(provider, selected, openCode) {
   if (provider.id === 'opencode') return { protocol: openCode || selected[0] }
   const protocol = provider.protocols[0]
   return selected.includes(protocol) ? { protocol } : { protocol: selected[0], clientProtocol: protocol }
-}
-
-export function routeLabel({ protocol, clientProtocol }) {
-  return clientProtocol
-    ? '按次转接 ' + shortProtocol[clientProtocol] + ' → ' + shortProtocol[protocol]
-    : '原生直连 ' + shortProtocol[protocol]
 }
 
 const protocolOptions = (values, chosen) => values.map((id) => option(id, protocols[id], chosen)).join('')

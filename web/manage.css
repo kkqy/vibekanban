@@ -105,7 +105,7 @@
   .manage-profiles .agent-summary dt:has(+ .profile-instructions) { grid-column: 1 }
 }
 .profile-note { color: var(--gold) }
-.management-editor fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+.management-editor fieldset, #runtime-settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
 .enabled-clients { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-block: 4px }
 .check-line:has(:disabled), .choice:has(:disabled) { opacity: .58 }
 .pick-row { margin-bottom: 12px }

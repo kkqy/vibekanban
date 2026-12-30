@@ -1,4 +1,4 @@
-package board
+package service
 
 import (
 	"database/sql"
@@ -7,10 +7,11 @@ import (
 	"slices"
 
 	"github.com/kkqy/vibekanban/internal/agent"
+	"github.com/kkqy/vibekanban/internal/modhost"
 )
 
 // 同一客户端共用启动方案。调用取参时选定，后续切换不会改变已发起的请求。
-func loadLaunches(q queryer, a *agent.Agent, selection string) error {
+func loadLaunches(q modhost.Queryer, a *agent.Agent, selection string) error {
 	var raw []byte
 	if err := q.QueryRow(`SELECT coalesce((SELECT settings_json FROM agent_launches WHERE provider=?),'{"activeId":"","items":[]}'),
 		coalesce((SELECT supplier_id FROM agent_defaults WHERE provider=?),'')`, a.ID, a.ID).Scan(&raw, &a.DefaultSupplierID); err != nil {
@@ -32,50 +33,50 @@ func loadLaunches(q queryer, a *agent.Agent, selection string) error {
 	return nil
 }
 
-func (b *Board) configuredProvider(q queryer, id, launchID string) (agent.Agent, error) {
-	for _, a := range b.runner.Agents() {
+func (b *Agents) ConfiguredProvider(q modhost.Queryer, id, launchID string) (agent.Agent, error) {
+	for _, a := range b.Runner.Agents() {
 		if a.ID == id {
 			err := loadLaunches(q, &a, launchID)
 			return a, err
 		}
 	}
-	return agent.Agent{}, ErrMissing
+	return agent.Agent{}, modhost.ErrMissing
 }
 
 // 保存引用只校验启动方案。展示客户端或准备调用时才检查本机安装和配置路径。
-func (b *Board) detectProvider(a *agent.Agent) {
-	b.installer.Detect(a)
+func (b *Agents) DetectProvider(a *agent.Agent) {
+	b.Installer.Detect(a)
 	a.DetectLaunch()
 }
 
-func (b *Board) provider(q queryer, id, launchID string) (agent.Agent, error) {
-	a, err := b.configuredProvider(q, id, launchID)
+func (b *Agents) Provider(q modhost.Queryer, id, launchID string) (agent.Agent, error) {
+	a, err := b.ConfiguredProvider(q, id, launchID)
 	if err == nil {
-		b.detectProvider(&a)
+		b.DetectProvider(&a)
 	}
 	return a, err
 }
 
-func (b *Board) Providers() ([]agent.Agent, error) {
-	list := b.runner.Agents()
+func (b *Agents) Providers() ([]agent.Agent, error) {
+	list := b.Runner.Agents()
 	for i := range list {
-		if err := loadLaunches(b.db, &list[i], ""); err != nil {
+		if err := loadLaunches(b.DB, &list[i], ""); err != nil {
 			return nil, err
 		}
-		b.detectProvider(&list[i])
+		b.DetectProvider(&list[i])
 	}
 	return list, nil
 }
 
-func (b *Board) defaultAgent(q queryer) (string, error) {
-	if id := b.settings.Load().DefaultAgent; id != "" {
+func (b *Agents) defaultAgent(q modhost.Queryer, initial string) (string, error) {
+	if id := initial; id != "" {
 		return id, nil
 	}
-	for _, a := range b.runner.Agents() {
+	for _, a := range b.Runner.Agents() {
 		if err := loadLaunches(q, &a, ""); err != nil {
 			return "", err
 		}
-		b.detectProvider(&a)
+		b.DetectProvider(&a)
 		if a.Available {
 			return a.ID, nil
 		}
@@ -83,9 +84,9 @@ func (b *Board) defaultAgent(q queryer) (string, error) {
 	return "", nil
 }
 
-func (b *Board) SaveLaunches(id string, set agent.LaunchSet) (agent.LaunchSet, error) {
-	if !slices.ContainsFunc(b.runner.Agents(), func(a agent.Agent) bool { return a.ID == id }) {
-		return set, ErrMissing
+func (b *Agents) SaveLaunches(id string, set agent.LaunchSet) (agent.LaunchSet, error) {
+	if !slices.ContainsFunc(b.Runner.Agents(), func(a agent.Agent) bool { return a.ID == id }) {
+		return set, modhost.ErrMissing
 	}
 	if set.Items == nil {
 		return set, errors.New("请提供启动方案列表")
@@ -93,11 +94,11 @@ func (b *Board) SaveLaunches(id string, set agent.LaunchSet) (agent.LaunchSet, e
 	if err := set.Validate(id); err != nil {
 		return set, err
 	}
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.Update(func(tx *sql.Tx) error {
 		var usedBy string
 		err := tx.QueryRow(`SELECT name FROM agent_profiles WHERE json_extract(value_json,'$.provider')=?
 			AND json_extract(value_json,'$.launchId') NOT IN ('','native') AND json_extract(value_json,'$.launchId') NOT IN
-			(SELECT json_extract(value,'$.id') FROM json_each(?)) LIMIT 1`, id, encode(set.Items)).Scan(&usedBy)
+			(SELECT json_extract(value,'$.id') FROM json_each(?)) LIMIT 1`, id, modhost.Encode(set.Items)).Scan(&usedBy)
 		if err == nil {
 			return errors.New("请先更换代理配置「" + usedBy + "」使用的启动方案")
 		}
@@ -105,7 +106,7 @@ func (b *Board) SaveLaunches(id string, set agent.LaunchSet) (agent.LaunchSet, e
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO agent_launches(provider,settings_json) VALUES(?,?)
-			ON CONFLICT(provider) DO UPDATE SET settings_json=excluded.settings_json`, id, encode(set))
+			ON CONFLICT(provider) DO UPDATE SET settings_json=excluded.settings_json`, id, modhost.Encode(set))
 		return err
 	})
 	return set, err

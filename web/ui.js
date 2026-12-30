@@ -23,6 +23,7 @@ export const state = {
   archived: false,
   data: {},
   projects: [],
+  modulePages: [],
   profiles: [],
   providers: [],
   suppliers: [],
@@ -37,6 +38,7 @@ export const state = {
   builtins: [],
   nodes: [],
 }
+export const moduleEnabled = id => state.modulePages.some(page => page.moduleId === id)
 export const stages = [
   { id: 'todo', title: '未完成', icon: 'todo' },
   { id: 'doing', title: '进行中', icon: 'running' },

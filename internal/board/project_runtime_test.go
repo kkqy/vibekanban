@@ -11,6 +11,7 @@ import (
 	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 const simpleAgentGraph = `{"format":1,"nodes":[
@@ -104,10 +105,10 @@ func TestBreakpointHoldsQueuedSessionAndChangingDirectoryInvalidatesIt(t *testin
 	last.summary("结束")
 	waitRun(t, b, id, "completed")
 	key := object{"task": object{"id": card.ID}, "name": "讨论"}
-	ref := object{"session": must(taskSession(b.db, p.ID, key))}
-	must(readSession(b.db, p.ID, ref))
+	ref := must(service.TaskSession(b.db, p.ID, key))
+	must(service.ReadSession(b.db, p.ID, ref))
 	must(b.SaveProject(p.ID, object{"path": newDir}))
-	if _, err := readSession(b.db, p.ID, ref); err == nil || !strings.Contains(err.Error(), "目录") || must(taskSession(b.db, p.ID, key)) != nil {
+	if _, err := service.ReadSession(b.db, p.ID, ref); err == nil || !strings.Contains(err.Error(), "目录") || must(service.TaskSession(b.db, p.ID, key)) != nil {
 		t.Fatal("更换目录后仍可续接旧会话", err)
 	}
 }

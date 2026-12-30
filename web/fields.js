@@ -14,8 +14,7 @@ import {
   toast,
   uid,
 } from './ui.js'
-import { effortLabel, modelFields, modelOptions, readModelFields } from './model-options.js'
-import { routeLabel } from './supplier-forms.js'
+import { effortLabel, modelFields, modelOptions, readModelFields, routeLabel } from './model-options.js'
 import { documentOptions, folderOptions } from './document-options.js'
 
 const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', document: '文档', agent: '代理', session: '会话', artifact: '产物' }

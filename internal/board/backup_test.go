@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 func TestProjectBackupRestoresWithLocalReferences(t *testing.T) {
@@ -16,7 +17,7 @@ func TestProjectBackupRestoresWithLocalReferences(t *testing.T) {
 	p := sampleProject(t, b)
 	commands := []ProjectCommand{{Name: "检查", ID: "verify", Program: "检查程序"}}
 	must(b.SaveProject(p.ID, object{"concurrency": 1, "commands": commands}))
-	must(b.SetKey("SECRET", "不能导出的密钥", false))
+	must(b.Agents.SetKey("SECRET", "不能导出的密钥", false))
 	first := must(b.ChangeTask(p.ID, 0, object{"title": "已完成", "status": "done"}, false)).Task
 	second := must(b.ChangeTask(p.ID, 0, object{"title": "另一项", "status": "done"}, false)).Task
 	c := must(b.Catalog(p.ID))
@@ -133,11 +134,11 @@ func TestProjectBackupRemapsExplicitTaskNumbers(t *testing.T) {
 func TestProjectBackupBindsProfilesAcrossBoards(t *testing.T) {
 	source, _ := openBoard(t, 1)
 	p := sampleProject(t, source)
-	primary := must(profile(source.db, p.DefaultProfileID))
+	primary := must(service.LoadProfile(source.db, p.DefaultProfileID))
 	primary.Value["instructions"] = "不能随备份导出的全局指令"
-	review := must(source.SaveProfile("", Profile{Name: "审查", Value: primary.Value}))
-	worker := must(source.SaveProfile("", Profile{Name: "开发", Value: primary.Value}))
-	must(source.SaveProfile("", Profile{Name: "未引用", Value: primary.Value}))
+	review := must(source.Agents.SaveProfile("", service.Profile{Name: "审查", Value: primary.Value}))
+	worker := must(source.Agents.SaveProfile("", service.Profile{Name: "开发", Value: primary.Value}))
+	must(source.Agents.SaveProfile("", service.Profile{Name: "未引用", Value: primary.Value}))
 	must(source.SaveOperation(p.ID, "", bp.Operation{Name: "审查任务", Target: "project", Params: []bp.Field{
 		{ID: "worker", Name: "助手", Type: "agent", Rule: object{"default": object{"resolve": "profile", "profileId": review.ID}}},
 	}}, false))
@@ -153,9 +154,9 @@ func TestProjectBackupBindsProfilesAcrossBoards(t *testing.T) {
 	}
 
 	target, _ := openBoard(t, 1)
-	newPrimary := must(target.SaveProfile("", primary))
-	newReview := must(target.SaveProfile("", review))
-	newWorker := must(target.SaveProfile("", worker))
+	newPrimary := must(target.Agents.SaveProfile("", primary))
+	newReview := must(target.Agents.SaveProfile("", review))
+	newWorker := must(target.Agents.SaveProfile("", worker))
 	input := RestoreInput{Backup: backup, ProfileBindings: map[string]string{}}
 	for _, pair := range [][2]string{{primary.ID, newPrimary.ID}, {review.ID, newReview.ID}, {worker.ID, newWorker.ID}} {
 		if _, err := target.RestoreProject(t.Context(), input); err == nil || !strings.Contains(err.Error(), "代理") {

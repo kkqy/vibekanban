@@ -16,6 +16,7 @@ import (
 	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/board"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 type apiClient struct {
@@ -188,7 +189,7 @@ func TestExternalProviderSelection(t *testing.T) {
 	}
 	set.ActiveID = ""
 	request[agent.LaunchSet](c, "PUT", path, set, 200)
-	list, err := c.board.Providers()
+	list, err := c.board.Agents.Providers()
 	if err != nil || list[0].Available || len(list[0].Launches.Items) != 1 {
 		t.Fatal(list, err)
 	}
@@ -513,12 +514,12 @@ func TestSupplierReferencesAndDefaults(t *testing.T) {
 		"claude": {Protocol: "anthropic", Auth: "bearer", BaseURL: "https://example.test", Models: []string{"assist"}},
 		"codex":  {Protocol: "responses", BaseURL: "https://example.test/v1/", Models: []string{" main ", "other", "main"}},
 	}}
-	s := request[board.SupplierInfo](c, "POST", "suppliers", create, 201)
+	s := request[service.SupplierInfo](c, "POST", "suppliers", create, 201)
 	if !s.MissingKey || !slices.Equal(s.Clients["codex"].Models, []string{"main", "other"}) || s.Clients["codex"].BaseURL != "https://example.test/v1" {
 		t.Fatal(s)
 	}
 	t.Setenv("WORKSPACE_TOKEN", "fixture")
-	if list := request[[]board.SupplierInfo](c, "GET", "suppliers", nil, 200); len(list) != 1 || list[0].MissingKey {
+	if list := request[[]service.SupplierInfo](c, "GET", "suppliers", nil, 200); len(list) != 1 || list[0].MissingKey {
 		t.Fatal(list)
 	}
 	path := "suppliers/" + s.ID
@@ -534,7 +535,7 @@ func TestSupplierReferencesAndDefaults(t *testing.T) {
 	request[any](c, "PUT", "providers/codex/launches", agent.LaunchSet{Items: []agent.Launch{{ID: "work", Name: "团队"}}}, 200)
 	v := bp.Values{"provider": "codex", "model": "", "instructions": "", "mcpIds": []string{}, "skillIds": []string{}, "supplierId": s.ID, "launchId": "work"}
 	params := bp.Values{"name": "开发", "value": v}
-	p := request[board.Profile](c, "POST", "profiles", params, 201)
+	p := request[service.Profile](c, "POST", "profiles", params, 201)
 	request[any](c, "DELETE", path, nil, 422)
 	request[any](c, "PUT", "providers/codex/launches", agent.LaunchSet{Items: []agent.Launch{}}, 422)
 	v["supplierId"], v["launchId"] = "native", "native"
@@ -551,7 +552,7 @@ func TestExtensionEditingHidesStoredValues(t *testing.T) {
 	body := bp.Values{"kind": "mcp", "name": "docs", "server": bp.Values{"transport": "stdio", "command": "node", "env": bp.Values{"SECRET": "private", "PUBLIC": "${TOKEN}"}}}
 	item := request[agent.Summary](c, "POST", "extensions", body, 201)
 	path := "extensions/" + item.ID
-	request[any](c, "PUT", "extensions/activation", board.ExtensionSelection{IDs: []string{item.ID}, Client: "codex", Enabled: true}, 200)
+	request[any](c, "PUT", "extensions/activation", service.ExtensionSelection{IDs: []string{item.ID}, Client: "codex", Enabled: true}, 200)
 	list := request[[]bp.Values](c, "GET", "extensions", nil, 200)
 	if len(list) != 1 || list[0]["server"] != nil || list[0]["transport"] != "stdio" {
 		t.Fatal(list)

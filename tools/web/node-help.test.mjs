@@ -6,7 +6,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 const { findNodes } = await import('../../web/node-search.js')
 const { nodeIndex, article } = await import('../../web/node-help.js')
 const { taskEvents, documentEvents } = await import('../../web/ui.js')
-const docs = Object.assign({}, ...['workflows', 'control', 'documents', 'transforms'].map(file =>
+const docs = Object.assign(JSON.parse(readFileSync(new URL('../../internal/modules/agents/help.json', import.meta.url), 'utf8')), ...['workflows', 'control', 'documents', 'transforms'].map(file =>
   JSON.parse(readFileSync(new URL(`../../docs/design/node-help/${file}.json`, import.meta.url), 'utf8'))))
 
 function topic(kind, name, group, ports = []) {

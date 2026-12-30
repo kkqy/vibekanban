@@ -1,6 +1,11 @@
 import { actionLink, badge, button, byID, changed, esc, input, modalForm, option, request, select, toast } from './ui.js'
 import { icon } from './icons.js'
 
+// 前端登记随程序打包的页面入口，服务端决定哪些页面可见。保留原有扩展页链接。
+const agent = () => import('./modules/agent.js')
+export const moduleViews = new Map([['agents', agent], ['suppliers', agent]])
+export const moduleRoute = path => path === 'extensions' ? 'agents' : path
+
 // 模块设置与单个节点的配置共用字段定义。
 export function moduleFields(fields, values) {
   return fields.map(field => {
@@ -30,6 +35,9 @@ export function renderModules(host, items) {
         </div>
         <p>${esc(m.description)}</p>
         ${m.enabled && m.problem ? `<p class="notice">${esc(m.problem)}</p>` : ''}
+        ${m.enabled && !m.problem && m.pages?.length ? '<div class="actions wrap">' + m.pages.map(page =>
+          actionLink(page.path, page.name, page.icon, 'btn compact')
+        ).join('') + '</div>' : ''}
         <div class="row wrap"><b>节点</b>${esc(m.nodes.map(n => n.name).join('、'))}</div>
         ${m.types.length ? `<div class="row wrap"><b>只读类型</b>${esc(m.types.map(t => t.name).join('、'))}</div>` : ''}
         ${m.blueprints.length ? '<div class="row wrap"><b>受影响的蓝图</b>' + m.blueprints.map(b =>

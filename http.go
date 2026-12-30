@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,11 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"time"
 
-	"github.com/kkqy/vibekanban/internal/agent"
 	"github.com/kkqy/vibekanban/internal/board"
 )
 
@@ -72,6 +69,8 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 				code = http.StatusBadRequest
 				if errors.Is(err, board.ErrMissing) {
 					code = http.StatusNotFound
+				} else if errors.Is(err, board.ErrModuleDisabled) {
+					code = http.StatusConflict
 				}
 				value = map[string]string{"error": err.Error()}
 			}
@@ -80,13 +79,13 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 	}
 
 	previews := newWebPreviews(cfg.PreviewDomain)
-	registerAPI(mux, b, previews)
+	registerAPI(mux, b, previews, api)
 	api("GET /api/board", func(r *http.Request) (any, error) {
-		extensions, err := b.Extensions()
+		extensions, err := b.Agents.Extensions()
 		if err != nil {
 			return nil, err
 		}
-		providers, err := providerViews(b)
+		providers, err := b.Agents.ProviderViews()
 		if err != nil {
 			return nil, err
 		}
@@ -137,54 +136,6 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=VK-%d.patch", t.ID))
 		fmt.Fprint(w, files.Diff)
-	})
-	api("POST /api/import", func(r *http.Request) (any, error) {
-		var in struct {
-			Scan     bool
-			Files    []agent.ImportFile
-			Selected []string
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			return nil, err
-		}
-		var items []agent.Extension
-		var problems []string
-		if in.Scan {
-			items, problems = agent.Discover(b.Settings().ImportDir)
-		}
-		for _, f := range in.Files {
-			parsed, err := agent.ParseFile(f)
-			if err != nil {
-				problems = append(problems, f.Name+"："+err.Error())
-				continue
-			}
-			items = append(items, parsed...)
-		}
-		var summaries []agent.Summary
-		var selected []agent.Extension
-		for _, item := range items {
-			summaries = append(summaries, item.Summary)
-			if slices.Contains(in.Selected, item.Source+"\n"+item.ID) {
-				selected = append(selected, item)
-			}
-		}
-		if len(in.Selected) > 0 {
-			if len(selected) == 0 {
-				return nil, errors.New("未找到选中的配置，请重新预览")
-			}
-			if err := b.Import(selected); err != nil {
-				return nil, err
-			}
-		}
-		return map[string]any{"items": summaries, "problems": problems, "imported": len(selected)}, nil
-	})
-	api("POST /api/mcp/test", func(r *http.Request) (any, error) {
-		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-		defer cancel()
-		return b.TestMCP(ctx, r.URL.Query().Get("id"))
-	})
-	api("DELETE /api/extensions", func(r *http.Request) (any, error) {
-		return nil, b.RemoveExtension(r.URL.Query().Get("id"))
 	})
 	origin := http.NewCrossOriginProtection()
 	origin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

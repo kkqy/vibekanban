@@ -2,12 +2,14 @@
 package modules
 
 import (
+	"github.com/kkqy/vibekanban/internal/modules/agents"
 	"github.com/kkqy/vibekanban/internal/modules/git"
 	nm "github.com/kkqy/vibekanban/internal/nodemodule"
 )
 
 var builtins = []nm.Module{
 	git.Module(),
+	agents.Module(),
 }
 
 func All() []nm.Module { return builtins }

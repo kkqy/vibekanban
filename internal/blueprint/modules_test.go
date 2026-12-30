@@ -1,8 +1,8 @@
 package blueprint
 
 import (
+	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/kkqy/vibekanban/internal/modules"
@@ -25,16 +25,33 @@ func TestModuleDefinitions(t *testing.T) {
 		}
 		ids = append(ids, m.ID)
 		for _, n := range m.Nodes {
-			if !strings.HasPrefix(n.Kind, m.ID+".") || nodeNames[n.Kind] != "" {
-				t.Errorf("节点 %s 应使用模块前缀，且不能覆盖核心节点", n.Kind)
+			if owner, _ := modules.Lookup(n.Kind); owner.ID != m.ID || nodeNames[n.Kind] != "" {
+				t.Errorf("节点 %s 与其他模块或核心节点重名", n.Kind)
 			}
-			if (n.Execute == nil) == (n.Evaluate == nil) {
-				t.Errorf("%s 需要且只能提供一种执行方式", n.Kind)
+			switch n.Runtime {
+			case "":
+				if (n.Execute == nil) == (n.Evaluate == nil) {
+					t.Errorf("%s 需要且只能提供一种执行方式", n.Kind)
+				}
+			case "read", "write", "call", "tool":
+				if n.Execute != nil || n.Evaluate != nil {
+					t.Errorf("%s 已交给宿主执行", n.Kind)
+				}
+			default:
+				t.Errorf("%s 的执行方式未知 %s", n.Kind, n.Runtime)
 			}
-			if n.Evaluate != nil && (len(n.Outputs) != 1 || n.Outputs[0].ID != "value") {
+			if (n.Evaluate != nil || n.Runtime == "read") && (len(n.Outputs) != 1 || n.Outputs[0].ID != "value") {
 				t.Errorf("%s 数据节点需要唯一的 value 出口", n.Kind)
 			}
-			graph.Nodes = append(graph.Nodes, Node{ID: n.Kind, Kind: n.Kind, Config: n.ConfigValues(nil)})
+			config := n.ConfigValues(nil)
+			maps.Copy(config, n.Preset)
+			switch n.Kind {
+			case "mcp.call":
+				config["serverId"], config["tool"] = "demo", "search"
+			case "agent.profile":
+				config["profileId"] = "demo"
+			}
+			graph.Nodes = append(graph.Nodes, Node{ID: n.Kind, Kind: n.Kind, Config: config})
 		}
 	}
 	p, issues := Compile(graph, Catalog{})

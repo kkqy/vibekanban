@@ -14,7 +14,7 @@
 | 外部应用 | `GET /apps`、`POST /apps`、`PUT /apps/{appId}`、`POST /apps/{appId}/rotate` | 仅在创建或重置时展示密钥 |
 | 开放设置与试调 | `GET /operations/{operationId}/access`、`PUT /operations/{operationId}/access`、`POST /operations/{operationId}/test-call` | 管理员选择入口和应用，按当前接口示例发起真实调用 |
 | 结果与产物 | `GET /projects/{projectId}/calls`、`GET /calls/{callId}`、`GET /projects/{projectId}/artifacts` | 在「执行记录」查看进度、关联执行和任务，下载已发布的文件 |
-| 模块管理 | `GET /modules`、`PUT /modules/{moduleId}` | [模块面板](../../web/modules.js)与节点配置共用字段定义。可从引用列表进入蓝图，模块不可用时原节点和连线仍可查看 |
+| 模块管理 | `GET /modules`、`GET /modules/pages`、`PUT /modules/{moduleId}` | [模块面板](../../web/modules.js)与节点配置共用字段定义。可从引用列表进入蓝图，模块不可用时原节点和连线仍可查看 |
 | 系统设置 | `GET /settings` 和 `PUT /settings` | 独立于项目。完整保存运行设置，后台通知不覆盖未提交的表单 |
 | 存储与清理 | `GET /storage?days=…` → `POST /storage/cleanup` | 传 0 仅统计，省略按系统设置。按正整数天数预览，确认后提交相同的 `days`，展示实际删除量 |
 | 项目备份与恢复 | `GET /projects/{projectId}/backup`、`POST /projects/restore` | 下载 JSON。恢复时先显示文件中的项目和数量，提交 `backup, name, path`，缺失的代理配置由用户选择后通过 `profileBindings` 传入。成功后切换到新项目 |

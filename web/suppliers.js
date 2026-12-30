@@ -1,11 +1,11 @@
 import { collection } from './manage.js'
 import { icon } from './icons.js'
-import { modelSummary } from './model-options.js'
+import { modelSummary, routeLabel } from './model-options.js'
 import {
   state as S, $, esc, byID, badge, empty, button, iconButton, agentMark,
   request, post, toast, confirmAction, changed, navigateOrRefresh, option,
 } from './ui.js'
-import { supplierEditor, modelEditor, applySupplier, saveModels, protocols, routeLabel, refreshErrors } from './supplier-forms.js'
+import { supplierEditor, modelEditor, applySupplier, saveModels, protocols, refreshErrors } from './supplier-forms.js'
 
 let rendered
 const count = (n) => n ? n.toLocaleString('zh-CN') : '—'

@@ -93,14 +93,12 @@ func (p *Plan) ResolveInputs(id string, reads Reads) (Evaluation, *Diagnostic) {
 			if pin.Kind != "data" || pin.Direction != "in" {
 				continue
 			}
+			if used, arg := p.templateArgs[Endpoint{key, pin.ID}]; arg && (!used || n.Kind != "text.format" && out["prompt"] != nil) {
+				continue
+			}
 			switch n.Kind {
 			case "and", "or":
 				if pin.ID == "right" && (out["left"] == nil || n.shortCircuits(out["left"])) {
-					continue
-				}
-			case "agent.call", "session.continue", "text.format":
-				used, arg := p.templateArgs[Endpoint{key, pin.ID}]
-				if arg && (!used || n.IsAgentCall() && out["prompt"] != nil) {
 					continue
 				}
 			case "select":

@@ -1,5 +1,5 @@
 import {
-  $, state as S, esc, button, iconButton, actionLink, input, option, select,
+  $, state as S, moduleEnabled, esc, button, iconButton, actionLink, input, option, select,
   modalForm, confirmAction, request, changed, toast,
 } from './ui.js'
 import { renderMaintenance } from './maintenance.js'
@@ -9,7 +9,7 @@ import { renderModules, moduleActions } from './modules.js'
 
 export function renderSettings(main, settings, keys, apps, modules) {
   if (!$('#runtime-settings')) {
-    main.innerHTML = `<div class="page-title"><h1>系统设置</h1>${actionLink('agents/clients', '管理客户端', 'terminal', 'btn compact')}</div>
+    main.innerHTML = `<div class="page-title"><h1>系统设置</h1><span id="settings-client"></span></div>
       <div class="settings-tabs" role="group" aria-label="设置分类">
         <button type="button" aria-pressed="true" aria-controls="settings-look">外观</button>
         <button type="button" aria-pressed="false" aria-controls="settings-runtime">运行与密钥</button>
@@ -44,6 +44,10 @@ export function renderSettings(main, settings, keys, apps, modules) {
       }
     }
   }
+  const agents = moduleEnabled('agent')
+  $('[aria-controls="settings-runtime"]').textContent = agents ? '运行与密钥' : '运行设置'
+  $('#key-list').closest('section').hidden = !agents
+  $('#settings-client').innerHTML = agents ? actionLink('agents/clients', '管理客户端', 'terminal', 'btn compact') : ''
   if (apps) renderApps($('#settings-apps'), apps)
   if (modules) renderModules($('#settings-modules'), modules)
   renderMaintenance($('#storage'), $('#backup'), settings.retentionDays)
@@ -67,24 +71,30 @@ export function renderSettings(main, settings, keys, apps, modules) {
     }).join('')
   }
 
-  // 实时通知可以更新密钥状态，保留当前尚未提交的表单。
   const form = $('#runtime-settings')
-  const snapshot = JSON.stringify(settings)
-  if (form.dataset.dirty || form.dataset.snapshot === snapshot) return
+  // 模块切换时保留其他运行设置的草稿。
+  if (form.dataset.dirty) {
+    const group = form.querySelector('fieldset')
+    group.hidden = group.disabled = !agents
+    return
+  }
+  const snapshot = JSON.stringify([settings, agents])
+  if (form.dataset.snapshot === snapshot) return
   form.dataset.snapshot = snapshot
   form.innerHTML = `<h2 id="runtime-title">运行设置</h2>
-    ${select('defaultAgent', '新项目默认客户端', option('', '自动选择可用客户端', settings.defaultAgent) +
-      S.providers.map((a) => option(a.id, a.name, settings.defaultAgent)).join(''))}
-    <div class="two-col">
+    <fieldset class="stack" ${agents ? '' : 'hidden disabled'}><div class="two-col">
+      ${select('defaultAgent', '新项目默认客户端', option('', '自动选择可用客户端', settings.defaultAgent) +
+        S.providers.map((a) => option(a.id, a.name, settings.defaultAgent)).join(''))}
       ${input('concurrency', '代理并发上限', settings.concurrency, 'type="number" min="1" step="1" required', '所有项目共用的调用名额')}
-      ${input('timeout', '单次调用时限', settings.timeout, 'required spellcheck="false"', '适用于代理和 MCP，例如 30m 或 2h')}
     </div>
+    ${input('importDir', '扩展导入目录', settings.importDir, 'required spellcheck="false"', '在服务端此目录下扫描 MCP 和 Skills。使用 Docker 时填写容器内路径。')}
+    </fieldset>
     <div class="two-col">
       ${input('chainLimit', '每条事件链的执行上限', settings.chainLimit || 100, 'type="number" min="0" step="1" required', '上下游和并行执行共用额度，重试不重复计数。填 0 使用默认值 100。')}
       ${input('retentionDays', '历史保留天数', settings.retentionDays, 'type="number" min="0" step="1" required', '填 0 关闭自动清理。填正数后，服务启动时及之后每 24 小时清理一次。过期执行产生的任务记录和成果也会删除，任务和会话保留。')}
     </div>
     ${input('projectsDir', '默认项目目录', settings.projectsDir, 'required spellcheck="false"', '新建和克隆项目的默认位置，已有项目不会移动。')}
-    ${input('importDir', '扩展导入目录', settings.importDir, 'required spellcheck="false"', '在服务端此目录下扫描 MCP 和 Skills。使用 Docker 时填写容器内路径。')}
+    ${input('timeout', '单次调用时限', settings.timeout, 'required spellcheck="false"', '用于蓝图外部调用和模块查询，例如 30m 或 2h')}
     <div class="form-error" role="alert"></div>
     <div class="actions"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="reset">撤销更改</button></div>`
   form.oninput = () => { form.dataset.dirty = 'true' }
@@ -102,8 +112,10 @@ export function renderSettings(main, settings, keys, apps, modules) {
     error.textContent = ''
     try {
       const result = await request('settings', 'PUT', {
+        defaultAgent: settings.defaultAgent,
+        importDir: settings.importDir,
         ...Object.fromEntries(data),
-        concurrency: Number(data.get('concurrency')),
+        concurrency: Number(data.get('concurrency') ?? settings.concurrency),
         chainLimit: Number(data.get('chainLimit')),
         retentionDays: Number(data.get('retentionDays')),
       })

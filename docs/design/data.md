@@ -1,6 +1,6 @@
 # 存储、事务与升级
 
-[设计总览](../design.md) · [运行表](schema.sql) · [会话表](sessions.sql) · [自动化字段](automation.sql) · [文档表](documents.sql) · [运行索引](runtime_indexes.sql) · [产物表](artifacts.sql) · [应用与调用表](operations.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
+[设计总览](../design.md) · [运行表](schema.sql) · [Agent 模块表](../../internal/modules/agents/schema.sql) · [自动化字段](automation.sql) · [文档表](documents.sql) · [运行索引](runtime_indexes.sql) · [产物表](artifacts.sql) · [应用与调用表](operations.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
 
 ## 数据落点
 
@@ -129,7 +129,7 @@ ID 由创建方生成，项目、文档、文档目录、蓝图、操作、事�
 7. 版本 1 至 5 均补充项目并发上限、卡片内容版本和事件链字段。项目默认沿用系统并发上限，旧卡片的内容版本从 1 开始，旧事件沿父执行关系回填根事件和深度。
 8. 版本 1 至 6 创建文档相关表，并重建 `operations` 以支持 `document` 目标。事务内启用 `defer_foreign_keys`，先将原操作复制到临时表，按原表名重建后写回原 ID 和全部字段，保留 `trigger_events.operation_id` 引用。
 9. 升到版本 8 时建立三个[部分索引](runtime_indexes.sql)。`steps_live` 按执行查未结束的步骤。`events_parent_step` 和 `runs_retry` 用于删除历史时查找引用该步骤的事件和引用该执行的重试记录。
-10. 版本 9 增加[产物表](artifacts.sql)。版本 10 在原操作表增加输出字段，默认为空数组，并创建[应用、授权和调用表](operations.sql)。已有操作保持未开放。所有升级路径在同一事务设置 `PRAGMA user_version = 10` 并提交。当前版重新打开时跳过迁移。
+10. 版本 9 增加[产物表](artifacts.sql)。版本 10 在原操作表增加输出字段，默认为空数组，并创建[应用、授权和调用表](operations.sql)。已有操作保持未开放。所有升级路径在同一事务设置 `PRAGMA user_version = 10` 并提交。当前版重新打开时跳过核心升级脚本。无论模块是否启用，启动事务都会执行各模块的建表语句。Agent 模块复用原有的代理配置、启动方案、供应商、客户端默认值、扩展和会话表，已有表及数据保持原状。
 11. 核对 `PRAGMA foreign_key_check` 为空、卡片 ID 集合与旧库一致、操作与事件的关联未变、日志和扩展数不变、旧补丁可读、迁入时 Agent 调用数为零。迁移失败先回滚事务。需要退回旧程序时停新实例，另存升级后数据，恢复备份和原路径，再启动旧程序。旧程序不会读取升级后新增的卡片和文档。
 
 | 旧状态 | 新状态 | 历史呈现和处理 |

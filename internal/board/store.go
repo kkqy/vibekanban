@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -14,28 +13,26 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modhost"
+	"github.com/kkqy/vibekanban/internal/modules/agents"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 	_ "modernc.org/sqlite"
 )
 
-type Runner interface {
-	Agents() []agent.Agent
-	Run(context.Context, agent.Request) (agent.Result, error)
-}
+type Runner = service.Runner
 
 type Board struct {
-	dataDir          string
-	settings         atomic.Pointer[Settings]
-	modules          atomic.Pointer[moduleSettings]
-	keys             atomic.Pointer[agent.Keys]
-	db               *sql.DB // 只读查询
-	writer           *sql.DB // 迁移和运行期写入共用单连接
-	legacy           bool
-	runner           Runner
-	installer        agent.Installer
-	installJobs      map[string]*Installation
-	installSlot      chan struct{}
+	Agents   *service.Agents
+	services map[string]modhost.Service
+	dataDir  string
+	settings atomic.Pointer[Settings]
+	modules  atomic.Pointer[moduleSettings]
+
+	db     *sql.DB // 只读查询
+	writer *sql.DB // 迁移和运行期写入共用单连接
+	legacy bool
+
 	ctx              context.Context
 	cancel           context.CancelFunc
 	wg               sync.WaitGroup
@@ -59,19 +56,15 @@ type runningCall struct {
 	wait      chan struct{}
 }
 
-type queryer interface {
-	QueryRow(string, ...any) *sql.Row
-	Query(string, ...any) (*sql.Rows, error)
-}
-
-type scanner interface{ Scan(...any) error }
+type queryer = modhost.Queryer
+type scanner = modhost.Scanner
 type object = bp.Values
 
-var ErrMissing = errors.New("未找到对应的记录")
-var ErrConflict = errors.New("该操作已经结束或当前状态不允许此操作")
+var ErrMissing = modhost.ErrMissing
+var ErrConflict = modhost.ErrConflict
 
 func Open(parent context.Context, dataDir string, runner Runner) (*Board, error) {
-	settings, keys, err := loadSettings(dataDir)
+	settings, err := loadSettings(dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -97,25 +90,27 @@ func Open(parent context.Context, dataDir string, runner Runner) (*Board, error)
 	writer.SetMaxOpenConns(1)
 	ctx, cancel := context.WithCancel(parent)
 	b := &Board{
-		dataDir: dataDir, writer: writer, runner: runner, ctx: ctx, cancel: cancel,
-		installer:   agent.Installer{Dir: filepath.Join(dataDir, "cli")},
-		installJobs: map[string]*Installation{}, installSlot: make(chan struct{}, 1),
+		dataDir: dataDir, writer: writer, ctx: ctx, cancel: cancel,
 		changed: make(chan struct{}), views: make(map[*ViewChanges]struct{}), wake: make(chan struct{}, 1),
 		active: map[int64]runningCall{}, creatingProjects: map[string]string{},
 	}
 	b.settings.Store(&settings)
 	b.modules.Store(&modules)
-	b.keys.Store(&keys)
-	if err = b.migrate(); err == nil {
-		err = b.update(b.recoverRuns)
-	}
-	if err == nil {
-		uri.RawQuery += "&mode=ro"
-		b.db, err = sql.Open("sqlite", uri.String())
-	}
+	uri.RawQuery += "&mode=ro"
+	b.db, err = sql.Open("sqlite", uri.String())
 	if err != nil {
 		cancel()
 		writer.Close()
+		return nil, err
+	}
+	if err = b.openServices(runner); err == nil {
+		err = b.migrate()
+	}
+	if err == nil {
+		err = b.update(b.recoverRuns)
+	}
+	if err != nil {
+		b.Close()
 		return nil, err
 	}
 	b.db.SetMaxOpenConns(4)
@@ -136,9 +131,37 @@ func Open(parent context.Context, dataDir string, runner Runner) (*Board, error)
 	return b, nil
 }
 
+func (b *Board) openServices(runner Runner) error {
+	var err error
+	b.Agents, err = service.Open(b.ctx, service.Host{
+		DB: b.db, DataDir: b.dataDir, Runner: runner, Update: b.update, SaveJSON: b.saveJSON,
+		ImportDir: func() string { return b.settings.Load().ImportDir },
+		Timeout:   func() time.Duration { return b.settings.Load().limit },
+		Notify: func(installation bool) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if installation {
+				b.notifyViews(viewChange{installation: true})
+			} else {
+				b.notify(viewChange{global: true})
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+	b.services = map[string]modhost.Service{agents.ID: b.Agents.Bindings()}
+	return nil
+}
+
 func (b *Board) Close() error {
 	b.cancel()
 	b.wg.Wait()
+	for _, m := range b.services {
+		if m.Wait != nil {
+			m.Wait()
+		}
+	}
 	return errors.Join(b.db.Close(), b.writer.Close())
 }
 
@@ -245,13 +268,7 @@ func uid() string           { return rand.Text() }
 func now() int64            { return time.Now().UnixMilli() }
 func stamp(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano) }
 
-func encode(v any) string {
-	data, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return string(data)
-}
+func encode(v any) string { return modhost.Encode(v) }
 func optional(s string) any {
 	if s == "" {
 		return nil
@@ -260,20 +277,7 @@ func optional(s string) any {
 }
 
 func collect[T any](q queryer, stmt string, scan func(scanner) (T, error), args ...any) ([]T, error) {
-	rows, err := q.Query(stmt, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := []T{}
-	for rows.Next() {
-		item, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, item)
-	}
-	return list, rows.Err()
+	return modhost.Collect(q, stmt, scan, args...)
 }
 
 func (b *Board) ActiveAgents() int {

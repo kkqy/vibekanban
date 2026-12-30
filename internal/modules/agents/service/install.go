@@ -1,4 +1,4 @@
-package board
+package service
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kkqy/vibekanban/internal/agent"
+	"github.com/kkqy/vibekanban/internal/modhost"
 )
 
 // 每个客户端保留最近一次操作。安装共用 Node.js 目录，逐个执行，不占用代理调用名额。
@@ -19,7 +20,7 @@ type Installation struct {
 	cancel  context.CancelFunc
 }
 
-func (b *Board) Installation(id string) *Installation {
+func (b *Agents) Installation(id string) *Installation {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if job := b.installJobs[id]; job != nil {
@@ -30,17 +31,17 @@ func (b *Board) Installation(id string) *Installation {
 	return nil
 }
 
-func (b *Board) ClientVersions(ctx context.Context, id string) (agent.ClientVersions, error) {
-	a, err := b.provider(b.db, id, "")
+func (b *Agents) ClientVersions(ctx context.Context, id string) (agent.ClientVersions, error) {
+	a, err := b.Provider(b.DB, id, "")
 	if err != nil {
 		return agent.ClientVersions{}, err
 	}
 	return agent.Versions(ctx, a)
 }
 
-func (b *Board) StartInstallation(id, action, version string) (Installation, error) {
+func (b *Agents) StartInstallation(id, action, version string) (Installation, error) {
 	if agent.ClientPackage(id) == "" {
-		return Installation{}, ErrMissing
+		return Installation{}, modhost.ErrMissing
 	}
 	if !agent.ValidVersion(version) {
 		return Installation{}, errors.New("请输入完整版本号，例如 1.2.3")
@@ -48,13 +49,13 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if prior := b.installJobs[id]; prior != nil && prior.cancel != nil {
-		return Installation{}, ErrConflict
+		return Installation{}, modhost.ErrConflict
 	}
 	switch action {
 	case "install":
 	case "update", "reinstall", "uninstall":
 		client := agent.Agent{ID: id}
-		b.installer.Detect(&client)
+		b.Installer.Detect(&client)
 		if client.Managed == nil {
 			return Installation{}, errors.New("该客户端未由看板安装")
 		}
@@ -67,7 +68,7 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 	ctx, cancel := context.WithCancel(b.ctx)
 	job := &Installation{Action: action, Version: version, Status: "queued", Logs: []string{}, cancel: cancel}
 	b.installJobs[id] = job
-	b.notifyViews(viewChange{installation: true})
+	b.Notify(true)
 	b.wg.Go(func() {
 		defer cancel()
 		select {
@@ -79,7 +80,7 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 		}
 		b.mu.Lock()
 		job.Status = "running"
-		b.notifyViews(viewChange{installation: true})
+		b.Notify(true)
 		b.mu.Unlock()
 		log := func(message string) {
 			b.mu.Lock()
@@ -88,13 +89,13 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 			if len(job.Logs) > 80 {
 				job.Logs = job.Logs[len(job.Logs)-80:]
 			}
-			b.notifyViews(viewChange{installation: true})
+			b.Notify(true)
 		}
 		var err error
 		if action == "uninstall" {
-			err = b.installer.Uninstall(id)
+			err = b.Installer.Uninstall(id)
 		} else {
-			err = b.installer.Install(ctx, id, version, log)
+			err = b.Installer.Install(ctx, id, version, log)
 			if err != nil && ctx.Err() != nil {
 				err = ctx.Err()
 			}
@@ -104,7 +105,7 @@ func (b *Board) StartInstallation(id, action, version string) (Installation, err
 	return *job, nil
 }
 
-func (b *Board) finishInstallation(job *Installation, err error) {
+func (b *Agents) finishInstallation(job *Installation, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	job.cancel = nil
@@ -116,18 +117,18 @@ func (b *Board) finishInstallation(job *Installation, err error) {
 	default:
 		job.Status = "completed"
 	}
-	b.notify(viewChange{global: true})
+	b.Notify(false)
 }
 
-func (b *Board) CancelInstallation(id string) error {
+func (b *Agents) CancelInstallation(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	job := b.installJobs[id]
 	if job == nil {
-		return ErrMissing
+		return modhost.ErrMissing
 	}
 	if job.cancel == nil || job.Action == "uninstall" {
-		return ErrConflict
+		return modhost.ErrConflict
 	}
 	job.cancel()
 	return nil

@@ -2,7 +2,6 @@
 package blueprint
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -108,11 +107,14 @@ type Diagnostic struct {
 
 func (d Diagnostic) Error() string { return d.Message }
 
-func Text(v any) string { s, _ := v.(string); return s }
+func Text(v any) string { return nodemodule.Text(v) }
 
 func (n Node) Str(key string) string { return Text(n.Config[key]) }
 
-func (n Node) IsAgentCall() bool { return n.Kind == "agent.call" || n.Kind == "session.continue" }
+func (n Node) IsAgentCall() bool {
+	_, def := modules.Lookup(n.Kind)
+	return def != nil && def.Runtime == "call"
+}
 
 // ChoiceLimits 让蓝图检查和请求表单沿用相同的数量规则。多选默认至少一项，显式填写 0 时可不选。
 func (n Node) ChoiceLimits() (int, int) {
@@ -129,18 +131,7 @@ func (n Node) ChoiceLimits() (int, int) {
 	return lo, hi
 }
 
-// 图配置和运行值使用同一种 JSON 表示，只在需要具名字段时解码。
-func Decode[T any](v any) T {
-	var out T
-	if v == nil {
-		return out
-	}
-	b, err := json.Marshal(v)
-	if err == nil {
-		_ = json.Unmarshal(b, &out)
-	}
-	return out
-}
+func Decode[T any](v any) T { return nodemodule.Decode[T](v) }
 
 func (n Node) Fields(key string) []Field { return Decode[[]Field](n.Config[key]) }
 func (n Node) Path() []string            { return Decode[[]string](n.Config["path"]) }
@@ -222,18 +213,11 @@ var coreTypes = []TypeDef{
 		{ID: "triggeredAt", Name: "触发时间", Type: "text"},
 		{ID: "createdAt", Name: "创建时间", Type: "text"},
 	}},
-	{ID: "provider", Name: "代理类型", Kind: "enum", Base: "text", Members: []Member{
-		{ID: "codex", Name: "Codex", Value: "codex"}, {ID: "claude", Name: "Claude Code", Value: "claude"}, {ID: "gemini", Name: "Gemini CLI", Value: "gemini"}, {ID: "opencode", Name: "OpenCode", Value: "opencode"}, {ID: "api", Name: "内置代理", Value: "api"},
-	}},
 	{ID: "status", Name: "任务状态", Kind: "enum", Base: "text", Members: []Member{
 		{ID: "todo", Name: "未完成", Value: "todo"}, {ID: "doing", Name: "进行中", Value: "doing"}, {ID: "done", Name: "已完成", Value: "done"},
 	}},
 	{ID: "source", Name: "事件来源", Kind: "enum", Base: "text", Members: []Member{
 		{ID: "user", Name: "用户", Value: "user"}, {ID: "blueprint", Name: "蓝图", Value: "blueprint"},
-	}},
-	{ID: "agent", Name: "代理", Kind: "struct", Fields: []Field{
-		{ID: "provider", Name: "代理类型", Type: "enum:provider"}, {ID: "model", Name: "模型", Type: "text"},
-		{ID: "instructions", Name: "常用指令", Type: "text"}, {ID: "mcpIds", Name: "MCP 服务", Type: "text[]"}, {ID: "skillIds", Name: "技能", Type: "text[]"},
 	}},
 	{ID: "document", Name: "文档", Kind: "struct", Fields: []Field{
 		{ID: "id", Name: "文档标识", Type: "text"}, {ID: "projectId", Name: "项目标识", Type: "text"},

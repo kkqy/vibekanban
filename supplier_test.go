@@ -13,7 +13,7 @@ import (
 
 	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
-	"github.com/kkqy/vibekanban/internal/board"
+	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
@@ -23,7 +23,7 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-token" {
 			t.Error("没有使用保存的地址或密钥")
 		}
-		list, err := c.board.Suppliers()
+		list, err := c.board.Agents.Suppliers()
 		if err != nil || len(list) != 1 || list[0].MissingKey {
 			t.Error("查询模型时供应商与密钥尚未保存", err)
 		}
@@ -44,7 +44,7 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 	if bytes.Contains(raw, []byte("fixture-token")) || bytes.Contains(raw, []byte("apiKey")) {
 		t.Fatal("供应商响应包含密钥")
 	}
-	var saved board.SupplierInfo
+	var saved service.SupplierInfo
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +61,12 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 	delete(input, "apiKey")
 	input["keyEnv"] = saved.KeyEnv
 	input["name"] = "更新后的共享接入"
-	edited := request[board.SupplierInfo](c, "PUT", path, input, 200)
+	edited := request[service.SupplierInfo](c, "PUT", path, input, 200)
 	if edited.Name != input["name"] || edited.RefreshError == "" || strings.Contains(edited.RefreshError, "fixture-token") || len(edited.Catalog) != 3 {
 		t.Fatal("保存后获取失败应说明结果并保留原目录", edited)
 	}
 	manual := bp.Values{"models": []bp.Values{{"id": model.ID, "contextWindow": 12345, "reasoning": false}, {"id": "local", "reasoningEffort": "max"}}}
-	edited = request[board.SupplierInfo](c, "PUT", path+"/models", manual, 200)
+	edited = request[service.SupplierInfo](c, "PUT", path+"/models", manual, 200)
 	if calls.Load() != 2 || edited.Clients["codex"].Models[0] != "gpt-4o" {
 		t.Fatal("修改手动参数不应刷新目录或更换默认模型")
 	}
@@ -74,11 +74,11 @@ func TestSupplierSavedCatalogAndOverrides(t *testing.T) {
 	manual["defaultModel"] = model.ID
 	request[any](c, "PUT", path+"/models", manual, 200)
 	request[any](c, "POST", path+"/models/refresh", nil, 422)
-	stored := request[[]board.SupplierInfo](c, "GET", "suppliers", nil, 200)[0]
+	stored := request[[]service.SupplierInfo](c, "GET", "suppliers", nil, 200)[0]
 	if len(stored.Catalog) != 4 || stored.DefaultModel != model.ID {
 		t.Fatal("刷新失败后丢失设置", stored)
 	}
-	result := request[board.SupplierInfo](c, "POST", path+"/models/refresh", bp.Values{"baseUrl": gateway.URL + "/wrong"}, 200)
+	result := request[service.SupplierInfo](c, "POST", path+"/models/refresh", bp.Values{"baseUrl": gateway.URL + "/wrong"}, 200)
 	m := result.Catalog[0]
 	if len(result.Catalog) != 2 || result.Catalog[1].ID != "local" || result.Catalog[1].ReasoningEffort != "max" ||
 		m.ContextWindow != 12345 || m.MaxOutputTokens != 32768 ||
@@ -114,14 +114,14 @@ func TestModelOptionsForClient(t *testing.T) {
 		request[any](c, "POST", "profiles", params, 422)
 	}
 	v["modelOptions"] = bp.Values{"reasoningEffort": " ultra "}
-	p := request[board.Profile](c, "POST", "profiles", params, 201)
+	p := request[service.Profile](c, "POST", "profiles", params, 201)
 	if p.Value["modelOptions"].(bp.Values)["reasoningEffort"] != "ultra" {
 		t.Fatal(p)
 	}
 	v["provider"] = "claude"
 	request[any](c, "PUT", "profiles/"+p.ID, params, 422)
 	v["modelOptions"] = bp.Values{}
-	p = request[board.Profile](c, "PUT", "profiles/"+p.ID, params, 200)
+	p = request[service.Profile](c, "PUT", "profiles/"+p.ID, params, 200)
 	if _, ok := p.Value["modelOptions"]; ok {
 		t.Fatal("清空后应与旧配置一致", p)
 	}
@@ -130,7 +130,7 @@ func TestModelOptionsForClient(t *testing.T) {
 func TestBatchApplySupplier(t *testing.T) {
 	c := newAPIClient(t)
 	t.Setenv("PENDING_KEY", "")
-	sup := request[board.SupplierInfo](c, "POST", "suppliers", bp.Values{
+	sup := request[service.SupplierInfo](c, "POST", "suppliers", bp.Values{
 		"name": "统一", "keyEnv": "PENDING_KEY", "baseUrl": "https://example.test", "protocols": []string{"responses", "anthropic"},
 		"defaultModel": "team", "overrides": bp.Values{"claude": bp.Values{"protocol": "anthropic", "baseUrl": "https://example.test/claude", "models": []string{"assist"}}},
 	}, 201)
@@ -138,14 +138,14 @@ func TestBatchApplySupplier(t *testing.T) {
 		t.Fatal("自定义模型与客户端例外未保留", sup)
 	}
 	checkSupplierViews(c)
-	create := func(client string) board.Profile {
+	create := func(client string) service.Profile {
 		v := bp.Values{"provider": client, "model": "old", "instructions": "保留指令", "mcpIds": []string{}, "skillIds": []string{}, "mcpOnly": true, "launchId": "native"}
-		return request[board.Profile](c, "POST", "profiles", bp.Values{"name": client, "value": v}, 201)
+		return request[service.Profile](c, "POST", "profiles", bp.Values{"name": client, "value": v}, 201)
 	}
 	codex, gemini := create("codex"), create("gemini")
 	path := "suppliers/" + sup.ID + "/apply"
 	targets := bp.Values{"clients": []string{"codex", "claude"}, "profiles": []string{codex.ID, "missing-profile"}}
-	get := func() bp.Values { return request[[]board.Profile](c, "GET", "profiles", nil, 200)[0].Value }
+	get := func() bp.Values { return request[[]service.Profile](c, "GET", "profiles", nil, 200)[0].Value }
 	checkDefaults := func(want string) {
 		t.Helper()
 		for _, p := range request[[]bp.Values](c, "GET", "providers", nil, 200) {
@@ -162,7 +162,7 @@ func TestBatchApplySupplier(t *testing.T) {
 	targets["profiles"] = []string{codex.ID, gemini.ID}
 	request[any](c, "POST", path, targets, 200)
 	checkDefaults(sup.ID)
-	profiles := request[[]board.Profile](c, "GET", "profiles", nil, 200)
+	profiles := request[[]service.Profile](c, "GET", "profiles", nil, 200)
 	if profiles[1].Value["supplierId"] != sup.ID || sup.Clients["gemini"].ClientProtocol != "gemini" || sup.Clients["gemini"].Protocol != "responses" {
 		t.Fatal("需要转接的客户端应能应用统一供应商")
 	}

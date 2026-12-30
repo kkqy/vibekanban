@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules"
 )
 
 // 只跟踪代理实际读过的任务。一次调用同时读取变更前后快照时，以更新的版本为准。
@@ -95,18 +96,6 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 					}
 				}
 				return value, nil
-			case "agent.default", "agent.profile":
-				id := p.DefaultProfileID
-				if n.Kind == "agent.profile" {
-					id = n.Str("profileId")
-				}
-				v, err := profile(b.db, id)
-				return v.Value, err
-			case "session.agent":
-				s, err := readSession(b.db, p.ID, in)
-				return s.Value, err
-			case "task.session.get":
-				return taskSession(b.db, p.ID, in)
 			case "task.get":
 				t, err := task(b.db, numberID(in["id"]))
 				if err != nil || t.ProjectID != p.ID {
@@ -144,6 +133,9 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 			case "file.read", "file.exists", "file.list", "file.search.name", "file.search.content":
 				return readFiles(w.ctx, p.Path, n.Kind, in)
 			}
+			if owner, def := modules.Lookup(n.Kind); def != nil && def.Runtime == "read" {
+				return b.services[owner.ID].Read(p.ID, p.DefaultProfileID, n, in)
+			}
 			return nil, fmt.Errorf("不支持的读取节点 %s", n.Kind)
 		},
 	})
@@ -177,10 +169,6 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		}
 		if n.Kind != "call.progress" {
 			exit = ""
-		}
-	case "task.session.set", "task.session.remove":
-		if err := changeTaskSession(tx, r, n.Kind, in, out); err != nil {
-			return err
 		}
 	case "document.read", "document.create", "document.edit", "document.append", "document.move", "document.delete", "task.document.link", "task.document.unlink":
 		err := b.documentAction(tx, r.ProjectID, n.Kind, in, out, origin)
@@ -418,7 +406,13 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 	case "ui.input", "ui.choose.single", "ui.choose.multiple", "ui.confirm", "ui.buttons", "debug.break":
 		return createRequest(tx, w)
 	default:
-		return fmt.Errorf("无法执行 %s", n.Kind)
+		owner, def := modules.Lookup(n.Kind)
+		if def == nil || def.Runtime != "write" {
+			return fmt.Errorf("无法执行 %s", n.Kind)
+		}
+		if err := b.services[owner.ID].Write(tx, r.ProjectID, r.ID, n.Kind, in, out); err != nil {
+			return err
+		}
 	}
 	return r.advance(tx, p, s, out, exit, nil)
 }

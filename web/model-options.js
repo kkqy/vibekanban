@@ -1,5 +1,13 @@
 import { button, esc, field, input, select, option, uid } from './ui.js'
 
+const shortProtocol = { responses: 'Responses', openai: 'Chat', anthropic: 'Messages', gemini: 'Gemini' }
+
+export function routeLabel({ protocol, clientProtocol }) {
+  return clientProtocol
+    ? '按次转接 ' + shortProtocol[clientProtocol] + ' → ' + shortProtocol[protocol]
+    : '原生直连 ' + shortProtocol[protocol]
+}
+
 const fields = {
   codex: [['reasoningEffort', '推理强度']],
   claude: [

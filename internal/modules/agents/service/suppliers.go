@@ -1,14 +1,17 @@
-package board
+package service
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kkqy/vibekanban/internal/agent"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/tidwall/gjson"
 )
 
@@ -18,13 +21,13 @@ type SupplierInfo struct {
 	RefreshError string `json:"refreshError,omitempty"`
 }
 
-func (b *Board) supplierInfo(s agent.Supplier) SupplierInfo {
+func (b *Agents) supplierInfo(s agent.Supplier) SupplierInfo {
 	s.Clients = s.Endpoints()
 	s.Catalog = s.AvailableModels()
-	return SupplierInfo{Supplier: s, MissingKey: s.MissingKey(*b.keys.Load())}
+	return SupplierInfo{Supplier: s, MissingKey: s.MissingKey(*b.Credentials.Load())}
 }
 
-func scanSupplier(row scanner) (agent.Supplier, error) {
+func scanSupplier(row modhost.Scanner) (agent.Supplier, error) {
 	var raw []byte
 	var s agent.Supplier
 	if err := row.Scan(&raw); err != nil {
@@ -34,26 +37,26 @@ func scanSupplier(row scanner) (agent.Supplier, error) {
 	return s, err
 }
 
-func (b *Board) Suppliers() ([]SupplierInfo, error) {
-	return collect(b.db, `SELECT body FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row scanner) (SupplierInfo, error) {
+func (b *Agents) Suppliers() ([]SupplierInfo, error) {
+	return modhost.Collect(b.DB, `SELECT body FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row modhost.Scanner) (SupplierInfo, error) {
 		s, err := scanSupplier(row)
 		return b.supplierInfo(s), err
 	})
 }
 
-func (b *Board) Supplier(id string) (SupplierInfo, error) {
-	s, err := scanSupplier(b.db.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+func (b *Agents) Supplier(id string) (SupplierInfo, error) {
+	s, err := scanSupplier(b.DB.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
 	return b.supplierInfo(s), err
 }
 
 const supplierWithoutModels = `json_remove(body,'$.catalog','$.models')`
 
 // 只有按协议自动选模型时才需要目录中的标识，顺序与 preferredModel 一致。
-func (b *Board) SupplierSummaries() ([]SupplierInfo, error) {
-	return collect(b.db, `SELECT `+supplierWithoutModels+`,
+func (b *Agents) SupplierSummaries() ([]SupplierInfo, error) {
+	return modhost.Collect(b.DB, `SELECT `+supplierWithoutModels+`,
 		CASE WHEN json_extract(body,'$.baseUrl') IS NOT NULL AND coalesce(json_extract(body,'$.defaultModel'),'')=''
 			THEN body ELSE '' END
-		FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row scanner) (SupplierInfo, error) {
+		FROM suppliers ORDER BY json_extract(body,'$.name'),id`, func(row modhost.Scanner) (SupplierInfo, error) {
 		var raw []byte
 		var source string
 		if err := row.Scan(&raw, &source); err != nil {
@@ -75,14 +78,14 @@ func (b *Board) SupplierSummaries() ([]SupplierInfo, error) {
 		}
 		s.Clients = s.Endpoints()
 		s.Catalog = nil
-		return SupplierInfo{Supplier: s, MissingKey: s.MissingKey(*b.keys.Load())}, nil
+		return SupplierInfo{Supplier: s, MissingKey: s.MissingKey(*b.Credentials.Load())}, nil
 	})
 }
 
 // 绑定只校验客户端兼容性，模型参数留到实际调用时选取。
 const supplierBindingSQL = "SELECT " + supplierWithoutModels + " FROM suppliers WHERE id=?"
 
-func connection(q queryer, client, id, model string, options agent.ModelOptions) (agent.Connection, error) {
+func Connection(q modhost.Queryer, client, id, model string, options agent.ModelOptions) (agent.Connection, error) {
 	if id == "" || id == "native" {
 		// Gemini 原生配置保留登录和会话目录，不覆盖调查代理的模型。
 		options.InvestigatorModel = ""
@@ -91,7 +94,7 @@ func connection(q queryer, client, id, model string, options agent.ModelOptions)
 	return scanConnection(q.QueryRow("SELECT body FROM suppliers WHERE id=?", id), client, model, options)
 }
 
-func scanConnection(row scanner, client, model string, options agent.ModelOptions) (agent.Connection, error) {
+func scanConnection(row modhost.Scanner, client, model string, options agent.ModelOptions) (agent.Connection, error) {
 	s, err := scanSupplier(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return agent.Connection{}, errors.New("原供应商已移除，请重新选择供应商")
@@ -123,14 +126,14 @@ func supplierUsage(tx *sql.Tx, id string, keep map[string]agent.Endpoint) error 
 	return rows.Err()
 }
 
-func (b *Board) SaveSupplier(id string, s agent.Supplier) (SupplierInfo, error) {
+func (b *Agents) SaveSupplier(id string, s agent.Supplier) (SupplierInfo, error) {
 	if err := s.Validate(); err != nil {
 		return SupplierInfo{}, err
 	}
 	s.ID = id
 	// 自动发现的目录和版本路径只由服务器更新，修改默认值和手工参数时保留。
 	s.Catalog, s.OpenAIFallback = nil, false
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.Update(func(tx *sql.Tx) error {
 		var exists bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM suppliers WHERE json_extract(body,'$.name')=? AND id!=?)`, s.Name, id).Scan(&exists); err != nil {
 			return err
@@ -139,8 +142,8 @@ func (b *Board) SaveSupplier(id string, s agent.Supplier) (SupplierInfo, error) 
 			return errors.New("已有同名供应商，请更换名称")
 		}
 		if id == "" {
-			s.ID = uid()
-			_, err := tx.Exec("INSERT INTO suppliers(id,body) VALUES(?,?)", s.ID, encode(s))
+			s.ID = rand.Text()
+			_, err := tx.Exec("INSERT INTO suppliers(id,body) VALUES(?,?)", s.ID, modhost.Encode(s))
 			return err
 		}
 		previous, err := scanSupplier(tx.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
@@ -153,7 +156,7 @@ func (b *Board) SaveSupplier(id string, s agent.Supplier) (SupplierInfo, error) 
 		if err := supplierUsage(tx, id, s.Endpoints()); err != nil {
 			return err
 		}
-		return tx.QueryRow("UPDATE suppliers SET body=? WHERE id=? RETURNING id", encode(s), id).Scan(&s.ID)
+		return tx.QueryRow("UPDATE suppliers SET body=? WHERE id=? RETURNING id", modhost.Encode(s), id).Scan(&s.ID)
 	})
 	return b.supplierInfo(s), err
 }
@@ -164,10 +167,10 @@ type SupplierConfig struct {
 }
 
 // 先落库再查询模型。密钥只写入密钥文件，不随供应商记录或模型目录返回。
-func (b *Board) ConfigureSupplier(ctx context.Context, id string, input SupplierConfig) (SupplierInfo, error) {
+func (b *Agents) ConfigureSupplier(ctx context.Context, id string, input SupplierConfig) (SupplierInfo, error) {
 	key := strings.TrimSpace(input.APIKey)
 	if key != "" && strings.TrimSpace(input.KeyEnv) == "" {
-		input.KeyEnv = "SUPPLIER_" + strings.ToUpper(uid())
+		input.KeyEnv = "SUPPLIER_" + strings.ToUpper(rand.Text())
 	}
 	saved, err := b.SaveSupplier(id, input.Supplier)
 	if err != nil {
@@ -191,29 +194,29 @@ func (b *Board) ConfigureSupplier(ctx context.Context, id string, input Supplier
 	return updated, nil
 }
 
-func (b *Board) RefreshSupplierModels(ctx context.Context, id string) (SupplierInfo, error) {
-	s, err := scanSupplier(b.db.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
+func (b *Agents) RefreshSupplierModels(ctx context.Context, id string) (SupplierInfo, error) {
+	s, err := scanSupplier(b.DB.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
 	if err != nil {
 		return SupplierInfo{}, err
 	}
-	models, err := s.FetchModels(ctx, *b.keys.Load())
+	models, err := s.FetchModels(ctx, *b.Credentials.Load())
 	if err != nil {
 		return SupplierInfo{}, err
 	}
 	// 请求期间不占用数据库事务，只更新目录及其版本路径，保留用户正在调整的模型和绑定。
-	err = b.update(func(tx *sql.Tx) error {
+	err = b.Update(func(tx *sql.Tx) error {
 		var err error
 		s, err = scanSupplier(tx.QueryRow(`UPDATE suppliers SET body=json_set(body,'$.catalog',json(?),'$.openaiFallback',json(?))
-			WHERE id=? AND json_extract(body,'$.baseUrl')=? RETURNING body`, encode(models), encode(s.OpenAIFallback), id, s.BaseURL))
+			WHERE id=? AND json_extract(body,'$.baseUrl')=? RETURNING body`, modhost.Encode(models), modhost.Encode(s.OpenAIFallback), id, s.BaseURL))
 		return err
 	})
 	return b.supplierInfo(s), err
 }
 
 // 调整模型参数不需要重新请求供应商。
-func (b *Board) SaveSupplierModels(id, defaultModel string, models []agent.Model) (SupplierInfo, error) {
+func (b *Agents) SaveSupplierModels(id, defaultModel string, models []agent.Model) (SupplierInfo, error) {
 	var s agent.Supplier
-	err := b.update(func(tx *sql.Tx) error {
+	err := b.Update(func(tx *sql.Tx) error {
 		var err error
 		s, err = scanSupplier(tx.QueryRow("SELECT body FROM suppliers WHERE id=?", id))
 		if err != nil {
@@ -226,14 +229,14 @@ func (b *Board) SaveSupplierModels(id, defaultModel string, models []agent.Model
 		if err = s.Validate(); err != nil {
 			return err
 		}
-		_, err = tx.Exec("UPDATE suppliers SET body=? WHERE id=?", encode(s), id)
+		_, err = tx.Exec("UPDATE suppliers SET body=? WHERE id=?", modhost.Encode(s), id)
 		return err
 	})
 	return b.supplierInfo(s), err
 }
 
-func (b *Board) RemoveSupplier(id string) error {
-	return b.update(func(tx *sql.Tx) error {
+func (b *Agents) RemoveSupplier(id string) error {
+	return b.Update(func(tx *sql.Tx) error {
 		if err := supplierUsage(tx, id, nil); err != nil {
 			return err
 		}
@@ -241,14 +244,14 @@ func (b *Board) RemoveSupplier(id string) error {
 	})
 }
 
-func (b *Board) SetDefaultSupplier(client, id string) error {
+func (b *Agents) SetDefaultSupplier(client, id string) error {
 	if len(agent.Protocols(client)) == 0 {
-		return ErrMissing
+		return modhost.ErrMissing
 	}
 	if id != "" && id != "native" {
 		return b.ApplySupplier(id, SupplierTargets{Clients: []string{client}})
 	}
-	return b.update(func(tx *sql.Tx) error {
+	return b.Update(func(tx *sql.Tx) error {
 		_, err := tx.Exec("DELETE FROM agent_defaults WHERE provider=?", client)
 		return err
 	})
@@ -261,11 +264,11 @@ type SupplierTargets struct {
 }
 
 // 应用时只修改默认供应商和指定配置的引用，保留指令、启动方案及扩展。
-func (b *Board) ApplySupplier(id string, targets SupplierTargets) error {
+func (b *Agents) ApplySupplier(id string, targets SupplierTargets) error {
 	if len(targets.Clients)+len(targets.Profiles) == 0 {
 		return errors.New("请选择要应用的客户端或代理配置")
 	}
-	return b.update(func(tx *sql.Tx) error {
+	return b.Update(func(tx *sql.Tx) error {
 		s, err := scanSupplier(tx.QueryRow(supplierBindingSQL, id))
 		if err != nil {
 			return err
@@ -281,7 +284,7 @@ func (b *Board) ApplySupplier(id string, targets SupplierTargets) error {
 			}
 		}
 		for _, pid := range targets.Profiles {
-			p, err := profile(tx, pid)
+			p, err := LoadProfile(tx, pid)
 			if err != nil {
 				return err
 			}
@@ -293,7 +296,7 @@ func (b *Board) ApplySupplier(id string, targets SupplierTargets) error {
 			if targets.Model != nil {
 				p.Value["model"] = strings.TrimSpace(*targets.Model)
 			}
-			if _, err := tx.Exec("UPDATE agent_profiles SET value_json=?,updated_at=? WHERE id=?", encode(p.Value), now(), pid); err != nil {
+			if _, err := tx.Exec("UPDATE agent_profiles SET value_json=?,updated_at=? WHERE id=?", modhost.Encode(p.Value), time.Now().UnixMilli(), pid); err != nil {
 				return err
 			}
 		}

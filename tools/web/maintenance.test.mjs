@@ -85,6 +85,9 @@ test('恢复只替换缺失的代理，默认配置和同名配置都需用户�
   }
   const load = () => form.elements.file.onchange({ target: { files: [{ text: async () => JSON.stringify(backup) }] } })
   await load()
+  assert.match(controls['.restore-profiles'].innerHTML, /模块管理/)
+  state.modulePages = [{ moduleId: 'agent', path: 'agents' }]
+  await load()
   assert.match(controls['.restore-profiles'].innerHTML, /前往代理中心/)
   assert.equal(controls['[type=submit]'].disabled, true)
   state.profiles = [
