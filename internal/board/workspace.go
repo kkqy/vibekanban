@@ -1,39 +1,18 @@
 package board
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/kkqy/vibekanban/internal/agent"
+	"github.com/kkqy/vibekanban/internal/projectcmd"
 )
 
 func git(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = agent.ChildEnv()
-	if args[0] == "clone" {
-		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=http:https:ssh:file")
-	}
-	if index != "" {
-		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
-	}
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	err := runProjectCommand(ctx, cmd)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if err != nil {
-		return nil, fmt.Errorf("Git %s 失败（%w）%s", args[0], err, strings.TrimSpace(stderr.String()))
-	}
-	return out.Bytes(), nil
+	return projectcmd.Git(ctx, "git", dir, index, args...)
 }
 
 type Artifacts struct {

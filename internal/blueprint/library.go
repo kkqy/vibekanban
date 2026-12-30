@@ -4,6 +4,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/modules"
 )
 
 // Menu 只用于创建节点。组样式与执行类别分开，例如「任务管理」也包含读取会话的函数。
@@ -145,11 +147,6 @@ var nodeGroups = []struct {
 	{"开发工具", "action", false, []nodeEntry{
 		{"file.write", "写入文件", nil},
 		{"file.append", "追加文件", nil},
-		{"git.status", "获取 Git 状态", nil},
-		{"git.diff.working", "查看工作区差异", nil},
-		{"git.diff.staged", "查看暂存区差异", nil},
-		{"git.diff.versions", "对比两个版本", nil},
-		{"git.log", "获取提交记录", nil},
 		{"project.command", "执行项目命令", nil},
 	}},
 	{"常量", "constant", true, []nodeEntry{
@@ -295,6 +292,13 @@ func Library() []Descriptor {
 				d.Config = options
 			}
 			d.Menu = menu
+			list = append(list, d)
+		}
+	}
+	for _, m := range modules.All() {
+		for _, node := range m.Nodes {
+			d, _ := Describe(Node{Kind: node.Kind}, graph, catalog)
+			d.Menu = &Menu{Group: m.Name, Style: d.Category, Order: len(list)}
 			list = append(list, d)
 		}
 	}

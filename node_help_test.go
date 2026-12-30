@@ -6,31 +6,26 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/kkqy/vibekanban/docs/design"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
 func TestNodeHelpCoversLibrary(t *testing.T) {
 	// 文档拆成多个主题文件，新增、改名或删除节点时都需要同步检查。
-	files, err := design.NodeHelp.ReadDir("node-help")
+	files, err := nodeHelpSources()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sources := map[string]string{}
-	for _, file := range files {
-		data, err := design.NodeHelp.ReadFile("node-help/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
+	for file, data := range files {
 		var articles map[string]nodeArticle
 		if err := json.Unmarshal(data, &articles, json.RejectUnknownMembers(true)); err != nil {
-			t.Fatal(file.Name(), err)
+			t.Fatal(file, err)
 		}
 		for kind := range articles {
 			if previous, ok := sources[kind]; ok {
-				t.Errorf("%s 同时出现在 %s 和 %s", kind, previous, file.Name())
+				t.Errorf("%s 同时出现在 %s 和 %s", kind, previous, file)
 			}
-			sources[kind] = file.Name()
+			sources[kind] = file
 		}
 	}
 

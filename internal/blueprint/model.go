@@ -2,16 +2,18 @@
 package blueprint
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/modules"
+	"github.com/kkqy/vibekanban/internal/nodemodule"
 )
 
-type Values = map[string]any
+type Values = nodemodule.Values
 
 type Graph struct {
 	Format     int         `json:"format"`
@@ -79,33 +81,9 @@ type Catalog struct {
 	Operations []Operation `json:"operations"`
 }
 
-type Field struct {
-	ID          string `json:"id"`
-	Key         string `json:"key,omitempty"`
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Description string `json:"description,omitempty"`
-	Required    bool   `json:"required,omitzero"`
-	Rule        Values `json:"rule,omitempty"`
-}
-
-// ExternalKey 用于调用方的输入和结果，蓝图内的连线仍使用字段 ID。
-func (f Field) ExternalKey() string { return cmp.Or(f.Key, f.ID) }
-
-type TypeDef struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Kind    string   `json:"kind"`
-	Base    string   `json:"base,omitempty"`
-	Fields  []Field  `json:"fields,omitempty"`
-	Members []Member `json:"members,omitempty"`
-}
-
-type Member struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Value any    `json:"value"`
-}
+type Field = nodemodule.Field
+type TypeDef = nodemodule.TypeDef
+type Member = nodemodule.Member
 
 type Operation struct {
 	ID            string  `json:"id"`
@@ -185,7 +163,7 @@ func (g Graph) Variable(id string) (Variable, bool) {
 	return Variable{}, false
 }
 
-var builtins = []TypeDef{
+var coreTypes = []TypeDef{
 	{ID: "taskRun", Name: "任务执行", Kind: "struct", Fields: []Field{
 		{ID: "id", Name: "执行标识", Type: "text"},
 		{ID: "blueprintId", Name: "蓝图标识", Type: "text"},
@@ -245,13 +223,13 @@ var builtins = []TypeDef{
 		{ID: "createdAt", Name: "创建时间", Type: "text"},
 	}},
 	{ID: "provider", Name: "代理类型", Kind: "enum", Base: "text", Members: []Member{
-		{"codex", "Codex", "codex"}, {"claude", "Claude Code", "claude"}, {"gemini", "Gemini CLI", "gemini"}, {"opencode", "OpenCode", "opencode"}, {"api", "内置代理", "api"},
+		{ID: "codex", Name: "Codex", Value: "codex"}, {ID: "claude", Name: "Claude Code", Value: "claude"}, {ID: "gemini", Name: "Gemini CLI", Value: "gemini"}, {ID: "opencode", Name: "OpenCode", Value: "opencode"}, {ID: "api", Name: "内置代理", Value: "api"},
 	}},
 	{ID: "status", Name: "任务状态", Kind: "enum", Base: "text", Members: []Member{
-		{"todo", "未完成", "todo"}, {"doing", "进行中", "doing"}, {"done", "已完成", "done"},
+		{ID: "todo", Name: "未完成", Value: "todo"}, {ID: "doing", Name: "进行中", Value: "doing"}, {ID: "done", Name: "已完成", Value: "done"},
 	}},
 	{ID: "source", Name: "事件来源", Kind: "enum", Base: "text", Members: []Member{
-		{"user", "用户", "user"}, {"blueprint", "蓝图", "blueprint"},
+		{ID: "user", Name: "用户", Value: "user"}, {ID: "blueprint", Name: "蓝图", Value: "blueprint"},
 	}},
 	{ID: "agent", Name: "代理", Kind: "struct", Fields: []Field{
 		{ID: "provider", Name: "代理类型", Type: "enum:provider"}, {ID: "model", Name: "模型", Type: "text"},
@@ -271,6 +249,14 @@ var builtins = []TypeDef{
 		{ID: "completedAt", Name: "完成时间", Type: "text"}, {ID: "archivedAt", Name: "归档时间", Type: "text"},
 	}},
 }
+
+var builtins = func() []TypeDef {
+	types := coreTypes
+	for _, m := range modules.All() {
+		types = append(types, m.Types...)
+	}
+	return types
+}()
 
 func Builtins() []TypeDef { return builtins }
 

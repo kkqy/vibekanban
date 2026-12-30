@@ -217,7 +217,8 @@ func (b *Board) endpoint(q queryer, id string) (operationEndpoint, error) {
 	if err != nil {
 		return target, err
 	}
-	if !slices.Contains(p.Entries["operation:"+id], target.entry) || !hasReply(p, target.entry, id) {
+	if slices.ContainsFunc(p.Modules, b.unavailableModule()) ||
+		!slices.Contains(p.Entries["operation:"+id], target.entry) || !hasReply(p, target.entry, id) {
 		return target, ErrOperationUnavailable
 	}
 	target.catalog = p.Catalog

@@ -72,11 +72,6 @@ const icons = {
   'file.exists': 'check',
   'file.write': 'save',
   'file.append': 'edit',
-  'git.status': 'git',
-  'git.log': 'history',
-  'git.diff.working': 'branch',
-  'git.diff.staged': 'branch',
-  'git.diff.versions': 'branch',
   'ui.diff.text': 'branch',
   'ui.diff.patch': 'branch',
   'ui.buttons': 'keyboard',
@@ -152,7 +147,8 @@ const symbols = {
   'math.add': '+', 'math.sub': '−', 'math.mul': '×', 'math.div': '÷', 'math.mod': '%', 'math.pow': 'xⁿ',
   'math.abs': '|x|', 'math.floor': '⌊x⌋', 'math.ceil': '⌈x⌉',
 }
-export function nodeIcon(kind) {
+export function nodeIcon(kind, glyph = nodeDefinition(kind)?.icon) {
+  if (glyph) return icon(glyph, 17)
   if (symbols[kind]) return `<b>${esc(symbols[kind])}</b>`
   const group = kind.split('.')[0]
   return icon(icons[kind] || { event: 'bolt', operation: 'play', array: 'list', time: 'clock', text: 'file', math: 'grid' }[group] || 'folder', 17)
@@ -166,6 +162,8 @@ export function stepLabel(kind, step) {
   return step.requestId ? '待回答' : '待汇合'
 }
 function nodeState(s, n, singleExit) {
+  if (!s.detail && (nodeDefinition(n.kind)?.problem || n.members?.some(id => nodeDefinition(s.layout[id].kind)?.problem)))
+    return ['error', '模块不可用']
   const steps = n.steps || []
   const active = steps.filter((st) => !st.finishedAt)
   if (active.length) {
@@ -197,7 +195,9 @@ function caption(s, n) {
     )
     return field?.name || '整个值'
   }
-  const original = n.label && ['action', 'function'].includes(n.category) && nodeDefinition(n.kind)?.name
+  const definition = nodeDefinition(n.kind)
+  if (definition?.moduleId) return (!s.detail && definition.problem) || (n.label ? definition.name : definition.menu.group)
+  const original = n.label && ['action', 'function'].includes(n.category) && definition?.name
   if (original && !n.kind.startsWith('array.')) return original
   const event = changeEventDefinition(n.kind)
   if (event) {
@@ -314,7 +314,6 @@ function caption(s, n) {
           array: original || '数组',
           text: '文本',
           time: '时间',
-          git: 'Git 查询',
           file: '项目文件',
           debug: '调试',
           ui: '用户交互',
@@ -478,7 +477,8 @@ export function nodeShape(s, n) {
     kind = 'source'
     const output = n.ports[0]
     const type = esc(typeName(output.type, s.catalog))
-    html = `<div class="row">${title}<span style="color:${pinColor(output)}">${type}</span></div>
+    const glyph = nodeDefinition(n.kind)?.moduleId ? nodeIcon(n.kind) : ''
+    html = `<div class="row">${glyph}${title}<span style="color:${pinColor(output)}">${type}</span></div>
      <div class="row"><small title="${sub}">${sub}</small>${status}</div>`
   } else {
     if (controls.includes(n.kind)) kind = 'control'

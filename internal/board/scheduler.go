@@ -8,6 +8,7 @@ import (
 	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules"
 )
 
 type work struct {
@@ -231,14 +232,10 @@ func (b *Board) perform(w *work) {
 			if w.node.Kind == "project.command" && d == nil && out["code"] != 0 {
 				exit = "notPassed"
 			}
-		case "git.status", "git.diff.working", "git.diff.staged", "git.diff.versions", "git.log":
-			external = true
-			ctx, cancel := context.WithTimeout(w.ctx, b.settings.Load().limit)
-			var err error
-			out, err = queryGit(ctx, w.project.Path, w.node.Kind, w.inputs.Values)
-			cancel()
-			if err != nil {
-				d = &bp.Diagnostic{Code: "git_failed", NodeID: w.node.ID, Message: err.Error()}
+		default:
+			if m, node := modules.Lookup(w.node.Kind); node != nil && node.Execute != nil {
+				external = true
+				out, d = b.executeModule(w, m, node)
 			}
 		}
 	}

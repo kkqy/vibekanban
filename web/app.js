@@ -168,8 +168,8 @@ async function load(changes) {
       full ? request('profiles') : S.profiles,
       full ? request(page === 'suppliers' ? 'suppliers' : 'suppliers?summary=true') : S.suppliers,
       request('requests?summary=true'),
-      page === 'settings' ? Promise.all([request('settings'), request('settings/keys'), request('apps')]) : more ? request(more) : null,
-      graph && !S.nodes.length ? request('nodes') : S.nodes,
+      page === 'settings' ? Promise.all([request('settings'), request('settings/keys'), request('apps'), request('modules')]) : more ? request(more) : null,
+      graph && full ? request('nodes') : S.nodes,
       S.loaded ? S.builtins : request('types'),
       loadView(page),
     ])
@@ -203,6 +203,7 @@ async function load(changes) {
     : []
   if (hash !== location.hash) return
   if (full && project && project.id !== selected) selectProject(project.id)
+  const modulesChanged = graph && full && nodes.some((node, i) => node.problem !== S.nodes[i]?.problem)
   Object.assign(S, {
     page,
     id,
@@ -236,7 +237,7 @@ async function load(changes) {
   main.classList.toggle('studio', graph && !!project)
   if (S.page !== 'task' && drawer.open) drawer.close()
   if (graph && project) {
-    if (editor) await editor.refresh(extra, tab)
+    if (editor) await editor.refresh(extra, tab, modulesChanged)
     else editor = await view.openStudio(main, page, id, tab, extra)
   } else if (!project && !management && S.page !== 'requests') {
     main.innerHTML = onboarding()
@@ -271,7 +272,7 @@ async function load(changes) {
         break
       case 'settings':
         renderSettings(main, ...extra)
-        if (first && id === 'apps') $('[aria-controls=settings-apps]').click()
+        if (first && ['apps', 'modules'].includes(id)) $('[aria-controls=settings-' + id + ']').click()
         break
       case 'suppliers':
         renderSuppliers(main, first)

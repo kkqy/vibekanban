@@ -44,11 +44,18 @@ export function palette(s, bound, selectedVariable) {
   const itemType = type.endsWith('[]') ? type.slice(0, -2) : pin?.type
   const definitions = [...S.builtins, ...S.catalog.types]
   const shapes = shapeTypes(definitions)
-  for (const { kind, name, menu, configSchema } of [...S.nodes].sort((a, b) => a.menu.order - b.menu.order)) {
+  for (const node of [...S.nodes].sort((a, b) => a.menu.order - b.menu.order)) {
+    const { kind, name, menu, configSchema } = node
     if (selectedVariable && kind !== 'variable.get') continue
     const { group, style } = menu
     const add = (config, caption = name, extra) =>
       list.push({ group, style, kind, config, name: caption, ...extra })
+    if (node.moduleId) {
+      const { configFields = [], problem } = node
+      if (!bound || !problem)
+        add(Object.fromEntries(configFields.map(f => [f.key, f.default ?? ''])), name, { problem })
+      continue
+    }
     const target = operationTarget(kind)
     if (target) {
       for (const o of S.catalog.operations) {
@@ -199,9 +206,11 @@ export function paletteIndex(items) {
   })
 }
 
-export function paletteGroups(items) {
+export function paletteGroups(items, tab) {
   const groups = new Map()
   for (const [i, item] of items.entries()) {
+    const kind = ['event', 'action'].includes(item.style) ? 'flow' : 'data'
+    if (tab && tab !== kind) continue
     let children = groups
     let group
     const root = { id: item.group, name: item.group }
@@ -223,15 +232,14 @@ function bindPalette(box, items, open, add) {
   const input = box.querySelector('input[type=search]')
   const tabs = box.querySelector('.palette-tabs')
   const list = box.querySelector('.pick-list')
-  const groups = paletteGroups(items)
   let index
 
   function option(i) {
-    const { name, label, join, style, kind } = items[i]
+    const { name, label, join, style, kind, problem } = items[i]
     const caption = input.value.trim() ? name : label || name
     const pin = join ? `<small>${esc(join.name)} ${esc(typeName(join.type))}</small>` : ''
-    return `<button type="button" draggable="true" class="palette-item" data-index="${i}" title="${esc(name)}">
-      <span class="palette-symbol bp-${style}">${nodeIcon(kind)}</span><span>${esc(caption)}${pin}</span></button>`
+    return `<button type="button" ${problem ? 'disabled' : 'draggable="true"'} class="palette-item" data-index="${i}" title="${esc(problem || name)}">
+      <span class="palette-symbol bp-${style}">${nodeIcon(kind)}</span><span>${esc(caption)}${pin}${problem ? '<small>模块不可用</small>' : ''}</span></button>`
   }
 
   function section({ id, name, children, indices }) {
@@ -273,10 +281,7 @@ function bindPalette(box, items, open, add) {
     }
     const tab = tabs?.querySelector('[aria-pressed=true]').dataset.kind
     list.replaceChildren()
-    for (const group of groups.values()) {
-      const kind = ['event', 'action'].includes(group.style) ? 'flow' : 'data'
-      if (!tab || tab === kind) list.append(section(group))
-    }
+    for (const group of paletteGroups(items, tab).values()) list.append(section(group))
     if (!list.childElementCount) list.innerHTML = '<p class="hint">没有可连接的节点</p>'
   }
 
@@ -293,11 +298,11 @@ function bindPalette(box, items, open, add) {
     if (e.key === 'Escape' && box.id === 'node-picker') closePicker()
     if (e.key === 'Enter') {
       e.preventDefault()
-      list.querySelector('button')?.click()
+      list.querySelector('button:enabled')?.click()
     }
   }
   box.onclick = (e) => {
-    const item = e.target.closest('[data-index]')
+    const item = e.target.closest('[data-index]:enabled')
     if (item) add(items[item.dataset.index])
   }
   box.ondragstart = (e) => {

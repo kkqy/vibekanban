@@ -88,7 +88,7 @@ export function renderBoard() {
     <span class="space"></span>
     <label class="search">${icon('search', 16)}<input type="search" id="search" autocomplete="off" aria-label="搜索任务" placeholder="搜索标题、内容或编号"><kbd>/</kbd></label>
   </div>
-  <div class="work-notes row wrap">${S.blueprints.some((h) => h.enabled) ? '' : actionLink('blueprints', '蓝图已全部停用，管理蓝图')}
+  <div class="work-notes row wrap">${S.blueprints.some((h) => h.enabled && !h.problem) ? '' : actionLink('blueprints', '暂无蓝图接收事件，管理蓝图')}
     ${!S.project.defaultProfileId ? button('project-edit', '设置默认代理') : profile?.value.provider === 'api' ? actionLink('agents', '默认代理已停用，更换代理') : ''}</div>
   <section id="tasks" aria-label="项目任务"></section>`
   // 后台刷新仅更新卡片时保留搜索框和输入焦点。

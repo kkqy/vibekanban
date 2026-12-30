@@ -94,6 +94,7 @@ export const versionLabel = (h) =>
   h.activeVersion === h.savedVersion
     ? (h.busy ? '运行中 ' : '已生效 ') + 'v' + h.activeVersion
     : `正在运行 v${h.activeVersion}，已保存的 v${h.savedVersion} 将在空闲后生效`
+export const blueprintStatus = (h) => !h.enabled ? '已停用' : h.problem ? '暂停接收事件' : '已启用'
 export const badge = (status, label = statusNames[status] || status) =>
   `<span class="badge ${esc(status)}">${esc(label)}</span>`
 export const changed = (projectId) => window.dispatchEvent(new CustomEvent('vk-change', { detail: projectId }))
@@ -152,6 +153,11 @@ export function fileSize(bytes) {
 }
 export function button(action, label, name, style = 'btn', extra = '') {
   return `<button type="button" class="${style}" data-do="${action}" ${extra}>${name ? icon(name, 17) : ''}${label}</button>`
+}
+export function blueprintToggle({ id, enabled, problem }) {
+  const disabled = !enabled && problem ? ` disabled title="${esc(problem)}"` : ''
+  return button('toggle', enabled ? '停用' : '启用', enabled ? 'pause' : 'play', 'btn compact',
+    `data-id="${esc(id)}"${disabled}`)
 }
 export function iconButton(action, label, name, extra = '') {
   return `<button type="button" class="icon-btn" data-do="${action}" title="${esc(label)}" aria-label="${esc(label)}" ${extra}>${icon(name)}</button>`

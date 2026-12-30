@@ -14,6 +14,7 @@ import (
 	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/board"
+	"github.com/kkqy/vibekanban/internal/modules"
 )
 
 type endpoint func(*http.Request) (any, error)
@@ -110,6 +111,14 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 }
 
 func registerSettings(b *board.Board, route routeFunc) {
+	route("GET /modules", 200, func(r *http.Request) (any, error) { return b.Modules() })
+	type moduleUpdate struct {
+		Enabled  bool              `json:"enabled"`
+		Settings map[string]string `json:"settings"`
+	}
+	route("PUT /modules/{moduleId}", 200, body(func(r *http.Request, update moduleUpdate) (any, error) {
+		return b.SaveModule(r.PathValue("moduleId"), update.Enabled, update.Settings)
+	}))
 	route("GET /settings", 200, func(r *http.Request) (any, error) { return b.Settings(), nil })
 	route("GET /storage", 200, func(r *http.Request) (any, error) {
 		days := b.Settings().RetentionDays
@@ -171,11 +180,25 @@ func registerBlueprints(b *board.Board, route routeFunc) {
 	route("GET /projects/{projectId}/catalog", 200, func(r *http.Request) (any, error) { return b.Catalog(r.PathValue("projectId")) })
 	route("GET /types", 200, func(r *http.Request) (any, error) {
 		// 历史版本仍可解释旧代理值，供用户新选的类型只列出外部客户端。
-		types := slices.Clone(bp.Builtins())
-		for i, d := range types {
-			if d.ID == "provider" {
-				types[i].Members = slices.DeleteFunc(slices.Clone(d.Members), func(m bp.Member) bool { return m.ID == "api" })
+		type builtin struct {
+			bp.TypeDef
+			ModuleID   string `json:"moduleId,omitempty"`
+			ModuleName string `json:"moduleName,omitempty"`
+		}
+		owners := map[string]builtin{}
+		for _, m := range modules.All() {
+			for _, t := range m.Types {
+				owners[t.ID] = builtin{ModuleID: m.ID, ModuleName: m.Name}
 			}
+		}
+		types := make([]builtin, 0, len(bp.Builtins()))
+		for _, d := range bp.Builtins() {
+			if d.ID == "provider" {
+				d.Members = slices.DeleteFunc(slices.Clone(d.Members), func(m bp.Member) bool { return m.ID == "api" })
+			}
+			t := owners[d.ID]
+			t.TypeDef = d
+			types = append(types, t)
 		}
 		return types, nil
 	})
@@ -203,7 +226,12 @@ func registerBlueprints(b *board.Board, route routeFunc) {
 	}))
 	route("GET /nodes", 200, func(r *http.Request) (any, error) {
 		catalog, err := nodeCatalog()
-		return catalog.nodes, err
+		nodes := slices.Clone(catalog.nodes)
+		problems := b.ModuleProblems()
+		for i, n := range nodes {
+			nodes[i].Problem = problems[n.ModuleID]
+		}
+		return nodes, err
 	})
 	route("GET /nodes/help", 200, func(r *http.Request) (any, error) {
 		catalog, err := nodeCatalog()

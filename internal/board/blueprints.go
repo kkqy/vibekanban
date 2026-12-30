@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
@@ -16,6 +17,7 @@ type Blueprint struct {
 	ProjectID     string `json:"projectId"`
 	Name          string `json:"name"`
 	Enabled       bool   `json:"enabled"`
+	Problem       string `json:"problem,omitempty"`
 	ActiveVersion int    `json:"activeVersion"`
 	SavedVersion  int    `json:"savedVersion"`
 	Busy          bool   `json:"busy"`
@@ -54,8 +56,22 @@ func head(q queryer, id string) (Blueprint, error) {
 	return scanHead(q.QueryRow(headSQL+" WHERE id=?", id))
 }
 func (b *Board) Blueprints(pid string) ([]Blueprint, error) {
-	return collect(b.db, headSQL+" WHERE project_id=? ORDER BY rowid", scanHead, pid)
+	list, err := collect(b.db, headSQL+" WHERE project_id=? ORDER BY rowid", scanHead, pid)
+	if err != nil {
+		return nil, err
+	}
+	return list, b.checkModules(list)
 }
+
+func (b *Board) withModuleProblem(h Blueprint, err error) (Blueprint, error) {
+	if err != nil {
+		return h, err
+	}
+	list := []Blueprint{h}
+	err = b.checkModules(list)
+	return list[0], err
+}
+
 func revision(q queryer, id string, version int) (Revision, error) {
 	h, err := head(q, id)
 	if err != nil {
@@ -85,7 +101,9 @@ func loadVersion(q queryer, id string, version int) (Revision, error) {
 }
 
 func (b *Board) Revision(id string, version int) (Revision, error) {
-	return revision(b.db, id, version)
+	rev, err := revision(b.db, id, version)
+	rev.Blueprint, err = b.withModuleProblem(rev.Blueprint, err)
+	return rev, err
 }
 
 func (b *Board) Versions(id string) ([]VersionInfo, error) {
@@ -128,13 +146,19 @@ func (b *Board) listeners(q queryer, pid string) ([]compiledVersion, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, l := range list {
-		list[i].plan, err = b.plan(q, l.id, l.version)
+	// 模块启停只影响新分发，进行中的执行和回放仍使用原版本的编译计划。
+	unavailable := b.unavailableModule()
+	available := list[:0]
+	for _, l := range list {
+		l.plan, err = b.plan(q, l.id, l.version)
 		if err != nil {
 			return nil, err
 		}
+		if !slices.ContainsFunc(l.plan.Modules, unavailable) {
+			available = append(available, l)
+		}
 	}
-	return list, nil
+	return available, nil
 }
 
 func (b *Board) Ports(pid string, g bp.Graph, c *bp.Catalog) (map[string]bp.Descriptor, error) {
@@ -154,7 +178,7 @@ func (b *Board) Validate(pid string, g bp.Graph) ([]bp.Diagnostic, error) {
 		return nil, err
 	}
 	_, diagnostics := bp.Compile(g, c)
-	return diagnostics, nil
+	return append(diagnostics, moduleIssues(g, b.ModuleProblems())...), nil
 }
 
 type preparedRevision struct {
@@ -272,7 +296,7 @@ func (b *Board) CreateBlueprint(pid, name string, enabled bool, g bp.Graph) (Blu
 	err = b.updateProject(&pid, func(tx *sql.Tx) error {
 		return saveRevision(tx, &h, rev)
 	})
-	return h, err
+	return b.withModuleProblem(h, err)
 }
 
 func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool) (Blueprint, error) {
@@ -297,7 +321,7 @@ func (b *Board) UpdateBlueprint(id string, name *string, enabled *bool) (Bluepri
 		_, err = tx.Exec("UPDATE blueprints SET name=?,enabled=? WHERE id=?", h.Name, h.Enabled, id)
 		return err
 	})
-	return h, err
+	return b.withModuleProblem(h, err)
 }
 
 func (b *Board) SaveBlueprint(id string, baseVersion int, g bp.Graph) (Blueprint, error) {
@@ -323,7 +347,7 @@ func (b *Board) SaveBlueprint(id string, baseVersion int, g bp.Graph) (Blueprint
 		}
 		return saveRevision(tx, &h, rev)
 	})
-	return h, err
+	return b.withModuleProblem(h, err)
 }
 
 type VariableValue struct {

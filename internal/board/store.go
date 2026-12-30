@@ -27,6 +27,7 @@ type Runner interface {
 type Board struct {
 	dataDir          string
 	settings         atomic.Pointer[Settings]
+	modules          atomic.Pointer[moduleSettings]
 	keys             atomic.Pointer[agent.Keys]
 	db               *sql.DB // 只读查询
 	writer           *sql.DB // 迁移和运行期写入共用单连接
@@ -74,6 +75,10 @@ func Open(parent context.Context, dataDir string, runner Runner) (*Board, error)
 	if err != nil {
 		return nil, err
 	}
+	modules, err := loadModuleSettings(dataDir)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Join(dataDir, ".tmp"), 0755); err != nil {
 		return nil, err
 	}
@@ -99,6 +104,7 @@ func Open(parent context.Context, dataDir string, runner Runner) (*Board, error)
 		active: map[int64]runningCall{}, creatingProjects: map[string]string{},
 	}
 	b.settings.Store(&settings)
+	b.modules.Store(&modules)
 	b.keys.Store(&keys)
 	if err = b.migrate(); err == nil {
 		err = b.update(b.recoverRuns)

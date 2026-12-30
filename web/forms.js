@@ -144,14 +144,14 @@ export function taskEditor(task, status = 'todo') {
   const project = state.project
   const projectId = task?.projectId || project.id
   const selected = task?.status || status
-  const auto = state.blueprints.some((b) => b.enabled)
+  const auto = state.blueprints.some((b) => b.enabled && !b.problem)
   const form = modalForm(
     task ? '编辑任务' : '在「' + project.name + '」新建任务',
     input('title', '任务标题', task?.title, 'required autofocus placeholder="如，订单列表支持导出 CSV"') +
       area('content', '任务内容', task?.content, 'rows="6" placeholder="写下需求、限制和验收方式"') +
       select('status', '任务状态', stages.map((col) => option(col.id, col.title, selected)).join('')) +
       (!task
-        ? `<small>${auto ? '创建后将按已启用的蓝图处理。' : '已停用所有蓝图，任务将保留在所选列。'}</small>`
+        ? `<small>${auto ? '创建后将按已启用且可用的蓝图处理。' : '暂无蓝图接收事件，任务将保留在所选列。'}</small>`
         : ''),
     task ? '保存修改' : '创建任务',
     async (data) => {

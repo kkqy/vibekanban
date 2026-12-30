@@ -35,6 +35,7 @@ for (const path of [
   '/supplier-forms.js',
   '/clients.js',
   '/settings.js',
+  '/modules.js',
   '/maintenance.js',
   '/monitor.js',
   '/manage-forms.js',

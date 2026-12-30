@@ -12,6 +12,7 @@ type Plan struct {
 	Catalog Catalog
 	Nodes   map[string]Node
 	Layout  map[string]Descriptor
+	Modules []string
 	Entries map[string][]string
 	Next    map[Endpoint]Endpoint
 	Sources map[Endpoint]Endpoint
@@ -68,6 +69,18 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 		if err != nil {
 			issue(n.ID, "", err.Error())
 			continue
+		}
+		if d.ModuleID != "" && !slices.Contains(p.Modules, d.ModuleID) {
+			p.Modules = append(p.Modules, d.ModuleID)
+		}
+		for _, field := range d.ConfigFields {
+			if v, ok := n.Config[field.Key]; ok {
+				if value, ok := v.(string); !ok {
+					issue(n.ID, "", "「"+field.Name+"」应为文本")
+				} else if err := field.Validate(value); err != nil {
+					issue(n.ID, "", err.Error())
+				}
+			}
 		}
 		if d.Category == "event" {
 			key := strings.TrimPrefix(n.Kind, "event.")

@@ -1,10 +1,14 @@
 package blueprint
 
 import (
+	"cmp"
 	"fmt"
 	"iter"
 	"slices"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/modules"
+	nm "github.com/kkqy/vibekanban/internal/nodemodule"
 )
 
 type Port struct {
@@ -20,12 +24,16 @@ type Port struct {
 }
 
 type Descriptor struct {
-	Kind     string       `json:"kind"`
-	Category string       `json:"category"`
-	Name     string       `json:"name"`
-	Ports    []Port       `json:"ports"`
-	Config   ConfigSchema `json:"configSchema"`
-	Menu     *Menu        `json:"menu,omitempty"`
+	ModuleID     string       `json:"moduleId,omitempty"`
+	Icon         string       `json:"icon,omitempty"`
+	ConfigFields []nm.Option  `json:"configFields,omitempty"`
+	Problem      string       `json:"problem,omitempty"`
+	Kind         string       `json:"kind"`
+	Category     string       `json:"category"`
+	Name         string       `json:"name"`
+	Ports        []Port       `json:"ports"`
+	Config       ConfigSchema `json:"configSchema"`
+	Menu         *Menu        `json:"menu,omitempty"`
 }
 
 // ExecPorts 按节点定义顺序返回指定方向的执行引脚。
@@ -107,11 +115,27 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 		node: n, Kind: n.Kind, Name: nodeNames[n.Kind], Category: "function",
 		Ports: []Port{}, Config: noOptions,
 	}
-	if p.Name == "" {
-		return p.Descriptor, fmt.Errorf("未知节点 %s", n.Kind)
-	}
-	if err := p.define(g, c); err != nil {
-		return p.Descriptor, err
+	if m, def := modules.Lookup(n.Kind); def != nil {
+		p.Name, p.Icon, p.ModuleID, p.ConfigFields = def.Name, cmp.Or(def.Icon, m.Icon), m.ID, def.Config
+		if def.Execute != nil {
+			p.standardAction()
+		}
+		for _, f := range def.Inputs {
+			if f.Rule == nil {
+				f.Rule = Values{"optional": true}
+			}
+			p.param(f).Required = f.Required
+		}
+		for _, f := range def.Outputs {
+			p.output(f.ID, f.Name, f.Type)
+		}
+	} else {
+		if p.Name == "" {
+			return p.Descriptor, fmt.Errorf("未知节点 %s", n.Kind)
+		}
+		if err := p.define(g, c); err != nil {
+			return p.Descriptor, err
+		}
 	}
 	if p.failure != "" {
 		p.exec("out", "fail", p.failure)
@@ -157,7 +181,7 @@ func (p *portBuilder) define(g Graph, c Catalog) error {
 		p.board()
 	case "document":
 		p.document()
-	case "project", "run", "file", "git":
+	case "project", "run", "file":
 		p.project()
 	case "ui", "debug":
 		return p.interaction()

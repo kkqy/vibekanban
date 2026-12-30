@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules"
+	nm "github.com/kkqy/vibekanban/internal/nodemodule"
 )
 
 func TestProjectFilesAndGitQueries(t *testing.T) {
@@ -54,26 +56,45 @@ func TestProjectFilesAndGitQueries(t *testing.T) {
 	if !reflect.DeepEqual(read("file.list", args), []any{}) {
 		t.Fatal("非递归列表包含了子目录")
 	}
-	status := must(queryGit(ctx, dir, "git.status", nil))
-	if status["branch"] != "main" || !reflect.DeepEqual(status["staged"], []string{file}) || !reflect.DeepEqual(status["unstaged"], []string{file}) || !reflect.DeepEqual(status["untracked"], []string{"根目录.md"}) {
+	queryGit := func(kind string, inputs object) (object, error) {
+		_, node := modules.Lookup(kind)
+		return node.Execute(ctx, nm.Execution{Kind: kind, ProjectDir: dir, Inputs: inputs})
+	}
+	status := must(queryGit("git.status", nil))
+	if status["branch"] != "main" || !reflect.DeepEqual(status["staged"], []any{file}) || !reflect.DeepEqual(status["unstaged"], []any{file}) || !reflect.DeepEqual(status["untracked"], []any{"根目录.md"}) {
 		t.Fatal(status)
 	}
-	diff := func(kind string, args object) string { return bp.Text(must(queryGit(ctx, dir, kind, args))["diff"]) }
+	diff := func(kind string, args object) string { return bp.Text(must(queryGit(kind, args))["diff"]) }
 	staged, working := diff("git.diff.staged", nil), diff("git.diff.working", nil)
 	if !strings.Contains(staged, "+Agent 第二行") || strings.Contains(staged, "+第三行") ||
 		!strings.Contains(working, "+第三行") || strings.Contains(working, "+Agent 第二行") {
 		t.Fatal("暂存和工作区差异未区分")
 	}
-	run("-c", "user.name=blueprint", "-c", "user.email=test@example.invalid", "commit", "-m", "第二版")
+	run("-c", "user.name=张 三", "-c", "user.email=test@example.invalid", "commit", "-m", "第二版 更新")
 	if !strings.Contains(diff("git.diff.versions", object{"from": "HEAD~1", "to": "HEAD"}), "+Agent 第二行") {
 		t.Fatal("缺少历史差异")
 	}
-	if _, err := queryGit(ctx, dir, "git.diff.versions", object{"from": "HEAD"}); err == nil {
+	if _, err := queryGit("git.diff.versions", object{"from": "HEAD"}); err == nil {
 		t.Fatal("结束版本缺失时不应改为比较工作区")
 	}
-	log := must(queryGit(ctx, dir, "git.log", object{"count": 1}))
-	if !strings.Contains(bp.Text(log["text"]), "第二版") || strings.Contains(bp.Text(log["text"]), "第一版") {
+	log := must(queryGit("git.log", object{"count": float64(1), "path": file}))
+	summary := strings.TrimSuffix(string(must(git(ctx, dir, "", "log", "-1", "--format=%h %as %an %s"))), "\n")
+	if log["text"] != summary || !reflect.DeepEqual(log["entries"], []any{summary}) {
 		t.Fatal(log)
+	}
+	commits := log["commits"].([]any)
+	if len(commits) != 1 {
+		t.Fatal(commits)
+	}
+	head := strings.TrimSpace(string(must(git(ctx, dir, "", "rev-parse", "HEAD"))))
+	commit := commits[0].(object)
+	if commit["hash"] != head || commit["author"] != "张 三" || commit["subject"] != "第二版 更新" ||
+		summary != bp.Text(commit["shortHash"])+" "+bp.Text(commit["date"])+" 张 三 第二版 更新" {
+		t.Fatal(log)
+	}
+	empty := must(queryGit("git.log", object{"count": float64(1), "path": "根目录.md"}))
+	if empty["text"] != "" || len(empty["entries"].([]any)) != 0 || len(empty["commits"].([]any)) != 0 {
+		t.Fatal("未提交的路径不应返回项目的提交记录", empty)
 	}
 }
 

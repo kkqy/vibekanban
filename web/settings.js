@@ -5,17 +5,20 @@ import {
 import { renderMaintenance } from './maintenance.js'
 import { appearancePanel, selectAppearance } from './appearance.js'
 import { renderApps } from './access.js'
+import { renderModules, moduleActions } from './modules.js'
 
-export function renderSettings(main, settings, keys, apps) {
+export function renderSettings(main, settings, keys, apps, modules) {
   if (!$('#runtime-settings')) {
     main.innerHTML = `<div class="page-title"><h1>系统设置</h1>${actionLink('agents/clients', '管理客户端', 'terminal', 'btn compact')}</div>
       <div class="settings-tabs" role="group" aria-label="设置分类">
         <button type="button" aria-pressed="true" aria-controls="settings-look">外观</button>
         <button type="button" aria-pressed="false" aria-controls="settings-runtime">运行与密钥</button>
+        <button type="button" aria-pressed="false" aria-controls="settings-modules">模块管理</button>
         <button type="button" aria-pressed="false" aria-controls="settings-apps">外部应用</button>
         <button type="button" aria-pressed="false" aria-controls="settings-data">存储与备份</button>
       </div>
       <div id="settings-look">${appearancePanel(S)}</div>
+      <div id="settings-modules" class="stack" hidden></div>
       <div id="settings-apps" class="stack" hidden></div>
       <div id="settings-runtime" hidden>
       <p class="subtitle">运行设置适用于所有项目。保存后立即生效，进行中的调用沿用原设置。</p>
@@ -42,6 +45,7 @@ export function renderSettings(main, settings, keys, apps) {
     }
   }
   if (apps) renderApps($('#settings-apps'), apps)
+  if (modules) renderModules($('#settings-modules'), modules)
   renderMaintenance($('#storage'), $('#backup'), settings.retentionDays)
   const list = $('#key-list')
   const references = JSON.stringify(S.suppliers.map((s) => [s.keyEnv, s.name]))
@@ -117,6 +121,7 @@ export function renderSettings(main, settings, keys, apps) {
 }
 
 export const settingsActions = {
+  ...moduleActions,
   'key-edit': ({name}) => {
     const form = modalForm(name ? '设置密钥' : '添加密钥',
       input('name', '密钥名称', name, `required pattern="[A-Za-z_][A-Za-z_0-9]*" placeholder="TEAM_API_KEY" spellcheck="false" ${name ? 'readonly' : 'autofocus'}`) +

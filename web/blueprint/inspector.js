@@ -31,6 +31,7 @@ import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
 import { connect, keyOf, pair, same, source, portAt, compatible, properties } from './document.js'
 import { pinColor, stepLabel, defaultText, inputFallback } from './cards.js'
+import { nodeDefinition } from './options.js'
 import { callAgent, ruleForm, boundaryForm, groupForm } from './config.js'
 import { modelSummary } from '../model-options.js'
 import { icon } from '../icons.js'
@@ -209,9 +210,11 @@ export function inspect(s) {
   else if (n) {
     const composite = n.kind === 'composite'
     const editable = !s.readonly
+    const problem = !s.detail && nodeDefinition(n.kind)?.problem
     html = `<div class="row"><h3>${esc(n.name)}</h3><div class="space"></div>
  ${editable ? iconButton('copy-nodes', '复制节点', 'copy') + iconButton('delete-nodes', '删除节点', 'trash') : ''}</div>
  ${composite ? button('enter', '进入组合', 'right', 'btn compact') + (editable ? button('boundary', '管理外部引脚', 'network', 'btn compact') + button('unfold', '在原位置展开', 'layers', 'btn compact') : '') : ''}
+ ${problem ? `<p class="notice">${esc(problem)} ${actionLink('settings/modules', '模块管理', 'blocks', 'text-btn')}</p>` : ''}
  ${!composite && editable ? button('configure', '配置节点', 'settings', 'btn compact') : ''}
  ${button('node-help', '节点说明', 'book', 'btn compact', `data-id="${esc(n.id)}" aria-haspopup="dialog"`)}
  ${editable && n.ports.some((p) => expandable(n, p)) ? button('expand-fields', '展开字段', 'expand', 'btn compact') : ''}

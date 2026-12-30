@@ -89,6 +89,9 @@ func (b *Board) Retry(id, mode string) (Run, error) {
 			if err != nil {
 				return err
 			}
+			if issues := moduleIssues(rev.Graph, b.ModuleProblems()); len(issues) > 0 {
+				return InvalidGraph(issues)
+			}
 			if rev.Blueprint.ActiveVersion != old.Version {
 				next.BlueprintID, err = historicalCopy(tx, old, rev)
 				if err != nil {

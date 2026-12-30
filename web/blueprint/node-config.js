@@ -1,6 +1,7 @@
 import { state as S, option, input, select, check, targetNames } from '../ui.js'
 import { valueEditor, fieldsEditor, typeChoices, typeName } from '../fields.js'
 import { properties, operationTarget } from './document.js'
+import { moduleFields } from '../modules.js'
 import { commandEditor, templateEditor, toolEditor } from './call-config.js'
 import {
   routeEditor, arrayPropertyEditor, fixedOptions, changeEventDefinition,
@@ -12,16 +13,21 @@ export function nodeConfig({ kind, config }) {
   const c = config || {}
   const el = document.createElement('div')
   el.className = 'stack'
-  const selectFields = (html) => {
+  const readFields = (html) => {
     el.innerHTML = html
-    const fields = [...el.querySelectorAll('select')]
+    const fields = [...el.querySelectorAll('input, select')]
     el.read = () => Object.fromEntries(fields.map((s) => [s.name, s.value]))
+  }
+  const definition = nodeDefinition(kind)
+  if (definition?.moduleId) {
+    readFields(moduleFields(definition.configFields || [], c))
+    return el
   }
   const choice = (key, label) => select(key, label, fixedOptions(kind, key, c[key]))
   const event = changeEventDefinition(kind)
   if (event) {
     const statuses = event.filters.map(({ key, label }) => choice(key, label)).join('')
-    selectFields(
+    readFields(
       choice('source', '来源') +
         (event.filters.length === 2 ? '<div class="two-col">' + statuses + '</div>' : statuses)
     )
@@ -30,16 +36,16 @@ export function nodeConfig({ kind, config }) {
   const target = operationTarget(kind)
   if (target) {
     const operations = S.catalog.operations.filter(o => o.target === target)
-    selectFields(select('operationId', targetNames[target] + '操作', list(operations, c.operationId), 'required'))
+    readFields(select('operationId', targetNames[target] + '操作', list(operations, c.operationId), 'required'))
     return el
   }
-  if (nodeDefinition(kind)?.configSchema.type) {
-    selectFields(choice('type', kind.startsWith('compare.') ? '比较值类型' : '数值类型'))
+  if (definition?.configSchema.type) {
+    readFields(choice('type', kind.startsWith('compare.') ? '比较值类型' : '数值类型'))
     return el
   }
   switch (kind) {
     case 'call.return':
-      selectFields(select('operationId', '返回结果的操作',
+      readFields(select('operationId', '返回结果的操作',
         S.catalog.operations.map(o => option(o.id, targetNames[o.target] + '操作 · ' + o.name, c.operationId)).join(''),
         'required', '选择启动本次调用的操作。每个输出都需要提供值。'))
       break
@@ -55,10 +61,10 @@ export function nodeConfig({ kind, config }) {
       toolEditor(el, c)
       break
     case 'agent.profile':
-      selectFields(select('profileId', '代理配置', list(S.profiles, c.profileId), 'required'))
+      readFields(select('profileId', '代理配置', list(S.profiles, c.profileId), 'required'))
       break
     case 'ui.show':
-      selectFields(choice('format', '展示格式'))
+      readFields(choice('format', '展示格式'))
       break
     case 'ui.input': {
       const fields = fieldsEditor(c.fields, '回答字段', { allowWired: false })
@@ -84,7 +90,7 @@ export function nodeConfig({ kind, config }) {
       break
     }
     case 'ui.choose.single':
-      selectFields(select('itemType', '候选项类型', typeChoices(c.itemType, false)))
+      readFields(select('itemType', '候选项类型', typeChoices(c.itemType, false)))
       break
     case 'fork':
     case 'switch':
@@ -114,7 +120,7 @@ export function nodeConfig({ kind, config }) {
     case 'array.append':
     case 'array.slice':
     case 'array.count':
-      selectFields(select('itemType', '元素类型', typeChoices(c.itemType, false)))
+      readFields(select('itemType', '元素类型', typeChoices(c.itemType, false)))
       break
     case 'array.make':
     case 'array.merge':
@@ -169,7 +175,7 @@ export function nodeConfig({ kind, config }) {
       break
     }
     case 'struct.make':
-      selectFields(
+      readFields(
         select(
           'type',
           '结构体',
@@ -181,7 +187,7 @@ export function nodeConfig({ kind, config }) {
       )
       break
     case 'empty':
-      selectFields(select('type', '检查类型', typeChoices(c.type)))
+      readFields(select('type', '检查类型', typeChoices(c.type)))
       for (const opt of [...el.querySelector('select').options])
         if (opt.value !== 'text' && !opt.value.endsWith('[]')) opt.remove()
       break
@@ -191,10 +197,10 @@ export function nodeConfig({ kind, config }) {
     case 'select':
     case 'debug.log':
     case 'debug.break':
-      selectFields(select('type', kind === 'select' ? '输出类型' : '数据类型', typeChoices(c.type)))
+      readFields(select('type', kind === 'select' ? '输出类型' : '数据类型', typeChoices(c.type)))
       break
     case 'convert':
-      selectFields(
+      readFields(
         select('of', '输入类型', typeChoices(c.of, true, false)) +
           select('type', '目标类型', typeChoices(c.type, true, false)) +
           '<small>结构体和数组转为文本时生成 JSON。将 JSON 文本转入结构体时使用字段标识。</small>'

@@ -9,6 +9,8 @@ import {
   toast,
   changed,
   versionLabel,
+  blueprintStatus,
+  blueprintToggle,
   request,
   post,
   projectPath,
@@ -32,6 +34,7 @@ import {
 import { renderPalette, variableList, showPicker, closePicker } from './palette.js'
 import { setupCanvas } from './canvas.js'
 import { nodeIcon, stepLabel } from './cards.js'
+import { nodeDefinition } from './options.js'
 import { configureNode, variableForm, liveForm } from './config.js'
 import { inspect, inspectActions } from './inspector.js'
 import { setupReplay } from './replay.js'
@@ -154,8 +157,9 @@ function header(s) {
   }
   $('#enabled').innerHTML = s.detail
     ? badge(s.detail.run.status)
-    : `<small class="${h.enabled ? 'is-enabled' : ''}">${h.enabled ? '已启用' : '已停用'}</small>`
+    : `<small class="${h.enabled && !h.problem ? 'is-enabled' : ''}">${blueprintStatus(h)}</small>`
   const status = $('#version')
+  let problem = !s.readonly && h.problem
   status.classList.toggle('pending', pending)
   if (s.preview) {
     status.textContent = '只读预览 v' + s.version +
@@ -173,10 +177,13 @@ function header(s) {
     if (s.detail.callId) {
       if (r.status === 'failed') actions += '<small>请重新发起操作</small>'
       actions += actionLink('calls/' + s.detail.callId, '查看调用', 'bolt', 'btn compact')
-    } else if (r.status === 'failed')
-      actions +=
+    } else if (r.status === 'failed') {
+      // 重试使用当时的版本，依赖可能与当前生效版不同。
+      problem = s.g.nodes.map(n => nodeDefinition(n.kind)?.problem).find(Boolean)
+      if (!problem) actions +=
         button('retry', '从头执行', 'refresh', 'btn compact', 'data-mode="restart"') +
         button('retry', '从失败处继续', 'play', 'btn compact primary', 'data-mode="resume"')
+    }
     if (
       !r.finishedAt &&
       s.detail.unhandledStepIds?.length &&
@@ -194,13 +201,7 @@ function header(s) {
       (h.busy
         ? actionLink('history?blueprintId=' + s.bid, h.activeRuns + ' 次执行中', 'activity', 'text-btn')
         : '') +
-      button(
-        'toggle',
-        h.enabled ? '停用' : '启用',
-        h.enabled ? 'pause' : 'play',
-        'btn compact',
-        `data-id="${h.id}"`
-      ) +
+      blueprintToggle(h) +
       actionLink('blueprint/' + s.bid + '/' + h.savedVersion, '版本历史', 'history', 'btn compact') +
       button('validate', '检查', 'check', 'btn compact') +
       button('save', '保存蓝图', 'save', 'btn primary compact')
@@ -215,7 +216,7 @@ function header(s) {
   const changes = s.readonly ? [] : operationChanges(s.g, s.baseCatalog, s.catalog)
   const repeated = s.readonly ? [] : repeatedOperations(s.g, s.catalog)
   const stale = !s.readonly && h.savedVersion > s.version
-  issues.hidden = !s.issues.length && !changes.length && !repeated.length && !stale
+  issues.hidden = !s.issues.length && !changes.length && !repeated.length && !stale && !problem
   issues.innerHTML = s.issues
     .map((d) =>
       button(
@@ -227,6 +228,8 @@ function header(s) {
       )
     )
     .join('')
+  if (problem)
+    issues.innerHTML += `<div class="row wrap"><small>${esc(problem)}</small>${actionLink('settings/modules', '模块管理', 'blocks', 'text-btn')}</div>`
   if (stale)
     issues.innerHTML += `<div class="row wrap"><small>已有人保存 v${h.savedVersion}，当前仍在编辑 v${s.version}。</small>${button('compare', '对比新版', 'history', 'btn compact')}</div>`
   if (repeated.length)
@@ -711,17 +714,26 @@ export async function openStudio(root, page, id, tab, data) {
     const output = $('#step-output')
     if (output && steps.has(Number(output.dataset.id))) inspect(s)
   }
-  s.refresh = async (extra, step) => {
+  s.refresh = async (extra, step, modulesChanged) => {
     const h = byID(S.blueprints, s.bid)
     const previous = s.head
     if (h) s.head = h
     if (preview) {
       header(s)
+      if (modulesChanged) {
+        s.canvas.states()
+        inspect(s)
+      }
       if (previous.savedVersion !== s.head.savedVersion || previous.activeVersion !== s.head.activeVersion)
         await versionPanel(s)
       return
     }
     const finished = s.detail?.run.finishedAt
+    if (modulesChanged && !readonly) {
+      closePicker()
+      s.issues = s.issues.filter(d => d.code !== 'module_unavailable')
+      renderPalette(s)
+    }
     if (readonly) s.detail = extra
     else if (snap(s.catalog) !== snap(S.catalog)) {
       s.catalog = S.catalog

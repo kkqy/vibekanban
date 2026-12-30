@@ -356,6 +356,9 @@ aside:not(.docked) .panel-grip:active {
 .palette-item small {
   display: block;
 }
+.palette-item:disabled, [data-do="toggle"]:disabled {
+  cursor: not-allowed;
+}
 .palette-symbol {
   color: var(--primary);
   width: 18px;

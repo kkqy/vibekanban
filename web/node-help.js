@@ -58,7 +58,7 @@ export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes 
 }
 
 function symbol(entry) {
-  return `<span class="guide-symbol" data-category="${entry.category}" aria-hidden="true">${nodeIcon(entry.kind)}</span>`
+  return `<span class="guide-symbol" data-category="${entry.category}" aria-hidden="true">${nodeIcon(entry.kind, entry.icon)}</span>`
 }
 
 function inputHint(entry, p, catalog) {

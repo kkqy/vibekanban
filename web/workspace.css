@@ -498,7 +498,7 @@
 .pick {
   background: var(--soft);
 }
-#settings-apps .text-btn, .api-fields { white-space:normal; overflow-wrap:anywhere }
+#settings-apps .text-btn, #settings-modules .text-btn, .api-fields { white-space:normal; overflow-wrap:anywhere }
 dialog.api-docs { width:min(94vw,760px) }
 .api-docs footer { flex-wrap:wrap }
 .api-docs footer .text-btn { margin-right:auto }

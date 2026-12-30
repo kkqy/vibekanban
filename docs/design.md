@@ -11,6 +11,7 @@
 | 统一概念 | [领域词汇](../CONTEXT.md) · [产品验收](prd.md#12-验收示例) | [场景与工程验收](design/acceptance.md) · [本地联调记录](design/acceptance.md#本地联调记录) |
 | 存储和升级 | [实体、事务、迁移与回退](design/data.md) | [SQLite 运行表](design/schema.sql) · [会话表](design/sessions.sql) |
 | 蓝图编译和编辑 | [节点使用指南](design/nodes.md) · [类型、引脚、节点目录与组合](design/graph.md) | [默认开发](design/examples/default-development.json) · [开发验收](design/examples/verified-development.json) · [切换审查模型](design/examples/review-agent.json) · [项目盘点](design/examples/inventory.json) · [并行审查](design/examples/parallel-review.json) · [任务讨论](design/examples/task-session.json) · [交付验收](design/examples/delivery.json) |
+| 节点模块 | [模块接口与扩展示例](design/modules.md) | [Git 模块](../internal/modules/git/git.go) · [注册表](../internal/modules/modules.go) |
 | 执行引擎 | [调度、汇合、交互、恢复与版本](design/runtime.md) | [执行验收](design/acceptance.md#交互执行与恢复) |
 | 代理和工具 | [供应商、客户端、代理配置与扩展](design/agents.md) | [代理验收](design/acceptance.md#agent-调用与扩展) |
 | 外部应用 | [操作调用与产物下载](open-api.md) · [运行语义](design/runtime.md#操作调用与答复) | [示例项目](design/examples/text-to-file.json) · [产物表](design/artifacts.sql) · [应用与调用表](design/operations.sql) |

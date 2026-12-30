@@ -249,30 +249,6 @@ func (p *portBuilder) project() {
 		p.input("text", "内容", "text").Required = true
 		p.output("path", "文件路径", "text")
 		p.output("bytes", "写入字节数", "int")
-	case "git.status":
-		p.standardAction()
-		p.output("branch", "当前分支", "text")
-		p.output("clean", "无变更", "bool")
-		p.output("files", "变更文件", "text[]")
-		p.output("staged", "已暂存", "text[]")
-		p.output("unstaged", "未暂存", "text[]")
-		p.output("untracked", "未跟踪", "text[]")
-	case "git.diff.working", "git.diff.staged", "git.diff.versions":
-		p.standardAction()
-		if n.Kind == "git.diff.versions" {
-			p.input("from", "起始版本", "text").Required = true
-			p.input("to", "结束版本", "text").Required = true
-		} else {
-			p.input("from", "基准版本", "text")
-		}
-		p.input("path", "文件路径", "text")
-		p.output("diff", "差异", "text")
-	case "git.log":
-		p.standardAction()
-		p.inputDefault("count", "提交数量", "int", float64(10)).Required = true
-		p.input("path", "文件路径", "text")
-		p.output("entries", "提交记录", "text[]")
-		p.output("text", "提交摘要", "text")
 	case "project.command":
 		p.action()
 		p.failure = "执行失败"

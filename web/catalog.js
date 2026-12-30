@@ -9,6 +9,8 @@ import {
   showModal,
   byID,
   versionLabel,
+  blueprintStatus,
+  blueprintToggle,
   actionLink,
   input,
   check,
@@ -54,17 +56,20 @@ export function catalogPage() {
       : ops ? t.params.length + ' 个输入，' + (t.outputs?.length || 0) + ' 个输出，' + (t.listenerCount ? t.listenerCount + ' 个有效入口' : '未关联有效蓝图')
       : values.map(([k, v]) => k + (t.kind === 'enum' ? ' = ' : ' ') + v).join('，')
     const glyph = blue ? 'network' : ops ? ({ task: 'board', document: 'file', project: 'folder' })[t.target] : t.kind === 'enum' ? 'list' : 'cube'
-    const tag = blue ? t.enabled ? '已启用' : '已停用'
+    const tag = blue ? blueprintStatus(t)
       : ops ? targetNames[t.target]
       : t.kind === 'enum' ? '枚举' : '结构体'
-    const marks = `<span class="badge ${blue && t.enabled ? 'done' : ''}">${tag}</span>
+    const source = t.moduleId ? '「' + t.moduleName + '」模块' : '内置'
+    const marks = `<span class="badge ${blue && t.enabled && !t.problem ? 'done' : ''}">${tag}</span>
+      ${blue && t.problem ? '<span class="notice">' + esc(t.problem) + '</span>' : ''}
       ${t.openKey ? '<span class="badge done">已开放</span><small>' + esc(t.openKey) + '</small>' : ''}
-      ${builtin ? '<small>内置只读</small>' : t.builtinKey ? '<small>内置</small>' : ''}${t.pinned ? '<small>已固定</small>' : ''}`
+      ${builtin ? '<small>' + esc(source) + ' · 只读</small>' : t.builtinKey ? '<small>内置</small>' : ''}${t.pinned ? '<small>已固定</small>' : ''}`
     const action = (k, text, image) => button(k, text, image, 'btn compact', attr)
     let actions = ''
     if (blue)
       actions = actionLink(edit, '编辑', 'edit', 'btn compact') +
-        action('toggle', t.enabled ? '停用' : '启用', t.enabled ? 'pause' : 'play') +
+        blueprintToggle(t) +
+        (t.problem ? actionLink('settings/modules', '模块管理', 'blocks', 'text-btn') : '') +
         action('rename', '改名', 'settings') +
         actionLink('history?blueprintId=' + t.id, t.activeRuns ? t.activeRuns + ' 次执行中' : '执行记录', 'history', 'text-btn')
     else if (ops)
@@ -79,7 +84,7 @@ export function catalogPage() {
     else if (!builtin) actions = action(edit, '编辑类型', 'edit')
     const path = blue ? ['生效版 v' + t.activeVersion, ...(t.savedVersion !== t.activeVersion ? ['待生效 v' + t.savedVersion] : []), t.activeRuns ? t.activeRuns + ' 次执行中' : '空闲']
       : ops ? [tag + '操作', t.name, t.listenerCount ? '蓝图入口' : '等待接入']
-      : [tag, t.name, builtin ? '内置' : '项目类型']
+      : [tag, t.name, builtin ? source : '项目类型']
     const trail = `<span class="catalog-trail">${path.map((v) => '<span>' + esc(v) + '</span>').join(icon('right', 14))}</span>`
     const intro = `<span class="catalog-symbol">${S.style === 'c' ? String(i + 1).padStart(2, '0') : icon(glyph, 19)}</span>
       <span class="catalog-text"><span class="row wrap"><b>${esc(t.name)}</b>${marks}</span>

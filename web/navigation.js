@@ -121,7 +121,8 @@ export function updateProjectRequests(main) {
 
 export function findFeature() {
   const items = [...(S.project ? [...features, ['calls','调用记录','bolt'], ['artifacts','产物','download']] : []),
-    ['projects','全部项目','grid'], ...system, ['settings/apps','外部应用','globe'], ['monitor','运行监控','activity']]
+    ['projects','全部项目','grid'], ...system, ['settings/modules','模块管理','blocks'],
+    ['settings/apps','外部应用','globe'], ['monitor','运行监控','activity']]
   showModal('查找功能', `<div class="modal-body feature-finder">
     <input type="search" placeholder="输入功能名称" aria-label="查找功能" autofocus>
     <div>${items.map(([key,name,glyph])=> actionLink(key,name,glyph,'feature-link')).join('')}

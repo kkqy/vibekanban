@@ -6,6 +6,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/modules"
 )
 
 type Reads struct {
@@ -165,6 +167,12 @@ func (p *Plan) eval(n Node, in Values, reads Reads) (any, error) {
 			}
 		}
 		return nil
+	}
+	if _, def := modules.Lookup(n.Kind); def != nil && def.Evaluate != nil {
+		if err := required(); err != nil {
+			return nil, err
+		}
+		return def.Evaluate(in, def.ConfigValues(n.Config))
 	}
 	switch n.Kind {
 	case "field":
