@@ -18,6 +18,12 @@ var DocumentSchema string
 //go:embed runtime_indexes.sql
 var RuntimeIndexes string
 
+//go:embed artifacts.sql
+var ArtifactSchema string
+
+//go:embed operations.sql
+var OperationSchema string
+
 //go:embed examples/*.json
 var Examples embed.FS
 

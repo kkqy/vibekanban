@@ -498,6 +498,20 @@
 .pick {
   background: var(--soft);
 }
+#settings-apps .text-btn, .api-fields { white-space:normal; overflow-wrap:anywhere }
+dialog.api-docs { width:min(94vw,760px) }
+.api-docs footer { flex-wrap:wrap }
+.api-docs footer .text-btn { margin-right:auto }
+.api-docs textarea { font:13px/1.6 var(--mono) }
+.api-guide pre { margin:0 }
+.api-fields > div {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,2fr);
+  gap:14px;
+  padding-block:8px;
+  border-bottom:1px solid var(--line);
+}
+.api-fields small { display:block }
 .param:has(.check-line) {
   gap: 8px;
 }

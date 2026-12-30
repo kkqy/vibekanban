@@ -231,7 +231,11 @@ article.work-row:hover { background:var(--soft) }
 
 /* 执行记录筛选与结果 */
 .toolbar.history-bar { gap:16px }
-.history-bar .tabs { margin-left:0; flex:1; min-width:fit-content }
+.history-bar .tabs { margin-left:0; flex:1 1 430px; flex-wrap:wrap; row-gap:0 }
+.history-bar .tabs a { white-space:nowrap }
+.call-progress progress { width:min(240px,70%); accent-color:var(--primary) }
+.call-progress span, .artifact-row small { overflow-wrap:anywhere }
+.artifact-row > div > small { font:12px/1.6 var(--mono) }
 .monitor-picker select { max-width:260px; width:auto }
 .history-work { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:16px }
 .history-filters {

@@ -68,6 +68,8 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 		Default: func(t string, v any) (any, error) { return resolveDefault(b.db, p, t, v) },
 		Read: func(n bp.Node, in object) (any, error) {
 			switch n.Kind {
+			case "call.info":
+				return b.callInfo(w.run.EventID)
 			case "project.info":
 				return object{"name": p.Name, "path": p.Path, "description": p.Description}, nil
 			case "variable.get", "variable.getField":
@@ -169,6 +171,13 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 	origin := Origin{r.ID, s.ID}
 	out, exit := object{}, "next"
 	switch n.Kind {
+	case "call.progress", "call.return", "call.error":
+		if err := callAction(tx, r, p, n, in); err != nil {
+			return err
+		}
+		if n.Kind != "call.progress" {
+			exit = ""
+		}
 	case "task.session.set", "task.session.remove":
 		if err := changeTaskSession(tx, r, n.Kind, in, out); err != nil {
 			return err
@@ -286,7 +295,7 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 			input.Args = maps.Clone(in)
 			delete(input.Args, op.Target)
 		}
-		d, err := b.emit(tx, r.ProjectID, p.Catalog, op, input, origin)
+		d, err := b.emit(tx, r.ProjectID, p.Catalog, op, input, origin, callOrigin{source: "blueprint"})
 		if err != nil {
 			return err
 		}

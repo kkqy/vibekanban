@@ -13,15 +13,18 @@ import (
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
-const opSQL = "SELECT id,name,target,pinned,coalesce(builtin_key,''),params_json FROM operations"
+const opSQL = "SELECT id,name,target,pinned,coalesce(builtin_key,''),params_json,outputs_json FROM operations"
 
 func scanOperation(s scanner) (bp.Operation, error) {
 	var o bp.Operation
-	var raw []byte
-	if err := s.Scan(&o.ID, &o.Name, &o.Target, &o.Pinned, &o.BuiltinKey, &raw); err != nil {
+	var raw, outputs []byte
+	if err := s.Scan(&o.ID, &o.Name, &o.Target, &o.Pinned, &o.BuiltinKey, &raw, &outputs); err != nil {
 		return o, err
 	}
-	err := json.Unmarshal(raw, &o.Params)
+	if err := json.Unmarshal(raw, &o.Params); err != nil {
+		return o, err
+	}
+	err := json.Unmarshal(outputs, &o.Outputs)
 	return o, err
 }
 
@@ -53,12 +56,28 @@ func (b *Board) Catalog(pid string) (bp.Catalog, error) {
 	if err != nil {
 		return c, err
 	}
+	// 开放设置属于项目，不进入蓝图版本和项目备份。
+	rows, err := b.db.Query(`SELECT a.operation_id,a.api_key FROM operation_access a
+		JOIN operations o ON o.id=a.operation_id WHERE o.project_id=? AND a.enabled=1`, pid)
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close()
+	keys := map[string]string{}
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return c, err
+		}
+		keys[id] = key
+	}
 	for i := range c.Operations {
+		c.Operations[i].OpenKey = keys[c.Operations[i].ID]
 		for _, p := range plans {
 			c.Operations[i].ListenerCount += len(p.plan.Entries["operation:"+c.Operations[i].ID])
 		}
 	}
-	return c, nil
+	return c, rows.Err()
 }
 
 func insertType(tx *sql.Tx, pid string, t bp.TypeDef) error {
@@ -111,6 +130,9 @@ func checkType(c bp.Catalog, t bp.TypeDef) error {
 		if err := c.CheckFields(t.Fields, false); err != nil {
 			return err
 		}
+		if err := checkFieldKeys(t.Fields); err != nil {
+			return err
+		}
 	case "enum":
 		if len(t.Members) == 0 || !slices.Contains([]string{"text", "bool", "int", "decimal"}, t.Base) {
 			return errors.New("请设置枚举类型和成员")
@@ -147,8 +169,11 @@ func sameSignature(a, b bp.TypeDef) bool {
 }
 
 func writeOperation(tx *sql.Tx, pid string, op bp.Operation) error {
-	_, err := tx.Exec(`INSERT INTO operations(id,project_id,name,target,builtin_key,pinned,params_json) VALUES(?,?,?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,params_json=excluded.params_json`, op.ID, pid, op.Name, op.Target, optional(op.BuiltinKey), op.Pinned, encode(op.Params))
+	if op.Outputs == nil {
+		op.Outputs = []bp.Field{}
+	}
+	_, err := tx.Exec(`INSERT INTO operations(id,project_id,name,target,builtin_key,pinned,params_json,outputs_json) VALUES(?,?,?,?,?,?,?,?)
+ ON CONFLICT(id) DO UPDATE SET name=excluded.name,pinned=excluded.pinned,params_json=excluded.params_json,outputs_json=excluded.outputs_json`, op.ID, pid, op.Name, op.Target, optional(op.BuiltinKey), op.Pinned, encode(op.Params), encode(op.Outputs))
 	return err
 }
 
@@ -156,7 +181,7 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 	b.definitions.Lock()
 	defer b.definitions.Unlock()
 	err := b.updateProject(&pid, func(tx *sql.Tx) error {
-		op.ID, op.BuiltinKey, op.ListenerCount = uid(), "", 0
+		op.ID, op.BuiltinKey, op.ListenerCount, op.OpenKey = uid(), "", 0, ""
 		if id != "" {
 			old, err := scanOperation(tx.QueryRow(opSQL+" WHERE id=?", id))
 			if err != nil {
@@ -176,10 +201,9 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 				return errors.New("已有操作不能切换触发对象")
 			}
 			op.ID, op.BuiltinKey = id, old.BuiltinKey
-			for i, f := range op.Params {
-				if !reset && slices.ContainsFunc(old.Params, func(v bp.Field) bool { return v.ID == f.ID && v.Type != f.Type }) {
-					op.Params[i].ID = uid()
-				}
+			if !reset {
+				renewChangedPins(op.Params, old.Params)
+				renewChangedPins(op.Outputs, old.Outputs)
 			}
 		}
 		c, err := catalog(tx, pid)
@@ -203,6 +227,28 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 	return op, err
 }
 
+// 类型变化时为引脚换标识，旧连线需由编辑者重新确认。
+func renewChangedPins(fields, previous []bp.Field) {
+	for i, f := range fields {
+		if slices.ContainsFunc(previous, func(v bp.Field) bool { return v.ID == f.ID && v.Type != f.Type }) {
+			fields[i].ID = uid()
+		}
+	}
+}
+
+func checkFieldKeys(fields []bp.Field) error {
+	seen := map[string]bool{}
+	for i, f := range fields {
+		fields[i].Key = strings.TrimSpace(f.Key)
+		k := fields[i].ExternalKey()
+		if seen[k] {
+			return fmt.Errorf("接口字段名 %s 重复", k)
+		}
+		seen[k] = true
+	}
+	return nil
+}
+
 func checkOperation(c bp.Catalog, op *bp.Operation) error {
 	op.Name = strings.TrimSpace(op.Name)
 	if op.Name == "" || !slices.Contains([]string{"project", "task", "document"}, op.Target) {
@@ -211,13 +257,35 @@ func checkOperation(c bp.Catalog, op *bp.Operation) error {
 	if op.Params == nil {
 		op.Params = []bp.Field{}
 	}
+	if op.Outputs == nil {
+		op.Outputs = []bp.Field{}
+	}
 	if err := c.CheckFields(op.Params, true); err != nil {
 		return err
 	}
+	if err := c.CheckFields(op.Outputs, false); err != nil {
+		return err
+	}
+	if err := checkFieldKeys(op.Params); err != nil {
+		return err
+	}
+	if err := checkFieldKeys(op.Outputs); err != nil {
+		return err
+	}
 	for _, f := range op.Params {
-		if f.ID == "next" || op.Target != "project" && f.ID == op.Target {
+		if f.ID == "next" || f.ID == "in" || op.Target != "project" && f.ID == op.Target {
 			return fmt.Errorf("参数标识 %s 已由事件使用", f.ID)
 		}
+		if c.HasArtifact(f.Type) {
+			return fmt.Errorf("%s 不能接收产物，产物由蓝图发布后返回", f.Name)
+		}
+	}
+	for i, f := range op.Outputs {
+		if f.ID == "in" || !publicType(c, f.Type, true) {
+			return fmt.Errorf("请检查返回值 %s 的标识和类型", f.Name)
+		}
+		op.Outputs[i].Rule = nil
+		op.Outputs[i].Required = false
 	}
 	return nil
 }
@@ -288,6 +356,12 @@ func (b *Board) CopyOperation(id, target string, defaults map[string]int64, docu
 					return fmt.Errorf("请为 %s 选择目标项目的文档", f.Name)
 				}
 				f.Rule["default"] = doc
+			}
+		}
+		for i, f := range result.Outputs {
+			result.Outputs[i].Type, err = copyType(f.Type)
+			if err != nil {
+				return err
 			}
 		}
 		return writeOperation(tx, target, result)

@@ -6,7 +6,7 @@
 
 VibeKanban 负责项目管理和外部代理编排，支持 Codex、Claude Code、Gemini CLI 和 OpenCode。模型调用、工具执行过程、上下文管理与压缩由各客户端负责。Go 可执行文件内嵌 Web 界面、蓝图引擎和 SQLite，无需单独部署前端、数据库或消息队列。
 
-[五套桌面界面对比](docs/ui-review/README.md)　[配置说明](docs/configuration.md)　[产品需求](docs/prd.md)　[实施设计](docs/design.md)　[接口契约](docs/design/openapi.yaml)
+[五套桌面界面对比](docs/ui-review/README.md)　[配置说明](docs/configuration.md)　[产品需求](docs/prd.md)　[实施设计](docs/design.md)　[开放接口](docs/open-api.md)　[接口契约](docs/design/openapi.yaml)
 
 **外部代理以免审批模式运行。** 代理可以直接执行命令，也可能修改项目工作目录以外、运行账户有权写入的文件。请只向可信用户开放看板，并在可信环境中运行任务。Claude Code 在 Linux 和 macOS 上要求以非 root 用户运行看板。详见[执行权限](docs/configuration.md#执行权限)。
 
@@ -91,7 +91,7 @@ chmod +x vibekanban-x86_64.AppImage
 
 例如，在「代理中心 → 客户端」安装 Codex，在「系统设置」配置 `CODEX_API_KEY` 或使用客户端登录。重建容器会复用 `./data/cli`。启动方案填写容器内路径。更多例子见[容器与远程访问](docs/configuration.md#容器与远程访问)。
 
-模板采用[宿主机网络](https://docs.docker.com/engine/network/drivers/host/)，便于识别本机连接。适用于 Linux，Docker Desktop 4.34 及以上需在设置中启用 Host networking。远程访问须同时设置 `VK_USERNAME` 和 `VK_PASSWORD`，并通过 HTTPS 反向代理或调整 `VK_ADDR` 开放服务。
+模板采用[宿主机网络](https://docs.docker.com/engine/network/drivers/host/)，便于识别本机连接。适用于 Linux，Docker Desktop 4.34 及以上需在设置中启用 Host networking。远程访问管理页面须同时设置 `VK_USERNAME` 和 `VK_PASSWORD`，并通过 HTTPS 反向代理或调整 `VK_ADDR` 开放服务。
 
 本机直连免登录。远程访问时，在看板登录页输入上述账号和密码。可从导航栏退出登录，服务重启后需要重新登录。使用脚本或反向代理时，请按[访问规则](docs/configuration.md#访问规则)配置会话 Cookie。
 
@@ -141,6 +141,12 @@ chmod +x vibekanban-x86_64.AppImage
 - 「蓝图 → 版本历史」可查看版本差异，恢复旧图会生成一个新版本。遇到同时编辑产生的保存冲突，可以保留当前草稿并对比新版。
 - 「系统设置」提供[存储与清理、项目备份与恢复](docs/configuration.md#历史清理与项目备份)。自动清理默认关闭。项目备份不含源码、运行历史和凭据，请另外保存工作目录及服务数据。
 
+### 从独立网站调用蓝图
+
+在「系统设置 → 外部应用」为网站创建密钥，到「蓝图 → 操作」为项目操作选择答复入口并授权。外部网站的后端可以提交需求，按调用编号查询进度，在成功后下载蓝图明确返回的产物。本机调用和下载也需要应用密钥。
+
+先用[文件导出示例](docs/design/examples/text-to-file.json)跑通整个流程，无需配置代理。详见[接入步骤和请求示例](docs/open-api.md)。项目内可以在「接口文档」真实试调，在「执行记录」查看调用和产物。
+
 ### 试做一个可以回答的操作
 
 无需模型就能试用事件、输入和展示。
@@ -168,7 +174,7 @@ chmod +x vibekanban-x86_64.AppImage
 - **会话复用。** 「调用 Agent」每次都开启新对话。把它的橙色「会话」输出连到「继续会话」，即可沿用先前的上下文。同一会话的调用依次执行，不同会话可以并行。要在下一次操作时接着聊，可用「设置任务会话」按名称保存，再用「获取任务会话」读取。参见[讨论任务示例](docs/design/examples/task-session.json)和[连线步骤](docs/design/nodes.md#在同一张任务上继续讨论)。
 - **变量。** 在「变量」面板定义变量，选择蓝图共享、本次执行或当前分支。拖出后选择读取、整体赋值或指定属性。例如只修改审查代理的模型，保留指令、MCP 和技能。编辑共享变量的当前值立即影响后续读取，改常量或图结构需要保存。参见[切换审查模型](docs/design/examples/review-agent.json)。
 - **版本。** 只要同一蓝图仍有排队、工作、延时、等待条件、断点、等待回答或等待汇合的节点，新触发就继续用运行版。界面持续标明运行版和已保存版。全部执行结束后，直接切到最新保存版。历史画布始终展示当时的版本。
-- **失败恢复。** 重启后继续排队和等待。中断的外部调用保留记录，由用户决定是否重试。「从失败处继续」复用已经完成的步骤结果，「从头执行」会再次产生写文件、建卡等效果。原图已切版时，重试使用不监听事件的历史副本。
+- **失败恢复。** 重启后继续排队和等待。中断的外部调用保留记录，由用户决定是否重试。「从失败处继续」复用已经完成的步骤结果，「从头执行」会再次产生写文件、建卡等效果。原图已切版时，重试使用不监听事件的历史副本。已结束的操作调用请重新发起，原调用的结果保持不变。
 
 ### 管理 MCP 和 Skills
 

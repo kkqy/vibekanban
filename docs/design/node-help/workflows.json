@@ -1,6 +1,6 @@
 {
   "event.operation.project": {
-    "summary": "有人或其他蓝图触发指定的项目操作时，启动这条流程。",
+    "summary": "用户、其他蓝图或获授权的应用触发指定的项目操作时，启动这条流程。",
     "usage": [
       "在当前项目的「操作」里新建项目操作，设置参数，再从「事件入口」中选择这项操作。",
       "每个操作参数都会生成一个输出。接好执行线和参数后，保存并启用蓝图，即可从项目工具栏触发。"
@@ -8,7 +8,7 @@
     "example": "创建项目操作「整理周报」，添加文本参数「本周重点」。触发后，读取看板任务，把重点和任务清单一起交给代理。",
     "notes": ["更改操作参数的类型后，请检查相关连线并重新保存蓝图。"],
     "keywords": ["项目操作", "手动触发", "操作参数", "项目工具栏"],
-    "related": ["operation.emit.project", "board.list", "run.info"]
+    "related": ["operation.emit.project", "board.list", "run.info", "call.info", "call.return"]
   },
   "event.operation.task": {
     "summary": "指定的任务操作被触发时，从所选卡片启动流程。",
@@ -19,7 +19,7 @@
     "example": "为任务操作「讨论需求」添加文本参数「问题」。把「目标任务」和「问题」接到「调用 Agent」的具名输入，在提示词中插入任务标题和用户的问题。",
     "notes": ["执行中需要查看卡片的最新内容时，把「目标任务」的编号接到「读取任务」。"],
     "keywords": ["任务操作", "卡片操作", "目标任务", "手动触发", "操作参数"],
-    "related": ["operation.emit.task", "task.get", "task.session.get"]
+    "related": ["operation.emit.task", "task.get", "task.session.get", "call.return"]
   },
   "event.operation.document": {
     "summary": "指定的文档操作被触发时，从所选文档启动流程。",
@@ -29,7 +29,7 @@
     ],
     "example": "为文档操作「审阅需求」添加文本参数「关注点」。读取目标文档后，把正文和关注点交给代理，让它列出待确认的问题。",
     "keywords": ["文档操作", "目标文档", "手动触发", "操作参数"],
-    "related": ["operation.emit.document", "document.read", "document.edit"]
+    "related": ["operation.emit.document", "document.read", "document.edit", "call.return"]
   },
   "event.task.added": {
     "summary": "每新增一张任务卡片，按来源和初始状态决定是否启动流程。",

@@ -29,6 +29,7 @@ type Origin struct {
 type Dispatch struct {
 	EventID string   `json:"eventId"`
 	RunIDs  []string `json:"runIds"`
+	CallID  string   `json:"callId,omitempty"`
 }
 type Mutation struct {
 	Task      *Task      `json:"task,omitempty"`

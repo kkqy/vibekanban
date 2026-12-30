@@ -18,8 +18,8 @@ import { effortLabel, modelFields, modelOptions, readModelFields } from './model
 import { routeLabel } from './supplier-forms.js'
 import { documentOptions, folderOptions } from './document-options.js'
 
-const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', document: '文档', agent: '代理', session: '会话' }
-export const builtinShapes = ['task', 'document', 'agent']
+const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', document: '文档', agent: '代理', session: '会话', artifact: '产物' }
+export const builtinShapes = ['task', 'document', 'agent', 'artifact']
 export function definition(type, catalog = S.catalog) {
   return [...S.builtins, ...catalog.types].find(
     (d) => d.kind + ':' + d.id === type || (builtinShapes.includes(type) && d.id === type)
@@ -36,13 +36,26 @@ export function includesType(type, target, catalog = S.catalog) {
     definition(base, catalog)?.fields.some((f) => includesType(f.type, target, catalog)))
 }
 export const hasSession = (type, catalog) => includesType(type, 'session', catalog)
-export function typeChoices(current, list = true, allowSession = true) {
+export const wiredOnly = (type, catalog) => hasSession(type, catalog) || includesType(type, 'artifact', catalog)
+// 接口只接受可公开的业务数据，产物仅可由蓝图返回。
+function publicType(type, output = false) {
+  const base = type.replace(/(\[\])+$/, '')
+  if (base === 'artifact') return output
+  if (['text', 'int', 'decimal', 'bool', 'struct:boardStats'].includes(base) || base.startsWith('enum:')) return true
+  const def = definition(base)
+  return def && !S.builtins.includes(def) && def.fields.every(f => publicType(f.type, output))
+}
+export function typeChoices(current, list = true, allowWired = true, usage) {
   const names = { ...baseTypes }
   for (const item of [...S.builtins, ...S.catalog.types]) {
     if (builtinShapes.includes(item.id)) continue
     names[item.kind + ':' + item.id] = item.name
   }
-  const types = Object.entries(names).filter(([v]) => allowSession || !hasSession(v))
+  const types = Object.entries(names).filter(([v]) => {
+    if (usage === 'params') return !includesType(v, 'artifact')
+    if (usage === 'outputs') return publicType(v, true)
+    return allowWired || !wiredOnly(v)
+  })
   const options = types.map(([v, l]) => option(v, l, current)).join('')
   return (
     options +
@@ -64,6 +77,7 @@ export function summary(type, value, catalog = S.catalog) {
   if (type === 'document') return value.title + ' · v' + value.version
   if (type === 'agent') return [providerName(value.provider), value.model].filter(Boolean).join(' ')
   if (type === 'session') return '会话 ' + value.id.slice(0, 8)
+  if (type === 'artifact') return value.name
   if (type?.startsWith('enum:'))
     return definition(type, catalog)?.members.find((m) => m.value === value)?.name ?? String(value)
   if (typeof value === 'object') return value.title || Object.values(value).map(String).join('，')
@@ -484,8 +498,8 @@ export function valueEditor(type, initial, label, opts = {}) {
 
 export function ruleEditor(type, rule = { optional: true }, label = '输入规则', opts = {}) {
   const el = box('rule-editor')
-  if (hasSession(type)) {
-    el.innerHTML = '<small>会话由蓝图连线提供。</small>'
+  if (wiredOnly(type)) {
+    el.innerHTML = '<small>此值由蓝图连线提供。</small>'
     el.read = () => ({ optional: true })
     return el
   }
@@ -515,18 +529,18 @@ export function parameterForm(fields, opts = {}) {
     rows = []
   for (const f of fields) {
     const row = box('param')
-    if (hasSession(f.type, opts.catalog)) {
+    if (wiredOnly(f.type, opts.catalog)) {
       row.innerHTML = `<small>「${esc(f.name)}」由蓝图触发时传入，手动操作时省略。</small>`
       body.append(row)
       continue
     }
-    const control = valueEditor(f.type, f.rule.default, f.name, {
+    const control = valueEditor(f.type, f.rule.default, f.name + (f.required && f.rule.optional ? '（必填）' : ''), {
       ...opts,
       dynamic: f.type === 'task' || (f.type === 'agent' && f.rule.default?.resolve != null),
       multiline: f.type === 'text',
     })
     let toggle
-    if (f.rule.optional) {
+    if (f.rule.optional && !f.required) {
       row.innerHTML = check('provided', '提供「' + f.name + '」')
       toggle = row.querySelector('input')
       toggle.onchange = () => {
@@ -547,7 +561,7 @@ export function parameterForm(fields, opts = {}) {
   return body
 }
 
-export function fieldsEditor(fields = [], title = '参数', rules = true, allowSession = true) {
+export function fieldsEditor(fields = [], title = '参数', { rules = true, allowWired = true, usage } = {}) {
   const el = box()
   el.innerHTML = `<div class="row spread"><h3>${esc(title)}</h3>${button('append-field', '添加', 'plus', 'btn compact')}</div>`
   const list = box()
@@ -558,31 +572,48 @@ export function fieldsEditor(fields = [], title = '参数', rules = true, allowS
     const header = box('array-row')
     header.innerHTML =
       input('name', '名称', f.name, 'required') +
-      select('type', '类型', typeChoices(f.type || 'text', true, allowSession)) +
+      select('type', '类型', typeChoices(f.type || 'text', true, allowWired, usage)) +
       iconButton('remove-field', '移除字段', 'close')
     header.querySelector('button').onclick = () => row.remove()
     const type = header.querySelector('select')
-    const meta = box()
-    meta.innerHTML = input('description', '含义', f.description)
-    if (!rules)
+    const meta = box(usage ? 'two-col' : 'stack')
+    meta.innerHTML = (usage ? input('key', '接口字段名', f.key, `spellcheck="false" placeholder="${esc(f.id || '留空使用字段标识')}"`) : '') +
+      input('description', '含义', f.description)
+    const customID = !rules && usage !== 'outputs'
+    if (customID)
       meta.insertAdjacentHTML(
         'afterbegin',
         input('fieldId', '字段标识', f.id || '', 'placeholder="留空使用名称" ' + (f.id ? 'readonly' : ''))
       )
+    if (usage === 'params')
+      meta.insertAdjacentHTML('beforeend', check('required', '无默认值时必填', f.required) +
+        '<small>外部应用无法传入此类型，必填时需设置默认值。</small>')
+    const required = meta.querySelector('[name=required]')
     const rule = box()
-    type.onchange = () =>
+    type.onchange = () => {
+      if (required) {
+        const internal = !publicType(type.value)
+        const wired = wiredOnly(type.value)
+        required.closest('.check-line').hidden = wired
+        meta.querySelector('small').hidden = !internal || wired
+        meta.querySelector('[name=key]').closest('.field').hidden = internal
+      }
       rule.replaceChildren(ruleEditor(type.value, type.value === f.type ? f.rule : undefined))
+    }
     if (rules) type.onchange()
     row.append(header, meta)
     if (rules) row.append(rule)
     row.read = () => {
       const name = header.querySelector('input').value.trim()
-      const id = rules ? label : meta.querySelector('[name=fieldId]').value.trim() || name
+      const id = customID ? meta.querySelector('[name=fieldId]').value.trim() || name : label
+      const key = meta.querySelector('[name=key]')?.value.trim()
       return {
         id,
         name,
         type: type.value,
         description: meta.querySelector('[name=description]').value,
+        ...(key ? { key } : {}),
+        ...(required?.checked && !wiredOnly(type.value) ? { required: true } : {}),
         ...(rules ? { rule: rule.firstElementChild.read() } : {}),
       }
     }

@@ -52,6 +52,15 @@ func (b *Board) Retry(id, mode string) (Run, error) {
 		if err != nil {
 			return err
 		}
+		if old.FinishedAt != "" && (mode == "restart" || mode == "resume") {
+			callID, err := runCallID(tx, id)
+			if err != nil {
+				return err
+			}
+			if callID != "" {
+				return fmt.Errorf("%w。请重新发起操作", ErrConflict)
+			}
+		}
 		if len(old.State.Unhandled) == 0 {
 			return ErrConflict
 		}

@@ -14,7 +14,7 @@ import (
 )
 
 func TestUpgradeKeepsOperationEvents(t *testing.T) {
-	for _, version := range []int{6, 7} {
+	for _, version := range []int{6, 7, 8, 9} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			dir := testDataDir(t, 1)
 			db := must(sql.Open("sqlite", filepath.Join(dir, "board.db")))
@@ -34,13 +34,14 @@ func TestUpgradeKeepsOperationEvents(t *testing.T) {
 			var preserved bool
 			err := b.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM operations o JOIN trigger_events e ON e.operation_id=o.id
 		WHERE o.id='op' AND o.project_id='p' AND o.name='盘点' AND o.target='project' AND o.builtin_key='inventory'
-		AND o.pinned=1 AND o.params_json='[]' AND e.id='e' AND e.root_id='e' AND e.payload_json='{"args":{}}')
+		AND o.pinned=1 AND o.params_json='[]' AND o.outputs_json='[]' AND e.id='e' AND e.root_id='e' AND e.payload_json='{"args":{}}')
+		AND NOT EXISTS(SELECT 1 FROM operation_access)
 		AND (SELECT user_version FROM pragma_user_version)=? AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
  AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('steps_live','events_parent_step','runs_retry'))=3`, schemaVersion).Scan(&preserved)
 			if err != nil || !preserved {
 				t.Fatal("升级后原有操作和事件应保持关联", err)
 			}
-			must(b.writer.Exec("INSERT INTO operations VALUES('doc','p','处理文档','document',NULL,0,'[]')"))
+			must(b.writer.Exec("INSERT INTO operations(id,project_id,name,target,params_json) VALUES('doc','p','处理文档','document','[]')"))
 			if _, err := b.writer.Exec("DELETE FROM operations WHERE id='op'"); err == nil {
 				t.Fatal("升级后仍需检查事件引用的操作")
 			}

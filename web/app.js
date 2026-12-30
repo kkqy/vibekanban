@@ -47,6 +47,7 @@ import {
 import { renderManager, manageActions } from './manage.js'
 import { renderSuppliers, supplierActions } from './suppliers.js'
 import { renderSettings, settingsActions } from './settings.js'
+import { accessActions } from './access.js'
 import { monitorContent, monitorRoute } from './monitor.js'
 import { catalogPage, catalogActions, bindCatalog } from './catalog.js'
 
@@ -154,6 +155,7 @@ async function load(changes) {
   }
   let more = ''
   if (page === 'monitor') more = 'monitor?' + query
+  else if (page === 'calls' && id) more = 'calls/' + id
   else if (page === 'event') more = 'events/' + id
   else if (page === 'run') more = 'runs/' + id + '?summary=true'
   else if (page === 'blueprint' && !editor?.matches(page, id, tab))
@@ -166,12 +168,13 @@ async function load(changes) {
       full ? request('profiles') : S.profiles,
       full ? request(page === 'suppliers' ? 'suppliers' : 'suppliers?summary=true') : S.suppliers,
       request('requests?summary=true'),
-      page === 'settings' ? Promise.all([request('settings'), request('settings/keys')]) : more ? request(more) : null,
+      page === 'settings' ? Promise.all([request('settings'), request('settings/keys'), request('apps')]) : more ? request(more) : null,
       graph && !S.nodes.length ? request('nodes') : S.nodes,
       S.loaded ? S.builtins : request('types'),
       loadView(page),
     ])
   const linked =
+    (page === 'calls' && extra?.projectId) ||
     extra?.event?.projectId ||
     extra?.blueprint?.projectId ||
     extra?.card?.task.projectId ||
@@ -185,15 +188,17 @@ async function load(changes) {
     (page === 'blueprint' && !tab) || (page === 'documents' && !!id)
   const history = page === 'history'
   const events = history && query.has('events')
-  const [catalog, blueprints, board, recent, choices] = base
+  const [catalog, blueprints, board, recent, choices, records] = base
     ? await Promise.all([
-        usesOperations || events || page === 'types' ? request(base + 'catalog') : null,
-        taskBoard || graph || history || page === 'event' || page === 'blueprints'
+        usesOperations || events || page === 'types' || (page === 'calls' && !id) ? request(base + 'catalog') : null,
+        taskBoard || graph || history || page === 'event' || page === 'blueprints' || (page === 'calls' && id)
           ? request(base + 'blueprints') : null,
         usesOperations || events || (history && S.style === 'e') || ['run', 'event', 'requests'].includes(page)
           ? request(base + 'board?includeArchived=true') : null,
         taskBoard && S.style === 'b' ? request('runs?projectId=' + project.id + '&limit=3') : null,
         graph || page === 'documents' || page === 'operations' ? documentChoices(project.id) : null,
+        page === 'calls' && !id ? request(base + 'calls?' + query)
+          : page === 'artifacts' ? request(base + 'artifacts') : null,
       ])
     : []
   if (hash !== location.hash) return
@@ -266,12 +271,17 @@ async function load(changes) {
         break
       case 'settings':
         renderSettings(main, ...extra)
+        if (first && id === 'apps') $('[aria-controls=settings-apps]').click()
         break
       case 'suppliers':
         renderSuppliers(main, first)
         break
       case 'event':
         main.innerHTML = eventPage(extra)
+        break
+      case 'calls':
+      case 'artifacts':
+        main.innerHTML = historyPage(extra || records)
         break
       case 'monitor':
         main.innerHTML = historyPage()
@@ -351,6 +361,7 @@ const actions = {
   ...catalogActions,
   ...workActions,
   ...settingsActions,
+  ...accessActions,
   ...supplierActions,
   theme: () => {
     const mode = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
@@ -492,6 +503,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', async (e) => {
   const el = e.target
   if (el.id === 'monitor-project') location.hash = monitorRoute(el.value, S.query.get('state'))
+  if (el.name === 'call-operation') location.hash = el.value ? 'calls?operationId=' + encodeURIComponent(el.value) : 'calls'
   if (el.dataset.launch) {
     const provider = byID(S.providers, el.dataset.launch)
     try {

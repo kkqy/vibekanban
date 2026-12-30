@@ -3,7 +3,7 @@ import {
   post, patch, documentRoute, toast, actionLink, changed,
 } from '../ui.js'
 import {
-  valueEditor, ruleEditor, typeChoices, typeName, extensionChoices, hasSession,
+  valueEditor, ruleEditor, typeChoices, typeName, extensionChoices, hasSession, wiredOnly,
   summary, agentSelection, modelSuggestions,
 } from '../fields.js'
 import { properties, source, pair, setRule, mergeInputs, realIDs, same, portAt } from './document.js'
@@ -86,6 +86,11 @@ export function ruleForm(s, id, port, mode) {
     options[0].textContent = '继承代理配置'
     options[1].textContent = '单独指定列表'
   }
+  if (node.kind === 'call.progress' && port.id === 'percent') {
+    const percent = rule.querySelector('input[type=number]')
+    percent.min = 0
+    percent.max = 100
+  }
   if (node.kind === 'agent.call' && port.id === 'model') {
     const agent = callAgent(s, id)
     const options = rule.querySelector('select').options
@@ -125,7 +130,7 @@ export function variableForm(s, id) {
         name: data.get('name').trim(),
         type: sel.value,
         scope: data.get('scope'),
-        initial: hasSession(sel.value) ? (sel.value.endsWith('[]') ? [] : null) : editor.read(),
+        initial: wiredOnly(sel.value) ? (sel.value.endsWith('[]') ? [] : null) : editor.read(),
       }
       return s.change((g) => {
         if (v) Object.assign(v, entry)
@@ -136,9 +141,11 @@ export function variableForm(s, id) {
   const sel = form.elements.varType
   let editor
   sel.onchange = () => {
-    if (hasSession(sel.value)) {
+    if (wiredOnly(sel.value)) {
       const hint = document.createElement('small')
-      hint.textContent = '初始值为空。请在运行时连接会话输出给变量赋值。共享同一会话的调用会依次执行。'
+      hint.textContent = hasSession(sel.value)
+        ? '初始值为空。请在运行时连接会话输出给变量赋值。共享同一会话的调用会依次执行。'
+        : '初始值为空。请在运行时连接「发布文件」的产物输出给变量赋值。'
       place(form, '.slot', hint)
       return
     }
@@ -177,10 +184,10 @@ export function liveForm(s, id) {
     await post(base + '/reset', {})
     changed(S.project.id)
   }
-  if (hasSession(v.type, s.catalog)) {
+  if (wiredOnly(v.type, s.catalog)) {
     return modalForm(
       '当前值 ' + v.name,
-      `<p>${esc(summary(v.type, current.value, s.catalog))}</p><small>清空共享变量后，其他引用仍可继续使用原会话。</small>`,
+      `<p>${esc(summary(v.type, current.value, s.catalog))}</p><small>清空共享变量后，其他引用仍可继续使用原${hasSession(v.type, s.catalog) ? '会话' : '产物'}。</small>`,
       '恢复初始值',
       reset
     )

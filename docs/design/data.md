@@ -1,6 +1,6 @@
 # 存储、事务与升级
 
-[设计总览](../design.md) · [运行表](schema.sql) · [会话表](sessions.sql) · [自动化字段](automation.sql) · [文档表](documents.sql) · [运行索引](runtime_indexes.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
+[设计总览](../design.md) · [运行表](schema.sql) · [会话表](sessions.sql) · [自动化字段](automation.sql) · [文档表](documents.sql) · [运行索引](runtime_indexes.sql) · [产物表](artifacts.sql) · [应用与调用表](operations.sql) · [执行引擎](runtime.md) · [接口契约](openapi.yaml)
 
 ## 数据落点
 
@@ -18,13 +18,16 @@ ID 由创建方生成，项目、文档、文档目录、蓝图、操作、事�
 | 文档版本 | `document_versions` | 主键为文档 ID 和版号。每版完整保存标题、Markdown 正文、来源、可选的运行编号和创建时间 |
 | 任务关联 | `document_tasks` | 每对文档和任务只关联一次。删除任务时自动解除关联，文档和版本均保留 |
 | 代理和扩展 | `agent_profiles.value_json`、`extensions.body` | 项目指向默认配置。代理值可含供应商、启动方案引用及扩展继承开关。沿用现有扩展 ID，`clients` 保存默认启用范围，缺省为空 |
-| 项目级定义 | `type_defs.definition_json`、`operations.params_json` | 结构体字段、枚举成员及操作参数按显示顺序保存。内置操作用 `builtin_key` 找回模板 |
+| 项目级定义 | `type_defs.definition_json`、`operations.params_json`、`operations.outputs_json` | 结构体字段、枚举成员及操作输入和输出按显示顺序保存。内置操作用 `builtin_key` 找回模板 |
 | 会话 | `sessions.binding_json` | 按项目和内部 ID 读取客户端会话标识、首轮代理值、目录、可执行程序、启动方案和供应商配置。与首轮步骤输出一起提交，成功续接时更新使用时间。对话历史留在客户端 |
 | 任务会话 | `task_sessions` | 每个任务按名称关联会话，重设同名关联时替换引用。移除名称或删除任务只解除对应关联，变量和其他任务持有的引用仍可用 |
 | 蓝图头与版本 | `blueprints`、`blueprint_versions` | 头保存名称、启用、`active_version` 和 `saved_version`。每次保存追加图及当时用到的类型、操作签名和节点描述快照 |
 | 实时变量 | `variable_values` | 主键为蓝图和变量 ID。声明与初始值在图版本中，当前值独立。相同变量跨版本继承，换类型生成新 ID |
 | 发生的事件 | `trigger_events` | 操作触发、任务和文档事件各有事件 ID。保存来源、参数与当时的前后值、发起执行和步骤、根事件 `root_id` 与深度 `depth`。文档元数据保存在 `payload_json` |
 | 执行 | `runs`、`run_tasks` | 一个入口一次触发一行。重试另起行并指向原执行。入口任务和实际写入的任务都可反查，关联去重 |
+| 外部应用 | `external_apps`、`operation_access`、`operation_grants` | 应用密钥只保存摘要。接口标识全局唯一，授权关系按操作与应用记录 |
+| 操作调用 | `operation_calls` | 一条记录对应一个事件和唯一的答复执行。发起应用、外部编号、幂等信息、进度、结果和终态独立保留 |
+| 产物 | `artifacts`、`VK_DATA_DIR/artifacts/<id>` | 保存文件副本及大小、SHA-256、项目、执行与任务来源。清理执行历史保留记录与副本 |
 | 节点调用 | `steps`、`run_logs` | 每次到达独立编号。按步骤 ID 读日志，按执行 ID 和步骤 ID 查看同一节点的历次调用 |
 | 人工输入 | `interactions` | 请求 ID 对应唯一等待步骤，冻结原问题、字段、选项和值。答案和决定随继续执行一起写入 |
 | 供应商 | `suppliers.body`、`agent_defaults.supplier_id` | 统一保存 `baseUrl`、`protocols`、`keyEnv`、`auth`、`defaultModel` 和客户端例外 `overrides`。`catalog` 是上次成功获取的目录，`models` 是手工补录或覆盖的字段。旧记录仍可使用 `clients`。只保存密钥名称。客户端默认供应商为空时移除对应的映射行 |
@@ -125,8 +128,9 @@ ID 由创建方生成，项目、文档、文档目录、蓝图、操作、事�
 6. 版本 1 先为项目加上空命令列表，为步骤加上 `wake_at` 和等待索引。版本 1 和 2 新增 `agent_launches`。版本 1、2 和 3 均新增 `suppliers` 和 `agent_defaults`。版本 1 至 4 都创建 `sessions` 和 `task_sessions`。旧库中的 `agent_sessions` 保持原样，运行时不再读写。新库不创建该表。已有代理配置、蓝图版本和执行记录均不改写。
 7. 版本 1 至 5 均补充项目并发上限、卡片内容版本和事件链字段。项目默认沿用系统并发上限，旧卡片的内容版本从 1 开始，旧事件沿父执行关系回填根事件和深度。
 8. 版本 1 至 6 创建文档相关表，并重建 `operations` 以支持 `document` 目标。事务内启用 `defer_foreign_keys`，先将原操作复制到临时表，按原表名重建后写回原 ID 和全部字段，保留 `trigger_events.operation_id` 引用。
-9. 升到版本 8 时建立三个[部分索引](runtime_indexes.sql)。`steps_live` 按执行查未结束的步骤。`events_parent_step` 和 `runs_retry` 用于删除历史时查找引用该步骤的事件和引用该执行的重试记录。所有升级路径在同一事务设置 `PRAGMA user_version = 8` 并提交。版本 8 重新打开时跳过迁移。
-10. 核对 `PRAGMA foreign_key_check` 为空、卡片 ID 集合与旧库一致、操作与事件的关联未变、日志和扩展数不变、旧补丁可读、迁入时 Agent 调用数为零。迁移失败先回滚事务。需要退回旧程序时停新实例，另存升级后数据，恢复备份和原路径，再启动旧程序。旧程序不会读取升级后新增的卡片和文档。
+9. 升到版本 8 时建立三个[部分索引](runtime_indexes.sql)。`steps_live` 按执行查未结束的步骤。`events_parent_step` 和 `runs_retry` 用于删除历史时查找引用该步骤的事件和引用该执行的重试记录。
+10. 版本 9 增加[产物表](artifacts.sql)。版本 10 在原操作表增加输出字段，默认为空数组，并创建[应用、授权和调用表](operations.sql)。已有操作保持未开放。所有升级路径在同一事务设置 `PRAGMA user_version = 10` 并提交。当前版重新打开时跳过迁移。
+11. 核对 `PRAGMA foreign_key_check` 为空、卡片 ID 集合与旧库一致、操作与事件的关联未变、日志和扩展数不变、旧补丁可读、迁入时 Agent 调用数为零。迁移失败先回滚事务。需要退回旧程序时停新实例，另存升级后数据，恢复备份和原路径，再启动旧程序。旧程序不会读取升级后新增的卡片和文档。
 
 | 旧状态 | 新状态 | 历史呈现和处理 |
 | --- | --- | --- |

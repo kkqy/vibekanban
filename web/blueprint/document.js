@@ -9,7 +9,7 @@ export const pair = (id, p) => p.targets || [[id, p.id]]
 export const source = (g, target) => g.edges.find((e) => e.kind === 'data' && same(target, e.to))?.from
 
 export function properties(type, write = false, catalog) {
-  if (write && type === 'document') return []
+  if (write && (type === 'document' || type === 'artifact')) return []
   const items = []
   for (const f of definition(type, catalog)?.fields || []) {
     if (type === 'task' && write && !['title', 'content', 'status'].includes(f.id)) continue
@@ -233,17 +233,21 @@ export function repeatedOperations(g, catalog) {
   return catalog.operations.filter((op) => listeners.has(op.id) && triggers.has(op.id)).map((op) => op.name)
 }
 
-// 操作按参数标识匹配。只有牵涉连线、默认值或组合端口的旧参数需要作者手工处理。
+// 操作按字段标识匹配。只有牵涉连线、默认值或组合端口的旧字段需要作者手工处理。
 export function operationChanges(g, previous, current) {
   const changes = []
   for (const node of g.nodes) {
-    if (!operationTarget(node.kind)) continue
-    const id = node.config.operationId
-    const before = byID(previous.operations, id),
-      after = byID(current.operations, id)
-    if (!before || !after || JSON.stringify(before.params) === JSON.stringify(after.params)) continue
-    const removed = before.params.filter(
-      (p) => !after.params.some((newParam) => p.id === newParam.id && p.type === newParam.type)
+    if (!operationTarget(node.kind) && node.kind !== 'call.return') continue
+    const id = node.config?.operationId
+    const before = byID(previous.operations, id)
+    const after = byID(current.operations, id)
+    if (!before || !after) continue
+    const fields = node.kind === 'call.return' ? 'outputs' : 'params'
+    const oldFields = before[fields] || []
+    const newFields = after[fields] || []
+    if (JSON.stringify(oldFields) === JSON.stringify(newFields)) continue
+    const removed = oldFields.filter(
+      (p) => !newFields.some((next) => p.id === next.id && p.type === next.type)
     )
     const direction = node.kind.startsWith('event.') ? 'out' : 'in'
     const end = direction === 'out' ? 'from' : 'to'

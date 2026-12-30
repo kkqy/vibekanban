@@ -49,14 +49,16 @@ export function catalogPage() {
     const edit = blue ? 'blueprint/' + t.id : ops ? 'op-edit' : 'type-edit'
     const fields = ops ? t.params : t.kind === 'enum' ? t.members : t.fields
     const values = fields?.map((f) => [f.name, f.type ? typeName(f.type) : f.value])
+    if (ops) for (const f of t.outputs || []) values.push(['返回 ' + f.name, typeName(f.type)])
     const info = blue ? versionLabel(t)
-      : ops ? t.params.length + ' 个参数，' + (t.listenerCount ? t.listenerCount + ' 个有效入口' : '未关联有效蓝图')
+      : ops ? t.params.length + ' 个输入，' + (t.outputs?.length || 0) + ' 个输出，' + (t.listenerCount ? t.listenerCount + ' 个有效入口' : '未关联有效蓝图')
       : values.map(([k, v]) => k + (t.kind === 'enum' ? ' = ' : ' ') + v).join('，')
     const glyph = blue ? 'network' : ops ? ({ task: 'board', document: 'file', project: 'folder' })[t.target] : t.kind === 'enum' ? 'list' : 'cube'
     const tag = blue ? t.enabled ? '已启用' : '已停用'
       : ops ? targetNames[t.target]
       : t.kind === 'enum' ? '枚举' : '结构体'
     const marks = `<span class="badge ${blue && t.enabled ? 'done' : ''}">${tag}</span>
+      ${t.openKey ? '<span class="badge done">已开放</span><small>' + esc(t.openKey) + '</small>' : ''}
       ${builtin ? '<small>内置只读</small>' : t.builtinKey ? '<small>内置</small>' : ''}${t.pinned ? '<small>已固定</small>' : ''}`
     const action = (k, text, image) => button(k, text, image, 'btn compact', attr)
     let actions = ''
@@ -67,7 +69,10 @@ export function catalogPage() {
         actionLink('history?blueprintId=' + t.id, t.activeRuns ? t.activeRuns + ' 次执行中' : '执行记录', 'history', 'text-btn')
     else if (ops)
       actions = (t.target === 'project' ? button('trigger', '执行', 'bolt', 'btn compact', `data-op="${esc(t.id)}"`) : '') +
-        action(edit, '编辑', 'edit') + action('op-copy', '复制到项目', 'copy') +
+        action(edit, '编辑', 'edit') +
+        (t.target === 'project' ? action('op-access', '开放设置', 'globe') : '') +
+        (t.openKey ? action('op-docs', '接口文档', 'book') : '') +
+        action('op-copy', '复制到项目', 'copy') +
         (t.builtinKey ? action('op-reset', '恢复内置定义', 'refresh') : '') +
         (t.listenerCount ? actionLink('history?events=1&operationId=' + t.id, '触发记录', 'history', 'text-btn')
           : actionLink('blueprints', '关联蓝图', 'network', 'text-btn'))
@@ -209,7 +214,9 @@ function operationForm(op) {
       ) +
       check('pinned', '固定到对应的工具栏或任务卡片', op?.pinned)],
      ['操作参数', '<div id="params"></div>' +
-      '<small>修改参数名称会保留原有连线。变更参数类型后，请在相关蓝图中重新连接并保存。</small>']],
+      '<small>请保持接口字段名稳定。改名保留连线，改类型需重连。修改参数后请保存相关蓝图，新版本生效后接口才会更新。</small>'],
+     ['输出参数', '<div id="outputs"></div>' +
+      '<small>在蓝图中连接「返回操作结果」并为每个输出提供值。文件请使用产物类型。</small>']],
     '保存操作',
     async (data) => {
       const body = {
@@ -217,6 +224,7 @@ function operationForm(op) {
         target: op?.target || data.get('target'),
         pinned: data.has('pinned'),
         params: fields.read(),
+        outputs: outputs.read(),
       }
       if (op) await request('operations/' + op.id, 'PUT', body)
       else await post(projectPath('operations'), body)
@@ -224,8 +232,10 @@ function operationForm(op) {
       toast('操作已保存，可在蓝图中添加同名事件')
     }
   )
-  const fields = fieldsEditor(op?.params)
+  const fields = fieldsEditor(op?.params, '输入', { usage: 'params' })
+  const outputs = fieldsEditor(op?.outputs, '输出', { rules: false, usage: 'outputs' })
   form.querySelector('#params').append(fields)
+  form.querySelector('#outputs').append(outputs)
 }
 
 async function copyOperation(op) {
@@ -355,7 +365,7 @@ function typeForm(t) {
   const sel = form.elements.kind
   let fields
   sel.onchange = () => {
-    fields = sel.value === 'struct' ? fieldsEditor(t?.fields, '结构体字段', false) : enumForm(t)
+    fields = sel.value === 'struct' ? fieldsEditor(t?.fields, '结构体字段', { rules: false, usage: 'struct' }) : enumForm(t)
     form.querySelector('.type-fields').replaceChildren(fields)
   }
   sel.onchange()

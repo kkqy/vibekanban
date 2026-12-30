@@ -190,7 +190,10 @@ func newHandler(cfg config, b *board.Board) http.Handler {
 	origin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请在看板页面内提交操作，不允许跨站写入。", http.StatusForbidden)
 	}))
-	return previews.handler(origin.Handler(authenticate(cfg, mux)))
+	root := http.NewServeMux()
+	root.Handle("/api/open/", openAPI(b))
+	root.Handle("/", authenticate(cfg, mux))
+	return previews.handler(origin.Handler(root))
 }
 
 func taskID(r *http.Request) int64 {

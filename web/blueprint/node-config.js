@@ -38,6 +38,11 @@ export function nodeConfig({ kind, config }) {
     return el
   }
   switch (kind) {
+    case 'call.return':
+      selectFields(select('operationId', '返回结果的操作',
+        S.catalog.operations.map(o => option(o.id, targetNames[o.target] + '操作 · ' + o.name, c.operationId)).join(''),
+        'required', '选择启动本次调用的操作。每个输出都需要提供值。'))
+      break
     case 'project.command':
       commandEditor(el, c)
       break
@@ -56,7 +61,7 @@ export function nodeConfig({ kind, config }) {
       selectFields(choice('format', '展示格式'))
       break
     case 'ui.input': {
-      const fields = fieldsEditor(c.fields, '回答字段', true, false)
+      const fields = fieldsEditor(c.fields, '回答字段', { allowWired: false })
       el.append(fields)
       el.read = () => ({ fields: fields.read() })
       break
@@ -169,7 +174,7 @@ export function nodeConfig({ kind, config }) {
           'type',
           '结构体',
           typed(
-            shapeTypes().filter((t) => t !== 'task' && t !== 'document'),
+            shapeTypes().filter((t) => !['task', 'document', 'artifact'].includes(t)),
             c.type
           )
         )

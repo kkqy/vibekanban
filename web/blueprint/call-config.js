@@ -1,5 +1,5 @@
 import { state as S, esc, jsonPanel, uid, byID, option, area, select, button, post, actionLink } from '../ui.js'
-import { fieldsEditor, hasSession } from '../fields.js'
+import { fieldsEditor, wiredOnly } from '../fields.js'
 import { properties } from './document.js'
 import { list, typed } from './options.js'
 
@@ -36,7 +36,7 @@ export function templateEditor(el, kind, c) {
   el.append(args, prompt)
   let outputs
   if (!text) {
-    outputs = fieldsEditor(c.outputs, '具名输出', false, false)
+    outputs = fieldsEditor(c.outputs, '具名输出', { rules: false, allowWired: false })
     el.append(outputs)
     el.insertAdjacentHTML(
       'beforeend',
@@ -132,7 +132,7 @@ function bindings(schema) {
   if (schema?.type === 'array') return bindings(schema.items).map((t) => t + '[]')
   if (schema?.type === 'object')
     return S.catalog.types
-      .filter((t) => t.kind === 'struct' && !hasSession('struct:' + t.id) && t.fields.every((f) => f.id in (schema.properties || {})))
+      .filter((t) => t.kind === 'struct' && !wiredOnly('struct:' + t.id) && t.fields.every((f) => f.id in (schema.properties || {})))
       .map((t) => 'struct:' + t.id)
   if (schema?.enum)
     return S.catalog.types

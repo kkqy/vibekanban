@@ -22,6 +22,7 @@ import {
   documentEvents,
   documentRoute,
   statusNames,
+  fileSize,
 } from './ui.js'
 import { recordQueue, requestButton } from './board.js'
 
@@ -95,7 +96,7 @@ export function requestsPage() {
   return header + `<div class="work-requests">${list.map(entry).join('')}</div>`
 }
 
-export function historyPage() {
+export function historyPage(data) {
   const q = state.query,
     events = q.has('events')
   const options = (field, all, items) =>
@@ -105,12 +106,27 @@ export function historyPage() {
     ? `<div class="row wrap monitor-picker"><span class="muted">监控范围</span>
         <select id="monitor-project" aria-label="监控项目">${options('projectId', '所有项目', state.projects)}</select></div>`
     : ''
-  const tabs = [['history', '执行明细'], ['history?events=1', '按事件分组'], ['monitor', '运行监控']]
-  const selected = monitor ? 2 : events ? 1 : 0
+  const tabs = [['history', '执行明细'], ['history?events=1', '按事件分组'], ['calls', '调用记录'], ['artifacts', '产物'], ['monitor', '运行监控']]
+  const selected = state.page === 'history' && events ? 'history?events=1' : state.page
   const header = `<div class="page-title"><h1>${monitor ? '运行监控' : '执行记录'}</h1>${button('reload', '刷新', 'refresh')}</div>
  <div class="toolbar history-bar">${picker}<div class="tabs">
- ${tabs.map(([route, name], i) => `<a href="#${route}" ${i === selected ? 'aria-current="page"' : ''}>${name}</a>`).join('')}</div></div>`
+ ${tabs.map(([route, name]) => `<a href="#${route}" ${route === selected ? 'aria-current="page"' : ''}>${name}</a>`).join('')}</div></div>`
   if (monitor) return header + '<div id="monitor"></div>'
+  if (state.page === 'artifacts') return header + artifactList(data)
+  if (state.page === 'calls') {
+    if (state.id) return header + callDetail(data)
+    const filter = select('call-operation', '按操作筛选', options('operationId', '全部操作', state.catalog.operations))
+    const calls = data.length ? `<div class="history-list">${data.map(c =>
+      `<a class="history-row" href="#calls/${esc(c.callId)}">
+        <span class="event-icon ${esc(c.status)}">${icon('bolt')}</span>
+        <span><b>${esc(c.operationName)}</b>
+          <span class="summary run-context"><time>${date(c.createdAt)}</time>${esc(callSource(c))}<code>${esc(c.callId)}</code>
+            ${c.externalId ? '<span>外部编号 ' + esc(c.externalId) + '</span>' : ''}
+            ${c.progress ? '<span>' + esc(c.progress.percent) + '% ' + esc(c.progress.message) + '</span>' : ''}
+          </span></span>${badge(c.status)}</a>`).join('')}</div>`
+      : empty('bolt', '暂无调用记录', '手动执行、在线试调和外部调用的结果会出现在这里。', actionLink('operations', '查看操作', 'bolt'))
+    return header + `<div class="history-work"><div class="history-filters">${filter}</div>${calls}</div>`
+  }
   const statuses = ['', 'queued', 'running', 'waiting', 'completed', 'failed', 'stopped'].map((key) =>
     `<label class="history-option"><input type="radio" name="status" value="${key}" ${(q.get('status') || '') === key ? 'checked' : ''}>
       <span>${statusNames[key] || '全部状态'}</span></label>`).join('')
@@ -131,6 +147,51 @@ export function historyPage() {
     ${actionLink('history' + (events ? '?events=1' : ''), '重置', '', 'text-btn')}</div></form>
     <div id="history"></div></div>`
 }
+
+function callSource(call) {
+  return ({ user: '用户触发', external: call.appName || '外部应用', blueprint: '蓝图触发', test: '在线试调' })[call.callSource || call.source]
+}
+
+function callDetail(call) {
+  const { progress, error } = call
+  return `<div class="stack">
+    <section class="panel stack">
+      <div class="row spread wrap"><div class="row wrap"><h2>${esc(call.operationName)}</h2>${badge(call.status)}</div>
+        ${actionLink('calls?operationId=' + call.operationId, '同一操作的调用', 'history', 'text-btn')}</div>
+      ${progress ? `<div class="row wrap call-progress"><progress aria-label="执行进度" max="100" value="${esc(progress.percent)}"></progress>
+        <span>${esc(progress.percent)}%</span><span>${esc(progress.message)}</span></div>` : ''}
+      ${error ? `<p class="notice warning">${esc(error.message)} <code>${esc(error.code)}</code></p>` : ''}
+      <dl>
+        <dt>调用编号</dt><dd><code>${esc(call.callId)}</code></dd>
+        <dt>来源</dt><dd>${esc(callSource(call))}</dd>
+        ${call.externalId ? '<dt>外部编号</dt><dd>' + esc(call.externalId) + '</dd>' : ''}
+        <dt>发起时间</dt><dd>${date(call.createdAt)}</dd><dt>最后更新</dt><dd>${date(call.updatedAt)}</dd>
+        ${call.taskIds?.length ? '<dt>关联任务</dt><dd class="row wrap">' + call.taskIds.map(id => actionLink('task/' + id, '#' + id, 'board', 'text-btn')).join('') + '</dd>' : ''}
+      </dl>
+      ${call.historyCleared ? '<small>执行和触发事件记录已清理</small>' : `<div class="row wrap">
+        ${call.runId ? actionLink('run/' + call.runId, graphName(call.blueprintId) + ' v' + call.version + ' · 查看执行', 'network', 'btn compact') : ''}
+        ${call.eventId ? actionLink('event/' + call.eventId, '查看触发事件', 'bolt', 'btn compact') : ''}
+        ${call.status === 'waiting' ? actionLink('requests', '查看待处理', 'inbox', 'btn primary compact') : ''}
+      </div>`}
+    </section>
+    ${call.result != null ? '<section class="panel stack"><h2>返回结果</h2><pre class="path">' + esc(JSON.stringify(call.result, null, 2)) + '</pre></section>' : ''}
+    ${call.files?.length ? '<h2>返回的产物</h2>' + artifactList(call.files) : ''}
+  </div>`
+}
+
+function artifactList(files) {
+  if (!files.length) return empty('download', '暂无产物', '蓝图生成的产物会出现在这里。')
+  return `<div class="history-list">${files.map(file => `<div class="history-row artifact-row">
+    <span class="event-icon">${icon('file')}</span>
+    <div><b title="${esc(file.name)}">${esc(file.name)}</b><div class="row wrap">
+      <small>${fileSize(file.size)}</small>
+      ${file.createdAt ? '<time>' + date(file.createdAt) + '</time>' : ''}
+      ${file.historyCleared ? '<small>执行记录已清理</small>' : file.runId ? actionLink('run/' + file.runId, '查看执行', 'network', 'text-btn') : ''}
+      ${(file.taskIds || []).map(id => actionLink('task/' + id, '任务 #' + id, '', 'text-btn')).join('')}
+    </div><small>SHA-256 · ${esc(file.sha256)}</small></div>
+    <a href="/api/v1/artifacts/${encodeURIComponent(file.id)}/download" download class="btn compact" aria-label="下载 ${esc(file.name)}">${icon('download', 16)}下载</a>
+  </div>`).join('')}</div>`
+}
 export function eventName(ev) {
   return ev.operationName || taskEvents[ev.kind] || documentEvents[ev.kind] || '触发事件'
 }
@@ -146,7 +207,7 @@ function group({ event: ev, runs }, single = false) {
   return `<section class="panel event-group stack">
  <div class="stack event-info"><div class="row spread wrap">
  ${single ? '' : actionLink('event/' + ev.id, title, 'bolt', 'link')}
- <div class="row wrap"><time>${date(ev.createdAt)}</time><small>${ev.source === 'user' ? '用户触发' : '蓝图触发'}</small>
+ <div class="row wrap"><time>${date(ev.createdAt)}</time><small>${esc(callSource(ev))}</small>
  ${state.style === 'd' ? icon('arrow', 15) : ''}<small>${runs.length} 次执行</small>
  ${ev.parentRunId ? actionLink('run/' + ev.parentRunId + '/' + ev.parentStepId, '上游执行', 'network', 'text-btn') : ''}</div></div>
  ${task ? `<p>${!state.cards.some((c) => c.task.id === task.id) ? esc(task.title) + '（已删除）' : actionLink('task/' + task.id, '#' + task.id + ' ' + task.title, 'file', 'text-btn')}</p>` : ''}

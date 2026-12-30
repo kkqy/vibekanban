@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"os"
 	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
@@ -192,6 +193,7 @@ func (b *Board) nextStep(tx *sql.Tx) (int64, error) {
 func (b *Board) perform(w *work) {
 	var d *bp.Diagnostic
 	var out, call object
+	var artifact *Artifact
 	delayDone := w.node.Kind == "delay" && w.step.WakeAt > 0
 	evaluate := w.step.InputPort != "item"
 	if !evaluate && w.node.Kind == "while" {
@@ -209,6 +211,20 @@ func (b *Board) perform(w *work) {
 	exit := "next"
 	if d == nil && w.ctx.Err() == nil {
 		switch w.node.Kind {
+		case "artifact.publish":
+			external = true
+			var err error
+			artifact, err = b.copyArtifact(w)
+			if err != nil {
+				d = &bp.Diagnostic{Code: "artifact_failed", NodeID: w.node.ID, Message: err.Error()}
+			} else {
+				// 只有登记产物并提交步骤后才保留副本。手动停止或回滚时没有输出。
+				defer func() {
+					if out == nil {
+						os.Remove(b.artifactPath(artifact.ID))
+					}
+				}()
+			}
 		case "agent.call", "session.continue", "mcp.call", "file.write", "file.append", "project.command":
 			external = true
 			out, call, d = b.external(w)
@@ -257,6 +273,12 @@ func (b *Board) perform(w *work) {
 			}
 		}
 		if d != nil || external {
+			if artifact != nil && d == nil {
+				if err := artifact.save(tx, r); err != nil {
+					return err
+				}
+				out = object{"artifact": artifact}
+			}
 			// 从失败位置重试会复用上游成果，因此也要保留当时的需求版本。
 			if s.Phase == "calling" && len(w.taskVersions) > 0 {
 				if r.State.TaskVersions == nil {
@@ -295,6 +317,9 @@ func (b *Board) perform(w *work) {
 	}
 	if err := b.updateProject(&w.run.ProjectID, finish); err != nil {
 		// 本地动作未提交时，其副作用与后继一并回滚，再记录该步骤的失败出口。
+		if artifact != nil {
+			out = nil
+		}
 		d = &bp.Diagnostic{Code: "action_failed", NodeID: w.node.ID, Message: err.Error()}
 		if nextErr := b.updateProject(&w.run.ProjectID, finish); nextErr != nil {
 			log.Printf("记录步骤 %d 失败 %v", w.step.ID, nextErr)

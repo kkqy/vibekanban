@@ -53,10 +53,12 @@ var migrations = [...]string{
 	3: "CREATE TABLE agent_launches (provider TEXT PRIMARY KEY, settings_json TEXT NOT NULL)",
 	4: `CREATE TABLE suppliers (id TEXT PRIMARY KEY,body TEXT NOT NULL);
   CREATE TABLE agent_defaults (provider TEXT PRIMARY KEY, supplier_id TEXT NOT NULL REFERENCES suppliers(id));`,
-	5: design.SessionSchema,
-	6: design.AutomationSchema,
-	7: design.DocumentSchema,
-	8: design.RuntimeIndexes,
+	5:  design.SessionSchema,
+	6:  design.AutomationSchema,
+	7:  design.DocumentSchema,
+	8:  design.RuntimeIndexes,
+	9:  design.ArtifactSchema,
+	10: design.OperationSchema,
 }
 
 const schemaVersion = len(migrations) - 1

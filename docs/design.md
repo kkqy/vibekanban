@@ -13,6 +13,7 @@
 | 蓝图编译和编辑 | [节点使用指南](design/nodes.md) · [类型、引脚、节点目录与组合](design/graph.md) | [默认开发](design/examples/default-development.json) · [开发验收](design/examples/verified-development.json) · [切换审查模型](design/examples/review-agent.json) · [项目盘点](design/examples/inventory.json) · [并行审查](design/examples/parallel-review.json) · [任务讨论](design/examples/task-session.json) · [交付验收](design/examples/delivery.json) |
 | 执行引擎 | [调度、汇合、交互、恢复与版本](design/runtime.md) | [执行验收](design/acceptance.md#交互执行与恢复) |
 | 代理和工具 | [供应商、客户端、代理配置与扩展](design/agents.md) | [代理验收](design/acceptance.md#agent-调用与扩展) |
+| 外部应用 | [操作调用与产物下载](open-api.md) · [运行语义](design/runtime.md#操作调用与答复) | [示例项目](design/examples/text-to-file.json) · [产物表](design/artifacts.sql) · [应用与调用表](design/operations.sql) |
 | HTTP 与 Web | [接口用法、页面和交互](design/web.md) | [OpenAPI 3.1 契约](design/openapi.yaml) |
 
 ## PRD 留白处的实施选择
@@ -105,4 +106,4 @@ flowchart LR
 - [构建工作流](../.github/workflows/build.yml)继续校验 Go、浏览器脚本、Compose 和打包产物。检查范围涵盖蓝图子目录和本地打包依赖。保持 `GET /api/board` 的 `version` 供现有打包冒烟检查读取，另校验新版项目列表与画布资源。
 - [Compose](../compose.yaml)保留 GHCR 地址、相对路径绑定和最小启动参数，其余选项继续注释并解释。默认挂载 `./data` 保存运行数据，挂载 `./projects` 保存项目，项目路径填写容器内可见路径。沿用单实例、单数据目录，无需增加外部队列、独立工作进程或新必填环境变量。
 - 「系统设置」中的并发上限只限制实际工作的 Agent，调用时限计单次 Agent 或独立 MCP 调用，从开始调用到返回，不计排队、人机交互和汇合。默认客户端用于初始化新项目的代理配置。默认项目目录用于解析相对路径。运行设置和密钥由后台管理，客户端在「代理中心」手动安装，旧环境变量的兼容规则见[运行与配置](configuration.md)。
-- 本机直连免登录，远程访问使用内置登录页和服务端内存会话。页面、接口、实时流及成果下载沿用同一处理链。登录和退出也受跨站写入限制。
+- 本机直连免登录，远程访问使用内置登录页和服务端内存会话。管理页面、管理接口、实时流及管理端下载沿用同一处理链。开放接口始终使用应用密钥验证身份和操作授权。登录和退出也受跨站写入限制。

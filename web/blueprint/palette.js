@@ -14,7 +14,7 @@ import {
 } from '../ui.js'
 import { icon } from '../icons.js'
 import { compact, findNodes } from '../node-search.js'
-import { typeName, summary, definition, hasSession } from '../fields.js'
+import { typeName, summary, definition, wiredOnly } from '../fields.js'
 import { properties, compatible, connect, operationTarget } from './document.js'
 import { cardLayout, nodeIcon } from './cards.js'
 import { nodeDefinition, shapeTypes, sortable } from './options.js'
@@ -70,8 +70,12 @@ export function palette(s, bound, selectedVariable) {
           }))
     }
     switch (kind) {
+      case 'call.return':
+        for (const op of S.catalog.operations)
+          add({ operationId: op.id }, '返回' + targetNames[op.target] + '操作「' + op.name + '」的结果')
+        continue
       case 'ui.input':
-        if (hasSession(type)) continue
+        if (wiredOnly(type)) continue
         config.fields = [{ id: 'reply', name: '回答', type, rule: { default: defaultValue(type) } }]
         break
       case 'agent.profile':
@@ -111,7 +115,7 @@ export function palette(s, bound, selectedVariable) {
           ...definitions.filter((t) => t.kind === 'enum').map((t) => 'enum:' + t.id),
         ]
         for (const t of pin?.type ? [type] : [...types, ...types.map((t) => t + '[]')]) {
-          if (hasSession(t)) continue
+          if (wiredOnly(t)) continue
           const category = t.endsWith('[]') ? '数组' + group : group
           const more = !pin?.type && !common.includes(t.replace(/\[\]$/, ''))
           add({ type: t, value: defaultValue(t) }, typeName(t) + '常量', {
@@ -125,7 +129,7 @@ export function palette(s, bound, selectedVariable) {
         if (type.endsWith('[]')) config.type = type
         break
       case 'convert':
-        if (hasSession(type)) continue
+        if (wiredOnly(type)) continue
         if (pin?.type) config[pin.direction === 'out' ? 'of' : 'type'] = type
         break
       case 'text.format':
@@ -172,7 +176,7 @@ export function palette(s, bound, selectedVariable) {
         continue
       case 'struct.make':
         for (const t of shapes)
-          if (t !== 'task' && t !== 'document') add({ type: t }, '构造' + typeName(t))
+          if (!['task', 'document', 'artifact'].includes(t)) add({ type: t }, '构造' + typeName(t))
         continue
       default:
         if (config.type && pin?.type && (!configSchema.type || configSchema.type.some(o => o.value === type)))

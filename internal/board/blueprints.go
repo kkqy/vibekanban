@@ -394,6 +394,11 @@ func (b *Board) SetVariable(bid, id string, path []string, value any, reset bool
 		if value == nil {
 			return errors.New("请提供新值")
 		}
+		if v, ok := p.Graph.Variable(id); ok {
+			if typ, err := p.Catalog.FieldType(v.Type, path, true); err == nil && p.Catalog.HasArtifact(typ) {
+				return errors.New("产物只能通过发布文件节点生成")
+			}
+		}
 		out, err = writeVariable(tx, p, bid, id, path, value)
 		return err
 	})

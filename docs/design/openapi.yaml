@@ -2,7 +2,7 @@ openapi: "3.1.0"
 info:
   title: "VibeKanban 蓝图与看板接口"
   version: "1.0.0"
-  description: "仅本机直连免登录。远程客户端先提交账号密码，再携带登录会话 Cookie。实时流、导入和兼容下载路径见 web.md。"
+  description: "管理接口使用 /api/v1，远程访问需携带登录会话 Cookie，本机直连免登录。开放接口使用 /api/open/v1，所有请求都需要应用的 Bearer 密钥。实时流、导入和兼容下载路径见 web.md。"
 servers:
   - {"url": "/api/v1"}
 security:
@@ -93,7 +93,7 @@ paths:
     post:
       summary: 按保留天数清理所有项目的历史记录
       operationId: cleanHistory
-      description: 仅清理整条链已结束且期限内无活动的事件和过期蓝图版本。保留生效版、最新保存版、仍被执行引用的蓝图版本及全部卡片、会话和文档版本，不更改自动清理设置。
+      description: 仅清理整条链已结束且期限内无活动的事件和过期蓝图版本。保留生效版、最新保存版、仍被执行引用的蓝图版本及全部卡片、会话、文档版本、调用记录和产物，不更改自动清理设置。
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CleanupInput"}}}}
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StorageStats", "required": ["removed"]}}}}
@@ -611,7 +611,7 @@ paths:
     parameters:
       - {"$ref": "#/components/parameters/operationId"}
     put:
-      summary: "编辑参数、名称和固定状态"
+      summary: "编辑输入参数、返回值、名称和固定状态"
       operationId: updateOperation
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationInput"}}}}
       responses:
@@ -654,6 +654,215 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /apps:
+    get:
+      summary: 查看外部应用和已授权操作
+      operationId: listApps
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ExternalApp"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    post:
+      summary: 创建外部应用并生成密钥
+      operationId: createApp
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}}
+      responses:
+        "201": {"$ref": "#/components/responses/AppCreated"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /apps/{appId}:
+    parameters:
+      - {"$ref": "#/components/parameters/appId"}
+    put:
+      summary: 修改应用名称和启用状态
+      operationId: updateApp
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name", "enabled"], "properties": {"name": {"type": "string"}, "enabled": {"type": "boolean"}}}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExternalApp"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /apps/{appId}/rotate:
+    parameters:
+      - {"$ref": "#/components/parameters/appId"}
+    post:
+      summary: 重置应用密钥，旧密钥随即失效
+      operationId: rotateAppToken
+      responses:
+        "200": {"$ref": "#/components/responses/AppCreated"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /operations/{operationId}/access:
+    description: 仅项目操作可开放。接口使用所选入口当前生效的蓝图版本。
+    parameters:
+      - {"$ref": "#/components/parameters/operationId"}
+    get:
+      summary: 读取开放设置、可用入口及试调示例
+      operationId: getOperationAccess
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationAccess"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    put:
+      summary: 设置接口标识、负责返回结果的入口和授权应用
+      operationId: saveOperationAccess
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationAccessInput"}}}}
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationAccess"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /operations/{operationId}/test-call:
+    parameters:
+      - {"$ref": "#/components/parameters/operationId"}
+    post:
+      summary: 以当前登录身份试调操作
+      operationId: testOperation
+      description: 使用开放接口的字段名，实际执行操作并记录调用。
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CallInput"}}}}
+      responses:
+        "202": {"$ref": "#/components/responses/CallAccepted"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/calls:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+      - {"name": "operationId", "in": "query", "schema": {"type": "string"}, "description": "只查看指定操作的调用"}
+    get:
+      summary: 查看项目调用记录
+      operationId: listOperationCalls
+      responses:
+        "200": {"description": "调用摘要，结果、文件和任务编号请查询详情", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/CallSummary", "unevaluatedProperties": false}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /calls/{callId}:
+    parameters:
+      - {"$ref": "#/components/parameters/callId"}
+    get:
+      summary: 查看调用结果、文件、关联任务及执行来源
+      operationId: getOperationCall
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CallDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /projects/{projectId}/artifacts:
+    parameters:
+      - {"$ref": "#/components/parameters/projectId"}
+    get:
+      summary: 按发布时间倒序查看项目产物
+      operationId: listProjectArtifacts
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Artifact"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /artifacts/{artifactId}:
+    parameters:
+      - {"$ref": "#/components/parameters/artifactId"}
+    get:
+      summary: 查看产物摘要和发布来源
+      operationId: getArtifact
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Artifact"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /artifacts/{artifactId}/download:
+    parameters:
+      - {"$ref": "#/components/parameters/artifactId"}
+    get:
+      summary: 下载发布时保存的文件副本
+      operationId: downloadArtifact
+      responses:
+        "200": {"$ref": "#/components/responses/ArtifactDownload"}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "404": {"description": "未找到可下载的产物"}
+  /api/open/v1/operations:
+    servers: [{"url": "/"}]
+    get:
+      summary: 列出当前应用获准调用的操作
+      operationId: listOpenOperations
+      security: [{"appToken": []}]
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/OpenOperation"}}}}}
+        "401": {"$ref": "#/components/responses/AppTokenRequired"}
+        "500": {"$ref": "#/components/responses/OpenServerError"}
+  /api/open/v1/operations/{key}:
+    servers: [{"url": "/"}]
+    parameters:
+      - {"$ref": "#/components/parameters/operationKey"}
+    get:
+      summary: 读取开放操作的输入、输出和类型定义
+      operationId: getOpenOperation
+      security: [{"appToken": []}]
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenOperation"}}}}
+        "401": {"$ref": "#/components/responses/AppTokenRequired"}
+        "404": {"$ref": "#/components/responses/OpenNotFound"}
+        "409":
+          description: 操作入口暂不可用
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/OpenError", "properties": {"code": {"const": "operation_unavailable"}}}}}
+        "500": {"$ref": "#/components/responses/OpenServerError"}
+  /api/open/v1/operations/{key}/calls:
+    servers: [{"url": "/"}]
+    parameters:
+      - {"$ref": "#/components/parameters/operationKey"}
+      - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}, "description": "重试同一次调用时保持不变"}
+    post:
+      summary: 异步调用开放操作
+      operationId: startOpenCall
+      security: [{"appToken": []}]
+      description: 同一应用使用相同的幂等键重试同一操作和请求时，返回已有调用。
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CallInput"}}}}
+      responses:
+        "202": {"$ref": "#/components/responses/CallAccepted"}
+        "400":
+          description: 请求体格式错误，缺少 args 对象或包含未知的顶层字段
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/OpenError", "properties": {"code": {"const": "bad_request"}}}}}
+        "401": {"$ref": "#/components/responses/AppTokenRequired"}
+        "404": {"$ref": "#/components/responses/OpenNotFound"}
+        "409":
+          description: 同一幂等键已用于不同请求，或操作入口暂不可用
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/OpenError", "properties": {"code": {"enum": ["idempotency_conflict", "operation_unavailable"]}}}}}
+        "422":
+          description: 调用参数缺失、类型不匹配或包含未声明的字段
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/OpenError", "properties": {"code": {"const": "invalid_input"}}}}}
+        "500": {"$ref": "#/components/responses/OpenServerError"}
+  /api/open/v1/calls/{callId}:
+    servers: [{"url": "/"}]
+    parameters:
+      - {"$ref": "#/components/parameters/callId"}
+    get:
+      summary: 查询当前应用发起的调用进度和结果
+      operationId: getOpenCall
+      security: [{"appToken": []}]
+      responses:
+        "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenCall"}}}}
+        "401": {"$ref": "#/components/responses/AppTokenRequired"}
+        "404": {"$ref": "#/components/responses/OpenNotFound"}
+        "500": {"$ref": "#/components/responses/OpenServerError"}
+  /api/open/v1/calls/{callId}/files/{fileId}:
+    servers: [{"url": "/"}]
+    parameters:
+      - {"$ref": "#/components/parameters/callId"}
+      - {"$ref": "#/components/parameters/fileId"}
+    get:
+      summary: 下载当前应用调用结果中的文件
+      operationId: downloadOpenCallFile
+      security: [{"appToken": []}]
+      responses:
+        "200": {"$ref": "#/components/responses/ArtifactDownload"}
+        "401": {"$ref": "#/components/responses/AppTokenRequired"}
+        "404": {"$ref": "#/components/responses/OpenNotFound"}
+        "500": {"$ref": "#/components/responses/OpenServerError"}
   /types:
     get:
       summary: 读取内置枚举与复合类型
@@ -973,6 +1182,7 @@ paths:
     post:
       summary: "从头、从失败节点或在原汇合组重试"
       operationId: retryRun
+      description: 负责答复操作调用的执行结束后，restart 和 resume 返回 409。需要再次执行时，请重新发起操作。
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Retry"}}}}
       responses:
         "202": {"description": "已接受，执行异步推进", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}}
@@ -1301,13 +1511,38 @@ paths:
 components:
   securitySchemes:
     sessionCookie: {"type": "apiKey", "in": "cookie", "name": "vk_session"}
+    appToken: {"type": "http", "scheme": "bearer", "description": "外部应用在创建或重置时获得的密钥。"}
   responses:
+    AppTokenRequired:
+      description: 需要有效且已启用的应用密钥
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/OpenError", "properties": {"code": {"const": "invalid_token"}}}}}
+    OpenNotFound:
+      description: 当前应用无权访问指定的操作、调用或文件，或对应记录不存在
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/OpenError", "properties": {"code": {"const": "not_found"}}}}}
+    OpenServerError:
+      description: 服务内部错误
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/OpenError", "properties": {"code": {"const": "internal_error"}}}}}
+    AppCreated:
+      description: 仅本次响应包含新密钥，请及时保存。
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/ExternalApp", "required": ["token"]}}}
+    CallAccepted:
+      description: 使用 callId 查询调用进度和结果。
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/CallReceipt", "unevaluatedProperties": false}}}
+    ArtifactDownload:
+      description: 发布时保存的文件副本
+      headers: {"Content-Disposition": {"schema": {"type": "string"}, "description": "附件文件名"}}
+      content: {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}
     Error:
       description: "请求参数、对象状态或资源不符合操作条件，详见 code 和 diagnostics。"
       content: {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
     AuthRequired: {"description": "远程访问需要有效登录会话，错误码为 login_required。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
     Forbidden: {"description": "未配置远程访问凭据或跨站写入受到限制。", "content": {"text/plain": {"schema": {"type": "string"}}}}
   parameters:
+    appId: {"in": "path", "name": "appId", "required": true, "schema": {"type": "string"}}
+    operationKey: {"in": "path", "name": "key", "required": true, "schema": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$"}, "description": "开放设置中的接口标识"}
+    callId: {"in": "path", "name": "callId", "required": true, "schema": {"type": "string"}}
+    artifactId: {"in": "path", "name": "artifactId", "required": true, "schema": {"type": "string"}}
+    fileId: {"in": "path", "name": "fileId", "required": true, "schema": {"type": "string"}, "description": "该调用返回的 files 中的 id"}
     projectId: {"in": "path", "name": "projectId", "required": true, "schema": {"type": "string"}}
     documentId: {"in": "path", "name": "documentId", "required": true, "schema": {"type": "string"}}
     projectFile: {"in": "query", "name": "path", "required": true, "description": "相对于项目目录的文件路径", "schema": {"type": "string"}}
@@ -1343,6 +1578,13 @@ components:
         code: {"type": "string"}
         diagnostics: {"type": "array", "items": {"$ref": "#/components/schemas/Diagnostic"}}
       additionalProperties: false
+    OpenError:
+      type: object
+      required: [code, error]
+      properties:
+        code: {"type": "string"}
+        error: {"type": "string"}
+      additionalProperties: false
     ProjectCommand:
       type: object
       required: ["name", "program"]
@@ -1368,7 +1610,7 @@ components:
       additionalProperties: false
     ProjectBackup:
       type: object
-      description: 导出时清空项目标识、项目路径及卡片和文档的项目标识。无文档和目录时可省略对应数组。项目工作区文件、全局配置、执行历史、会话和变量当前值不随项目导出。
+      description: 导出时清空项目标识、项目路径及卡片和文档的项目标识。无文档和目录时可省略对应数组。项目文件、全局配置、执行历史、调用记录、产物、开放设置、应用授权、会话和变量当前值不随项目导出。
       required: ["format", "project", "types", "operations", "blueprints", "tasks"]
       properties:
         format: {"const": 1}
@@ -1703,6 +1945,7 @@ components:
       properties:
         eventId: {"type": "string"}
         runIds: {"type": "array", "items": {"type": "string"}}
+        callId: {"type": "string", "description": "本次触发产生调用记录时返回"}
       additionalProperties: false
     Mutation:
       type: object
@@ -2157,18 +2400,22 @@ components:
       required: ["id", "name", "type"]
       properties:
         id: {"type": "string"}
+        key: {"type": "string", "description": "对外的字段名，省略时沿用 id"}
         name: {"type": "string"}
         type: {"type": "string"}
         description: {"type": "string"}
+        required: {"type": "boolean"}
       additionalProperties: false
     Parameter:
       type: object
       required: ["id", "name", "type", "rule"]
       properties:
         id: {"type": "string"}
+        key: {"type": "string", "description": "对外的参数名，省略时沿用 id"}
         name: {"type": "string"}
         type: {"type": "string"}
         description: {"type": "string"}
+        required: {"type": "boolean", "default": false, "description": "必填且无默认值时，调用方必须提供此参数"}
         rule: {"$ref": "#/components/schemas/Rule"}
       additionalProperties: false
     TypeInput:
@@ -2224,6 +2471,7 @@ components:
         target: {"type": "string", "enum": ["project", "task", "document"]}
         pinned: {"type": "boolean"}
         params: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+        outputs: {"type": "array", "items": {"$ref": "#/components/schemas/Field"}, "description": "供返回结果节点填写的字段，支持产物引用"}
       additionalProperties: false
     Operation:
       type: object
@@ -2234,9 +2482,184 @@ components:
         target: {"type": "string", "enum": ["project", "task", "document"]}
         pinned: {"type": "boolean"}
         params: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+        outputs: {"type": "array", "items": {"$ref": "#/components/schemas/Field"}}
+        openKey: {"type": "string", "readOnly": true, "description": "项目目录中已开放操作的接口标识"}
         builtinKey: {"type": "string"}
         listenerCount: {"type": "integer"}
       additionalProperties: false
+    ExternalApp:
+      type: object
+      required: [id, name, enabled, createdAt, operations]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        enabled: {"type": "boolean"}
+        createdAt: {"type": "string", "format": "date-time"}
+        token: {"type": "string", "description": "仅创建应用和重置密钥时返回一次"}
+        operations:
+          type: array
+          items:
+            type: object
+            required: [projectId, projectName, operationId, name, key]
+            properties:
+              projectId: {"type": "string"}
+              projectName: {"type": "string"}
+              operationId: {"type": "string"}
+              name: {"type": "string"}
+              key: {"type": "string"}
+            additionalProperties: false
+      additionalProperties: false
+    OperationAccessInput:
+      type: object
+      required: [enabled, key, appIds, blueprintId, entryId]
+      properties:
+        enabled: {"type": "boolean"}
+        key: {"type": "string", "pattern": "^([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})?$", "description": "开放时必填。跨项目唯一，以英文字母或数字开头，最多 80 个字符。"}
+        appIds: {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "授权应用的完整列表"}
+        blueprintId: {"type": "string"}
+        entryId: {"type": "string", "description": "负责返回结果的蓝图入口"}
+    OperationAccess:
+      allOf:
+        - {"$ref": "#/components/schemas/OperationAccessInput"}
+      required: [version, entries, schema, example, available]
+      properties:
+        version: {"type": "integer", "const": 1}
+        entries:
+          type: array
+          items:
+            type: object
+            required: [blueprintId, blueprintName, entryId, entryName, version]
+            properties:
+              blueprintId: {"type": "string"}
+              blueprintName: {"type": "string"}
+              entryId: {"type": "string"}
+              entryName: {"type": "string"}
+              version: {"type": "integer", "description": "蓝图生效版本号"}
+            additionalProperties: false
+        schema: {"$ref": "#/components/schemas/OpenOperation"}
+        example: {"$ref": "#/components/schemas/CallInput"}
+        available: {"type": "boolean", "description": "当前配置是否允许调用"}
+        problem: {"type": "string"}
+      unevaluatedProperties: false
+    OpenField:
+      type: object
+      required: [key, name, type, required]
+      properties:
+        key: {"type": "string", "description": "请求或结果中的字段名"}
+        name: {"type": "string"}
+        type: {"type": "string", "description": "基本类型、枚举、结构体或数组。artifact 仅用于输出。"}
+        description: {"type": "string"}
+        required: {"type": "boolean"}
+        default: {"description": "未提交参数时使用的默认值"}
+      additionalProperties: false
+    OpenOperation:
+      type: object
+      required: [key, name, version, params, outputs, types]
+      properties:
+        key: {"type": "string"}
+        name: {"type": "string"}
+        version: {"type": "integer", "const": 1, "description": "开放接口版本号"}
+        params: {"type": "array", "items": {"$ref": "#/components/schemas/OpenField"}}
+        outputs: {"type": "array", "items": {"$ref": "#/components/schemas/OpenField"}}
+        types: {"type": "array", "items": {"$ref": "#/components/schemas/TypeDef"}, "description": "输入和输出引用的结构体与枚举"}
+      additionalProperties: false
+    CallInput:
+      type: object
+      required: [args]
+      properties:
+        externalId: {"type": "string", "description": "调用方提供的业务标识"}
+        args: {"type": "object", "description": "按接口字段 key 提交，嵌套结构同样使用 key。无参数时传空对象。"}
+      additionalProperties: false
+    CallReceipt:
+      type: object
+      required: [callId, status]
+      properties:
+        callId: {"type": "string"}
+        status: {"type": "string", "enum": ["queued", "running", "waiting", "succeeded", "failed", "cancelled"]}
+    CallState:
+      allOf:
+        - {"$ref": "#/components/schemas/CallReceipt"}
+      properties:
+        externalId: {"type": "string"}
+        progress:
+          type: object
+          required: [percent, message]
+          properties:
+            percent: {"type": "integer", "minimum": 0, "maximum": 100}
+            message: {"type": "string"}
+          additionalProperties: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {"type": "string"}
+            message: {"type": "string"}
+          additionalProperties: false
+    CallSummary:
+      allOf:
+        - {"$ref": "#/components/schemas/CallState"}
+      required: [source, projectId, operationId, operationName, eventId, runId, blueprintId, version, createdAt, updatedAt]
+      properties:
+        source: {"type": "string", "enum": ["user", "external", "blueprint", "test"]}
+        appId: {"type": "string"}
+        appName: {"type": "string"}
+        projectId: {"type": "string"}
+        operationId: {"type": "string"}
+        operationName: {"type": "string"}
+        eventId: {"type": "string"}
+        runId: {"type": "string"}
+        historyCleared: {"type": "boolean", "default": false, "description": "执行和触发事件记录已清理。原编号保留，仍可查看调用结果和下载产物。"}
+        blueprintId: {"type": "string"}
+        version: {"type": "integer", "description": "执行时的蓝图版本号"}
+        createdAt: {"type": "string", "format": "date-time"}
+        updatedAt: {"type": "string", "format": "date-time"}
+    CallResult:
+      type: object
+      required: [files]
+      properties:
+        result: {"type": "object", "description": "按接口字段名返回。产物值为 files 中的文件标识，嵌套结构和数组中的产物同样使用标识。"}
+        files:
+          type: array
+          items:
+            allOf:
+              - {"$ref": "#/components/schemas/PublishedFile"}
+            required: [downloadUrl]
+            properties:
+              downloadUrl: {"type": "string", "format": "uri-reference", "description": "下载时使用与查询调用时相同的认证方式"}
+            unevaluatedProperties: false
+    CallDetail:
+      allOf:
+        - {"$ref": "#/components/schemas/CallSummary"}
+        - {"$ref": "#/components/schemas/CallResult"}
+      required: [taskIds]
+      properties:
+        taskIds: {"type": "array", "items": {"type": "integer"}}
+      unevaluatedProperties: false
+    OpenCall:
+      allOf:
+        - {"$ref": "#/components/schemas/CallState"}
+        - {"$ref": "#/components/schemas/CallResult"}
+      unevaluatedProperties: false
+    PublishedFile:
+      type: object
+      required: [id, name, size, sha256]
+      properties:
+        id: {"type": "string"}
+        name: {"type": "string"}
+        size: {"type": "integer", "minimum": 0, "description": "文件字节数"}
+        sha256: {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    Artifact:
+      description: 蓝图发布的文件副本。清理运行历史后保留文件及发布时的来源信息。
+      allOf:
+        - {"$ref": "#/components/schemas/PublishedFile"}
+      required: [projectId, runId, taskIds, createdAt]
+      properties:
+        projectId: {"type": "string"}
+        runId: {"type": "string"}
+        historyCleared: {"type": "boolean", "default": false, "description": "发布文件的执行记录已清理。原运行编号保留，文件仍可下载。"}
+        taskIds: {"type": "array", "items": {"type": "integer"}}
+        createdAt: {"type": "string", "format": "date-time"}
+      unevaluatedProperties: false
     CopyOperation:
       type: object
       required: ["projectId"]
@@ -2413,7 +2836,7 @@ components:
                   source: {"type": "string", "enum": ["", "user", "blueprint"]}
                 additionalProperties: false
         -
-          if: {"properties": {"kind": {"enum": ["event.operation.project", "event.operation.task", "event.operation.document", "operation.emit.project", "operation.emit.task", "operation.emit.document"]}}}
+          if: {"properties": {"kind": {"enum": ["event.operation.project", "event.operation.task", "event.operation.document", "operation.emit.project", "operation.emit.task", "operation.emit.document", "call.return"]}}}
           then:
             required: ["config"]
             properties:
@@ -2421,7 +2844,7 @@ components:
                 type: object
                 required: ["operationId"]
                 properties:
-                  operationId: {"type": "string", "description": "操作目标与节点类型末尾的 project、task 或 document 一致。"}
+                  operationId: {"type": "string", "description": "事件与触发节点的操作目标应和节点类型末尾一致。call.return 按所选操作的 outputs 生成输入引脚。"}
                 additionalProperties: false
         -
           if: {"properties": {"kind": {"enum": ["variable.get", "variable.set"]}}}
@@ -2749,6 +3172,8 @@ components:
           type: string
           enum: ["operation", "task.added", "task.edited", "task.status", "task.archived", "task.restored", "task.deleted", "document.created", "document.edited", "document.moved", "document.deleted", "document.restored"]
         source: {"type": "string", "enum": ["user", "blueprint"]}
+        callSource: {"type": "string", "enum": ["external", "test"], "description": "外部应用调用或在线试调时返回"}
+        appName: {"type": "string", "description": "发起调用的应用名称，在线试调时为空"}
         operationId: {"type": "string"}
         operationName: {"type": "string"}
         taskId: {"type": "integer"}
@@ -2856,6 +3281,7 @@ components:
       properties:
         run: {"$ref": "#/components/schemas/Run"}
         event: {"$ref": "#/components/schemas/TriggerEvent"}
+        callId: {"type": "string", "description": "本次执行负责返回操作结果时提供，可据此查询调用详情。"}
         steps: {"type": "array", "items": {"$ref": "#/components/schemas/Step"}}
         canvasSteps:
           description: 每个节点最近一步、每个动作和错误来源的最近一次错误、全部未结束步骤，按步骤编号去重并升序排列。

@@ -13,6 +13,9 @@ func (p *portBuilder) object(g Graph, c Catalog) error {
 		if c.HasSession(typ) || c.HasSession(n.Str("of")) {
 			return fmt.Errorf("会话只能通过连线传递，请使用「获取会话代理」读取代理")
 		}
+		if c.HasArtifact(typ) || c.HasArtifact(n.Str("of")) {
+			return fmt.Errorf("产物只能通过连线传递，请使用「发布文件」生成产物")
+		}
 		p.input("value", "输入", n.Str("of")).Required = true
 		p.value(typ)
 	case "constant":
@@ -67,7 +70,7 @@ func (p *portBuilder) object(g Graph, c Catalog) error {
 		p.value(t)
 	case "struct.make":
 		def, ok := c.Type(typ)
-		if !ok || def.Kind != "struct" || def.ID == "task" || def.ID == "document" {
+		if !ok || def.Kind != "struct" || def.ID == "task" || def.ID == "document" || def.ID == "artifact" {
 			return fmt.Errorf("请选择结构体")
 		}
 		for _, f := range def.Fields {

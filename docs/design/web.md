@@ -4,11 +4,16 @@
 
 ## 接口边界
 
-新资源使用 `/api/v1` 前缀。请求和响应以 [OpenAPI 3.1 文件](openapi.yaml)为准，按[规范](https://spec.openapis.org/oas/v3.1.0.html)描述参数和结构。常规查询或更新返回 200，创建资源返回 201，异步触发和重试返回 202。到达 HTTP 成功状态只表示命令已经提交，执行结论从运行记录读取。
+管理资源使用 `/api/v1` 前缀。请求和响应以 [OpenAPI 3.1 文件](openapi.yaml)为准，按[规范](https://spec.openapis.org/oas/v3.1.0.html)描述参数和结构。常规查询或更新返回 200，创建资源返回 201，异步触发和重试返回 202。到达 HTTP 成功状态只表示命令已经提交，执行结论从运行记录读取。
+
+[外部应用](../open-api.md)使用 `/api/open/v1` 和独立的 Bearer 密钥。调用状态按 `callId` 查询。下载使用响应中对应文件的 `downloadUrl`，与查询调用使用相同的应用身份。管理端与开放端的下载地址各自使用对应的身份验证。
 
 | 流程 | 请求顺序 | 客户端处理 |
 | --- | --- | --- |
 | 登录与退出 | `POST /auth/login`、`GET /auth/session`、`POST /auth/logout` | 登录、退出返回 204。浏览器自动发送会话 Cookie。仅远程用户显示退出入口 |
+| 外部应用 | `GET /apps`、`POST /apps`、`PUT /apps/{appId}`、`POST /apps/{appId}/rotate` | 仅在创建或重置时展示密钥 |
+| 开放设置与试调 | `GET /operations/{operationId}/access`、`PUT /operations/{operationId}/access`、`POST /operations/{operationId}/test-call` | 管理员选择入口和应用，按当前接口示例发起真实调用 |
+| 结果与产物 | `GET /projects/{projectId}/calls`、`GET /calls/{callId}`、`GET /projects/{projectId}/artifacts` | 在「执行记录」查看进度、关联执行和任务，下载已发布的文件 |
 | 系统设置 | `GET /settings` 和 `PUT /settings` | 独立于项目。完整保存运行设置，后台通知不覆盖未提交的表单 |
 | 存储与清理 | `GET /storage?days=…` → `POST /storage/cleanup` | 传 0 仅统计，省略按系统设置。按正整数天数预览，确认后提交相同的 `days`，展示实际删除量 |
 | 项目备份与恢复 | `GET /projects/{projectId}/backup`、`POST /projects/restore` | 下载 JSON。恢复时先显示文件中的项目和数量，提交 `backup, name, path`，缺失的代理配置由用户选择后通过 `profileBindings` 传入。成功后切换到新项目 |

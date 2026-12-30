@@ -66,7 +66,7 @@ func run() error {
 	go func() { done <- server.Serve(listener) }()
 	log.Printf("VibeKanban %s 正在监听 http://%s，数据目录 %s", version, listener.Addr(), cfg.DataDir)
 	if cfg.User == "" || cfg.Password == "" {
-		log.Print("未设置完整的 VK_USERNAME 和 VK_PASSWORD，仅允许本机访问")
+		log.Print("未设置完整的 VK_USERNAME 和 VK_PASSWORD，管理界面仅允许本机访问。开放接口始终需要应用密钥。")
 	}
 	select {
 	case <-ctx.Done():

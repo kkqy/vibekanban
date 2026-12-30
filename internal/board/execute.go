@@ -193,6 +193,9 @@ func (r *Run) refresh(tx *sql.Tx) error {
 		return err
 	}
 	if end != nil {
+		if err := finishCall(tx, r); err != nil {
+			return err
+		}
 		return activateIfIdle(tx, r.BlueprintID)
 	}
 	return nil
@@ -480,6 +483,9 @@ func stopRun(tx *sql.Tx, r *Run) error {
 		return err
 	}
 	r.Status, r.FinishedAt = "stopped", stamp(ts)
+	if err := finishCall(tx, r); err != nil {
+		return err
+	}
 	return activateIfIdle(tx, r.BlueprintID)
 }
 

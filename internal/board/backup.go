@@ -215,7 +215,10 @@ func (backup ProjectBackup) restore(tx *sql.Tx, p Project) error {
 			return fmt.Errorf("备份中的操作 %s 无效或重复", op.Name)
 		}
 		r.operations[op.ID] = uid()
-		op.ID, op.ListenerCount = r.operations[op.ID], 0
+		op.ID, op.ListenerCount, op.OpenKey = r.operations[op.ID], 0, ""
+		for i, f := range op.Outputs {
+			op.Outputs[i].Type = r.mapType(f.Type)
+		}
 		for i, f := range op.Params {
 			op.Params[i].Type = r.mapType(f.Type)
 			if err := r.value(op.Params[i].Type, f.Rule["default"]); err != nil {
@@ -386,7 +389,7 @@ func (r backupRefs) graph(g bp.Graph) error {
 	for _, n := range g.Nodes {
 		switch n.Kind {
 		case "event.operation.project", "event.operation.task", "event.operation.document",
-			"operation.emit.project", "operation.emit.task", "operation.emit.document":
+			"operation.emit.project", "operation.emit.task", "operation.emit.document", "call.return":
 			if r.exportNames != nil {
 				break
 			}

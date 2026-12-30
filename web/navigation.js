@@ -23,7 +23,7 @@ function projectButton(project) {
 export function navigation(online) {
   const active = ({
     extensions:'agents', task:'board', blueprint:'blueprints', operations:'blueprints', types:'blueprints',
-    run:'history', event:'history', monitor:'history',
+    run:'history', event:'history', monitor:'history', calls:'history', artifacts:'history',
   })[S.page] || S.page
   const style = S.style
   const folded = style === 'a' && localStorage.getItem('vk-sidebar-compact') === 'true'
@@ -120,7 +120,8 @@ export function updateProjectRequests(main) {
 }
 
 export function findFeature() {
-  const items = [...(S.project ? features : []), ['projects','全部项目','grid'], ...system, ['monitor','运行监控','activity']]
+  const items = [...(S.project ? [...features, ['calls','调用记录','bolt'], ['artifacts','产物','download']] : []),
+    ['projects','全部项目','grid'], ...system, ['settings/apps','外部应用','globe'], ['monitor','运行监控','activity']]
   showModal('查找功能', `<div class="modal-body feature-finder">
     <input type="search" placeholder="输入功能名称" aria-label="查找功能" autofocus>
     <div>${items.map(([key,name,glyph])=> actionLink(key,name,glyph,'feature-link')).join('')}

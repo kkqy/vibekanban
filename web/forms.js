@@ -311,7 +311,7 @@ export async function triggerOperation(op, taskId, documentId) {
     }
     if ($('#modal').open) $('#modal').close()
     if ($('#task').open) $('#task').close()
-    location.hash = 'event/' + d.eventId
+    location.hash = d.callId ? 'calls/' + d.callId : 'event/' + d.eventId
   }
   if (!op.listenerCount) {
     showModal(

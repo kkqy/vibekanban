@@ -324,6 +324,34 @@ test('文档操作只出现在文档入口，文档变量可直接读属性但�
   assert.deepEqual(properties('document', true), [])
 })
 
+test('返回节点按操作创建，产物只能从连线取得，更新输出时保留执行线', () => {
+  const op = {
+    id: 'export', name: '导出', target: 'project',
+    outputs: [{ id: 'file', key: 'report', name: '报告', type: 'artifact' }],
+  }
+  state.catalog = { operations: [op], types: [] }
+  state.builtins = [{ kind: 'struct', id: 'artifact', fields: [{ id: 'name', name: '文件名', type: 'text' }] }]
+  state.nodes = library(['call.return'], ['field'], ['constant'], ['struct.make'], ['convert'], ['ui.input'])
+  const list = palette({}, { pin: { type: 'artifact', direction: 'out' } })
+  const item = list.find(o => o.kind === 'call.return')
+  assert.deepEqual(item.config, { operationId: 'export' })
+  assert.ok(list.some(o => o.kind === 'field' && o.config.of === 'artifact'))
+  assert.ok(!list.some(o => ['constant', 'convert', 'ui.input'].includes(o.kind) || o.config.type === 'artifact'))
+  assert.deepEqual(properties('artifact', true), [])
+  const graph = {
+    nodes: [{ id: 'done', ...item }],
+    edges: [
+      { kind: 'exec', from: ['publish', 'next'], to: ['done', 'in'] },
+      { kind: 'data', from: ['publish', 'artifact'], to: ['done', 'file'] },
+    ],
+    composites: [],
+  }
+  const changes = operationChanges(graph, state.catalog, { operations: [{ ...op, outputs: [] }] })
+  assert.deepEqual(changes[0].missing, op.outputs)
+  disconnectMissing(graph, changes)
+  assert.deepEqual(graph.edges.map(e => e.kind), ['exec'])
+})
+
 test('删除复合操作参数时一起移除展开引脚、连线和原有默认值', () => {
   const op = {
     id: 'op',

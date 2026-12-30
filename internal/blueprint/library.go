@@ -115,6 +115,13 @@ var nodeGroups = []struct {
 		{"operation.emit.task", "触发任务操作", nil},
 		{"operation.emit.document", "触发文档操作", nil},
 	}},
+	{"操作调用", "action", false, []nodeEntry{
+		{"call.info", "获取调用信息", nil},
+		{"call.progress", "更新调用进度", nil},
+		{"artifact.publish", "发布文件", nil},
+		{"call.return", "返回操作结果", nil},
+		{"call.error", "返回操作错误", nil},
+	}},
 	{"变量", "variable", true, []nodeEntry{
 		{"variable.get", "读取变量", nil},
 		{"variable.set", "写入变量", nil},
@@ -247,7 +254,8 @@ func Library() []Descriptor {
 	for _, target := range []string{"project", "task", "document"} {
 		catalog.Operations = append(catalog.Operations, Operation{
 			ID: target, Name: "讨论需求", Target: target,
-			Params: []Field{{ID: "question", Name: "问题", Type: "text", Rule: Values{"default": ""}}},
+			Params:  []Field{{ID: "question", Name: "问题", Type: "text", Rule: Values{"default": ""}}},
+			Outputs: []Field{{ID: "answer", Name: "答复", Type: "text"}},
 		})
 	}
 	list := make([]Descriptor, 0, len(nodeNames))
@@ -262,6 +270,8 @@ func Library() []Descriptor {
 			case "event.operation.project", "event.operation.task", "event.operation.document",
 				"operation.emit.project", "operation.emit.task", "operation.emit.document":
 				_, config["operationId"], _ = strings.CutLast(node.kind, ".")
+			case "call.return":
+				config["operationId"] = "project"
 			case "variable.get", "variable.set":
 				config["variableId"] = "result"
 			case "variable.getField", "variable.setField":
@@ -270,8 +280,9 @@ func Library() []Descriptor {
 				config["fields"] = []Field{{ID: "reply", Name: "回答", Type: "text"}}
 			case "field":
 				config["of"], config["path"] = "task", []string{"title"}
-			case "project.info":
-				info, _ := catalog.Type("struct:projectInfo")
+			case "project.info", "call.info":
+				family, _, _ := strings.Cut(node.kind, ".")
+				info, _ := catalog.Type("struct:" + family + "Info")
 				for _, f := range info.Fields {
 					menu.Expand = append(menu.Expand, Projection{ID: f.ID, Port: "value", Path: []string{f.ID}})
 				}

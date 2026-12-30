@@ -57,6 +57,7 @@ export const statusNames = {
   calling: '调用中',
   interrupted: '已中断',
   succeeded: '已完成',
+  cancelled: '已取消',
 }
 export const taskEvents = {
   'task.added': '任务添加',
@@ -143,6 +144,11 @@ export function callDuration(ms) {
   const seconds = Math.floor(ms / 1000)
   const hours = Math.floor(seconds / 3600)
   return (hours ? hours + ' 小时 ' : '') + (Math.floor(seconds / 60) % 60) + ' 分 ' + (seconds % 60) + ' 秒'
+}
+export function fileSize(bytes) {
+  if (bytes < 1024) return bytes + ' B'
+  if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + ' KB'
+  return (bytes / 1024 ** 2).toFixed(1) + ' MB'
 }
 export function button(action, label, name, style = 'btn', extra = '') {
   return `<button type="button" class="${style}" data-do="${action}" ${extra}>${name ? icon(name, 17) : ''}${label}</button>`

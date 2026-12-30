@@ -70,10 +70,42 @@ func (p *portBuilder) event(c Catalog) error {
 	}
 	for _, f := range op.Params {
 		if emit {
-			p.param(f)
+			pin := p.param(f)
+			pin.Required = f.Required && pin.Rule["default"] == nil
 		} else {
 			p.output(f.ID, f.Name, f.Type)
 		}
+	}
+	return nil
+}
+
+func (p *portBuilder) call(c Catalog) error {
+	switch p.Kind {
+	case "call.info":
+		p.value("struct:callInfo")
+	case "call.progress":
+		p.standardAction()
+		p.input("percent", "进度（%）", "int").Required = true
+		p.input("message", "进度说明", "text")
+	case "call.return":
+		p.action()
+		op, ok := c.Operation(p.node.Str("operationId"))
+		if !ok {
+			return fmt.Errorf("请选择要返回结果的操作")
+		}
+		p.Name = "返回「" + op.Name + "」的结果"
+		for _, f := range op.Outputs {
+			p.input(f.ID, f.Name, f.Type).Required = true
+		}
+	case "call.error":
+		p.action()
+		p.input("code", "错误码", "text").Required = true
+		p.input("message", "错误说明", "text").Required = true
+	case "artifact.publish":
+		p.standardAction()
+		p.input("path", "相对路径", "text").Required = true
+		p.input("name", "文件名", "text")
+		p.output("artifact", "产物", "artifact")
 	}
 	return nil
 }

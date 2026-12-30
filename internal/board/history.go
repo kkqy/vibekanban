@@ -360,6 +360,11 @@ func (b *Board) RunSummary(id string) (object, error) {
 	return b.runDetail(id, true)
 }
 
+// 同一事件可以启动多个执行，只有负责答复的执行绑定了调用。
+func runCallID(q queryer, runID string) (string, error) {
+	return scanString(q.QueryRow("SELECT coalesce((SELECT event_id FROM operation_calls WHERE run_id=?),'')", runID))
+}
+
 // 同一动作可能先后在不同上游节点取值失败，随后又成功。画布要分别保留动作和来源的最近错误。
 const canvasStepIDs = `WITH failures AS MATERIALIZED (
  SELECT id,node_id,json_extract(error_json,'$.nodeId') AS source FROM steps WHERE run_id=?1 AND error_json IS NOT NULL
@@ -388,6 +393,15 @@ func (b *Board) runDetail(id string, summary bool) (object, error) {
 		return nil, err
 	}
 	out := object{"run": r, "event": e}
+	if e["kind"] == "operation" {
+		callID, err := runCallID(tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if callID != "" {
+			out["callId"] = callID
+		}
+	}
 	var steps []Step
 	if summary {
 		var total, failures int

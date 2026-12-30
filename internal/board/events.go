@@ -41,6 +41,9 @@ func formValues(q queryer, p Project, c bp.Catalog, fields []bp.Field, args obje
 			val, provided = f.Rule["default"]
 		}
 		if !provided {
+			if f.Required {
+				return nil, fmt.Errorf("请提供参数「%s」", f.Name)
+			}
 			continue
 		}
 		val, err := resolveDefault(q, p, f.Type, val)
@@ -68,30 +71,37 @@ func (b *Board) Trigger(opID string, input TriggerInput) (Dispatch, error) {
 		if err := tx.QueryRow("SELECT project_id FROM operations WHERE id=?", opID).Scan(&pid); err != nil {
 			return err
 		}
-		p, err := project(tx, pid)
-		if err != nil {
-			return err
-		}
 		c, err := catalog(tx, pid)
 		if err != nil {
 			return err
 		}
 		op, _ := c.Operation(opID)
-		input.Args, err = formValues(tx, p, c, op.Params, input.Args)
-		if err != nil {
-			return err
-		}
-		out, err = b.emit(tx, pid, c, op, input, Origin{})
+		out, err = b.emit(tx, pid, c, op, input, Origin{}, callOrigin{source: "user"})
 		return err
 	})
 	return out, err
 }
 
-func (b *Board) emit(tx *sql.Tx, pid string, c bp.Catalog, op bp.Operation, input TriggerInput, origin Origin) (Dispatch, error) {
+func (b *Board) emit(tx *sql.Tx, pid string, c bp.Catalog, op bp.Operation, input TriggerInput, origin Origin, caller callOrigin) (Dispatch, error) {
 	if input.TaskID != 0 && op.Target != "task" || input.DocumentID != "" && op.Target != "document" {
 		return Dispatch{}, errors.New("请检查操作的目标对象")
 	}
 	payload := object{"operationName": op.Name}
+	if caller.source == "external" || caller.source == "test" {
+		payload["callSource"], payload["appName"] = caller.source, caller.appName
+	}
+	if len(op.Params) > 0 {
+		p, err := project(tx, pid)
+		if err != nil {
+			return Dispatch{}, err
+		}
+		input.Args, err = formValues(tx, p, c, op.Params, input.Args)
+		if err != nil {
+			return Dispatch{}, err
+		}
+	} else {
+		input.Args = object{}
+	}
 	if op.Target == "task" {
 		t, err := task(tx, input.TaskID)
 		if err != nil || t.ProjectID != pid {
@@ -110,7 +120,12 @@ func (b *Board) emit(tx *sql.Tx, pid string, c bp.Catalog, op bp.Operation, inpu
 		return Dispatch{}, err
 	}
 	payload["args"] = input.Args
-	return b.dispatchEvent(tx, pid, "operation", op.ID, input.TaskID, payload, origin)
+	d, err := b.dispatchEvent(tx, pid, "operation", op.ID, input.TaskID, payload, origin)
+	if err != nil {
+		return d, err
+	}
+	d.CallID, err = b.trackCall(tx, pid, op, d, caller)
+	return d, err
 }
 
 // 只创建入口步骤。新的执行不会阻塞发起操作的步骤。

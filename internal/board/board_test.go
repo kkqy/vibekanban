@@ -382,7 +382,7 @@ func TestRollbackRemovesCardEventAndQueuedRun(t *testing.T) {
 	}
 }
 
-// 先停止调度器，再从测试库移除 v8 索引、v7 文档表和 v6 新增列，避免后台查询读到旧结构。
+// 先停止调度器，再从测试库移除 v6 及后续版本增加的结构。
 func downgradeTestBoard(t *testing.T, b *Board, changes string) {
 	t.Helper()
 	if err := b.Close(); err != nil {
@@ -390,7 +390,13 @@ func downgradeTestBoard(t *testing.T, b *Board, changes string) {
 	}
 	db := must(sql.Open("sqlite", filepath.Join(b.dataDir, "board.db")))
 	defer db.Close()
-	must(db.Exec(`DROP INDEX steps_live;
+	must(db.Exec(`DROP TABLE operation_calls;
+DROP TABLE operation_grants;
+DROP TABLE operation_access;
+DROP TABLE external_apps;
+ALTER TABLE operations DROP COLUMN outputs_json;
+DROP TABLE artifacts;
+DROP INDEX steps_live;
 DROP INDEX events_parent_step;
 DROP INDEX runs_retry;
 DROP TABLE document_tasks;

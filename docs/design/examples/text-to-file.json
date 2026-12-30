@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "project": {
+    "id": "",
+    "name": "文件导出示例",
+    "path": "",
+    "description": "启用「生成文本文件」蓝图后，运行「导出文本」，即可下载包含所填文字的文件。",
+    "commands": [],
+    "concurrency": 0
+  },
+  "types": [],
+  "tasks": [],
+  "operations": [
+    {
+      "id": "exportText",
+      "name": "导出文本",
+      "target": "project",
+      "pinned": true,
+      "params": [
+        {"id":"text","key":"text","name":"文字内容","type":"text","required":true,"rule":{"optional":true}}
+      ],
+      "outputs": [
+        {"id":"file","key":"file","name":"文本文件","type":"artifact"}
+      ]
+    }
+  ],
+  "blueprints": [
+    {
+      "name": "生成文本文件",
+      "graph": {
+        "format": 1,
+        "variables": [],
+        "nodes": [
+          {"id":"start","kind":"event.operation.project","at":[0,200],"config":{"operationId":"exportText"}},
+          {"id":"begin","kind":"call.progress","at":[360,0],"inputs":{
+            "percent":{"default":10},"message":{"default":"正在生成文本文件"}
+          }},
+          {"id":"call","kind":"call.info","at":[0,460],"expand":[{"id":"callId","port":"value","path":["callId"]}]},
+          {"id":"path","kind":"text.format","label":"按调用编号命名","at":[360,460],"config":{
+            "args":[{"id":"callId","name":"调用编号","type":"text","rule":{"optional":true}}],
+            "template":[{"text":"exports/"},{"input":"callId"},{"text":".txt"}]
+          }},
+          {"id":"write","kind":"file.write","at":[720,200]},
+          {"id":"publish","kind":"artifact.publish","at":[1080,200],"inputs":{"name":{"default":"文字内容.txt"}}},
+          {"id":"ready","kind":"call.progress","at":[1440,0],"inputs":{
+            "percent":{"default":100},"message":{"default":"文件已生成"}
+          }},
+          {"id":"done","kind":"call.return","at":[1800,200],"config":{"operationId":"exportText"}},
+          {"id":"failed","kind":"call.error","at":[1440,510],"inputs":{
+            "code":{"default":"FILE_EXPORT_FAILED"},"message":{"default":"文件导出失败，请检查项目目录的写入权限和可用空间。"}
+          }}
+        ],
+        "edges": [
+          {"kind":"exec","from":["start","next"],"to":["begin","in"]},
+          {"kind":"exec","from":["begin","next"],"to":["write","in"]},
+          {"kind":"exec","from":["write","next"],"to":["publish","in"]},
+          {"kind":"exec","from":["publish","next"],"to":["ready","in"]},
+          {"kind":"exec","from":["ready","next"],"to":["done","in"]},
+          {"kind":"exec","from":["write","fail"],"to":["failed","in"]},
+          {"kind":"exec","from":["publish","fail"],"to":["failed","in"]},
+          {"kind":"data","from":["call","callId"],"to":["path","callId"]},
+          {"kind":"data","from":["path","value"],"to":["write","path"]},
+          {"kind":"data","from":["start","text"],"to":["write","text"]},
+          {"kind":"data","from":["write","path"],"to":["publish","path"]},
+          {"kind":"data","from":["publish","artifact"],"to":["done","file"]}
+        ],
+        "groups": [],
+        "composites": []
+      }
+    }
+  ]
+}

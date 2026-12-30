@@ -1,23 +1,17 @@
 import {
   $, state as S, actionLink, button, input, option, select, modalForm, confirmAction,
-  request, post, toast, navigateOrRefresh, selectProject,
+  request, post, toast, navigateOrRefresh, selectProject, fileSize,
 } from './ui.js'
 import { profileOptions } from './fields.js'
 
 const records = {
   events: '事件', runs: '执行', steps: '步骤', logs: '日志', interactions: '交互记录', versions: '蓝图版本',
 }
-const retained = '过期执行产生的任务记录和成果也会清理，任务、会话、文档版本和回收站保留。未结束或近期有活动的事件链会完整保留。当前生效、最新保存和仍被保留的执行引用的蓝图版本也会保留。'
+const retained = '过期执行产生的任务记录和成果会一并清理。调用记录、已发布的产物、任务、会话、文档版本和回收站都会保留。未结束或近期有活动的事件链会完整保留。当前生效、最新保存和仍被保留的执行引用的蓝图版本也会保留。'
 
 function historySummary(counts) {
   return Object.entries(records).filter(([key]) => counts[key] > 0)
     .map(([key, name]) => name + ' ' + counts[key].toLocaleString('zh-CN') + ' 条').join('、')
-}
-
-function size(bytes) {
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + ' KB'
-  return (bytes / 1024 ** 2).toFixed(1) + ' MB'
 }
 
 function storagePanel(host, retentionDays) {
@@ -35,7 +29,7 @@ function storagePanel(host, retentionDays) {
   const form = host.querySelector('form')
   const preview = form.querySelector('[type=submit]')
   function show({ databaseBytes, walBytes, records: total }) {
-    stats.innerHTML = `<p class="row wrap"><span>数据库 ${size(databaseBytes)}</span><span>写入日志 ${size(walBytes)}</span></p>
+    stats.innerHTML = `<p class="row wrap"><span>数据库 ${fileSize(databaseBytes)}</span><span>写入日志 ${fileSize(walBytes)}</span></p>
       <dl>${Object.entries(records).map(([key, name]) =>
         `<div><dt>${name}</dt><dd>${total[key].toLocaleString('zh-CN')}</dd></div>`
       ).join('')}</dl>`
@@ -103,7 +97,7 @@ function restoreForm() {
     '<div class="restore-profiles stack"></div>' +
     input('name', '新项目名称', '', 'placeholder="留空沿用备份名称，重名时自动编号"') +
     input('path', '已有项目目录', '', 'spellcheck="false" placeholder="留空自动创建空目录"',
-      '可填写服务端已有且未关联项目的目录。备份不包含代码文件。') +
+      '可填写服务端已有且未关联项目的目录。备份不包含项目文件、调用记录、产物或应用授权。') +
     '<small>恢复会创建新项目，所有蓝图默认停用。备份引用的代理配置、扩展和供应商需在当前看板中可用，密钥需单独配置。</small>',
     '恢复为新项目',
     async (data) => {
@@ -170,7 +164,7 @@ export function renderMaintenance(storage, backup, retentionDays) {
     ${S.projects.length ? `<div class="maintenance-line">
       ${select('backupProject', '备份项目', S.projects.map((p) => option(p.id, p.name, projectId)).join(''))}
       ${button('backup-download', '下载备份', 'download')}</div>` : ''}
-    <small>不含项目文件、执行历史、会话或系统密钥。任务正文和命令参数会原样保存，请妥善保管文件。</small>
+    <small>不含项目文件、执行历史、调用记录、产物、应用授权、会话或系统密钥。任务正文和命令参数会原样保存，请妥善保管文件。</small>
     <div class="actions">${button('backup-restore', '从备份恢复', 'upload')}</div>`
   backup.querySelector('[data-do=backup-restore]').onclick = restoreForm
   const download = backup.querySelector('[data-do=backup-download]')

@@ -41,14 +41,14 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			issue("", v.ID, "未知变量作用域")
 		}
 		vars[v.ID] = true
-		if c.HasSession(v.Type) {
+		if ref := c.runtimeReference(v.Type); ref != "" {
 			if strings.HasSuffix(v.Type, "[]") {
 				items, ok := v.Initial.([]any)
 				if !ok || len(items) > 0 {
-					issue("", v.ID, "包含会话的数组只能初始化为空数组")
+					issue("", v.ID, "包含"+ref+"的数组只能初始化为空数组")
 				}
 			} else if v.Initial != nil {
-				issue("", v.ID, "包含会话的变量只能在运行时赋值")
+				issue("", v.ID, "包含"+ref+"的变量只能在运行时赋值")
 			}
 			continue
 		}
@@ -77,9 +77,13 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			p.Entries[key] = append(p.Entries[key], n.ID)
 		}
 		switch n.Kind {
+		case "call.progress":
+			if percent, ok := n.Inputs["percent"]["default"].(float64); ok && (percent < 0 || percent > 100) {
+				issue(n.ID, "percent", "进度应为 0 到 100 的整数")
+			}
 		case "constant":
-			if c.HasSession(n.Str("type")) {
-				issue(n.ID, "value", "会话来自运行中的代理，不能创建会话常量")
+			if ref := c.runtimeReference(n.Str("type")); ref != "" {
+				issue(n.ID, "value", ref+"只能在运行时提供，不能创建常量")
 				continue
 			}
 			if err := c.Check(n.Str("type"), n.Config["value"]); err != nil {
@@ -113,8 +117,10 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			}
 		case "ui.input":
 			fields := n.Fields("fields")
-			if slices.ContainsFunc(fields, func(f Field) bool { return c.HasSession(f.Type) }) {
-				issue(n.ID, "", "会话不能手工输入，可通过「请求单选」或「请求多选」选择已有会话")
+			for _, f := range fields {
+				if ref := c.runtimeReference(f.Type); ref != "" {
+					issue(n.ID, f.ID, ref+"不能手工输入，可通过「请求单选」或「请求多选」选择已有"+ref)
+				}
 			}
 			if len(fields) == 0 {
 				issue(n.ID, "", "至少需要一个输入字段")

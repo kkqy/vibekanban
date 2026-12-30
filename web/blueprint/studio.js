@@ -170,7 +170,10 @@ function header(s) {
       (pending ? '，' + versionLabel(h) : r.version !== h.activeVersion ? '，当前生效 v' + h.activeVersion : '')
     let actions = r.finishedAt ? '' : button('stop', '停止执行', 'stop', 'btn compact red')
     actions += button('stop-chain', '停止整条事件链', 'stop', 'btn compact red')
-    if (r.status === 'failed')
+    if (s.detail.callId) {
+      if (r.status === 'failed') actions += '<small>请重新发起操作</small>'
+      actions += actionLink('calls/' + s.detail.callId, '查看调用', 'bolt', 'btn compact')
+    } else if (r.status === 'failed')
       actions +=
         button('retry', '从头执行', 'refresh', 'btn compact', 'data-mode="restart"') +
         button('retry', '从失败处继续', 'play', 'btn compact primary', 'data-mode="resume"')
@@ -231,7 +234,7 @@ function header(s) {
   if (changes.length) {
     const labels = [...new Set(changes.map((c) => c.name))]
     const missing = [...new Set(changes.flatMap((c) => c.missing.map((p) => p.name)))]
-    issues.innerHTML += `<div class="row wrap"><small>${esc(labels.join('、'))} 的参数已变更，保存蓝图后使用新定义。${missing.length ? '已移除或变更类型的参数有 ' + esc(missing.join('、')) + '。' : ''}</small>
+    issues.innerHTML += `<div class="row wrap"><small>${esc(labels.join('、'))} 的字段已变更，保存蓝图后使用新定义。${missing.length ? '已移除或变更类型的字段有 ' + esc(missing.join('、')) + '。' : ''}</small>
   ${missing.length ? button('disconnect-missing', '移除失效连线和输入', 'close', 'btn compact') : ''}</div>`
   }
 }

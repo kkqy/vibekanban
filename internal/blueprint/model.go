@@ -2,6 +2,7 @@
 package blueprint
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -80,11 +81,16 @@ type Catalog struct {
 
 type Field struct {
 	ID          string `json:"id"`
+	Key         string `json:"key,omitempty"`
 	Name        string `json:"name"`
 	Type        string `json:"type"`
 	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitzero"`
 	Rule        Values `json:"rule,omitempty"`
 }
+
+// ExternalKey 用于调用方的输入和结果，蓝图内的连线仍使用字段 ID。
+func (f Field) ExternalKey() string { return cmp.Or(f.Key, f.ID) }
 
 type TypeDef struct {
 	ID      string   `json:"id"`
@@ -107,7 +113,9 @@ type Operation struct {
 	Target        string  `json:"target"`
 	Pinned        bool    `json:"pinned"`
 	BuiltinKey    string  `json:"builtinKey,omitempty"`
+	OpenKey       string  `json:"openKey,omitempty"`
 	Params        []Field `json:"params"`
+	Outputs       []Field `json:"outputs"`
 	ListenerCount int     `json:"listenerCount"`
 }
 
@@ -207,6 +215,23 @@ var builtins = []TypeDef{
 		{ID: "path", Name: "项目路径", Type: "text"},
 		{ID: "description", Name: "项目说明", Type: "text"},
 	}},
+	{ID: "callInfo", Name: "调用信息", Kind: "struct", Fields: []Field{
+		{ID: "callId", Name: "调用标识", Type: "text"},
+		{ID: "source", Name: "调用来源", Type: "text"},
+		{ID: "appId", Name: "应用标识", Type: "text"},
+		{ID: "appName", Name: "应用名称", Type: "text"},
+		{ID: "externalId", Name: "外部标识", Type: "text"},
+	}},
+	{ID: "artifact", Name: "产物", Kind: "struct", Fields: []Field{
+		{ID: "id", Name: "产物标识", Type: "text"},
+		{ID: "projectId", Name: "项目标识", Type: "text"},
+		{ID: "runId", Name: "执行标识", Type: "text"},
+		{ID: "name", Name: "文件名", Type: "text"},
+		{ID: "size", Name: "字节数", Type: "int"},
+		{ID: "sha256", Name: "SHA-256", Type: "text"},
+		{ID: "taskIds", Name: "关联任务编号", Type: "int[]"},
+		{ID: "createdAt", Name: "发布时间", Type: "text"},
+	}},
 	{ID: "runInfo", Name: "执行信息", Kind: "struct", Fields: []Field{
 		{ID: "id", Name: "执行标识", Type: "text"},
 		{ID: "branchId", Name: "分支标识", Type: "text"},
@@ -252,10 +277,10 @@ func Builtins() []TypeDef { return builtins }
 func (c Catalog) Type(typ string) (TypeDef, bool) {
 	for _, defs := range [][]TypeDef{builtins, c.Types} {
 		for _, d := range defs {
-			if d.ID == "document" && typ != "document" {
+			if (d.ID == "document" || d.ID == "artifact") && typ != d.ID {
 				continue
 			}
-			if d.Kind+":"+d.ID == typ || (typ == "task" || typ == "agent" || typ == "document") && d.ID == typ {
+			if d.Kind+":"+d.ID == typ || (typ == "task" || typ == "agent" || typ == "document" || typ == "artifact") && d.ID == typ {
 				return d, true
 			}
 		}
@@ -275,9 +300,23 @@ func (c Catalog) Known(typ string) bool {
 	return ok
 }
 
-// 会话是外部调用产生的运行时引用。数组和自定义结构体可以传递它，无法用字面量创建它。
 func (c Catalog) HasSession(typ string) bool {
 	return c.contains(typ, "session")
+}
+
+func (c Catalog) HasArtifact(typ string) bool {
+	return c.contains(typ, "artifact")
+}
+
+// 数组和自定义结构体可以传递运行时引用，但不能用字面量创建引用。
+func (c Catalog) runtimeReference(typ string) string {
+	if c.HasSession(typ) {
+		return "会话"
+	}
+	if c.HasArtifact(typ) {
+		return "产物"
+	}
+	return ""
 }
 
 func (c Catalog) HasDocument(typ string) bool {
@@ -304,6 +343,9 @@ func (c Catalog) field(typ, key string, write bool) (Field, error) {
 	}
 	if write && typ == "document" {
 		return Field{}, fmt.Errorf("文档属性只读，请使用文档节点修改")
+	}
+	if write && typ == "artifact" {
+		return Field{}, fmt.Errorf("产物属性只读")
 	}
 	if write && typ == "task" && !slices.Contains([]string{"title", "content", "status"}, key) {
 		return Field{}, fmt.Errorf("任务字段 %s 只读", key)
@@ -358,6 +400,9 @@ func (c Catalog) Check(typ string, v any, path ...any) *Diagnostic {
 			} else {
 				var obj Values
 				obj, ok = v.(Values)
+				if ok && typ == "artifact" {
+					ok = len(obj) == len(d.Fields) && Text(obj["id"]) != "" && Text(obj["projectId"]) != "" && Text(obj["runId"]) != ""
+				}
 				if ok && typ == "document" {
 					// 引用只携带元数据，正文由「读取文档」单独输出。
 					_, deleted := obj["deletedAt"]
@@ -411,8 +456,8 @@ func (c Catalog) CheckRule(typ string, rule Values) error {
 	if !has {
 		return nil
 	}
-	if c.HasSession(typ) {
-		return fmt.Errorf("会话只能在运行时提供，不能设置默认值")
+	if ref := c.runtimeReference(typ); ref != "" {
+		return fmt.Errorf("%s只能在运行时提供，不能设置默认值", ref)
 	}
 	if obj, ok := v.(Values); ok {
 		if typ == "agent" && (obj["resolve"] == "projectAgent" || obj["resolve"] == "profile" && Text(obj["profileId"]) != "") {

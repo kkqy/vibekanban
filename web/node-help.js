@@ -1,6 +1,6 @@
 import { $, state as S, esc, option, projectPath, request, showModal, targetNames } from './ui.js'
 import { icon } from './icons.js'
-import { typeName, summary, hasSession, builtinShapes } from './fields.js'
+import { typeName, summary, wiredOnly, builtinShapes } from './fields.js'
 import { inputFallback, nodeIcon } from './blueprint/cards.js'
 import { properties } from './blueprint/document.js'
 import { compact, findNodes } from './node-search.js'
@@ -15,13 +15,14 @@ export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes 
     'project.command': (S.project?.commands || []).map(c => c.name),
     'agent.profile': S.profiles.map(p => p.name),
     'variable.get': [], 'variable.set': [], 'variable.getField': [], 'variable.setField': [],
-    field: [], constant: [], 'struct.make': [],
+    field: [], constant: [], 'struct.make': [], 'call.return': [],
   }
   for (const { target, name } of catalog.operations) {
     const events = aliases['event.operation.' + target] ||= []
     const triggers = aliases['operation.emit.' + target] ||= []
     events.push(name)
     triggers.push('触发' + targetNames[target] + '操作 ' + name)
+    aliases['call.return'].push('返回' + targetNames[target] + '操作「' + name + '」的结果')
   }
   for (const v of variables) {
     aliases['variable.get'].push('读取' + v.name)
@@ -34,12 +35,12 @@ export function nodeIndex(entries, { catalog = S.catalog, variables = [], nodes 
     const type = builtinShapes.includes(t.id) ? t.id : t.kind + ':' + t.id
     types.push(type)
     if (t.kind === 'struct') {
-      if (type !== 'task' && type !== 'document') aliases['struct.make'].push('构造' + typeName(type, catalog))
+      if (!['task', 'document', 'artifact'].includes(type)) aliases['struct.make'].push('构造' + typeName(type, catalog))
       aliases.field.push(...properties(type, false, catalog).map(f => typeName(type, catalog) + '.' + f.name))
     }
   }
   for (const t of types) {
-    if (!hasSession(t, catalog)) aliases.constant.push(typeName(t, catalog) + '常量', typeName(t, catalog) + '数组常量')
+    if (!wiredOnly(t, catalog)) aliases.constant.push(typeName(t, catalog) + '常量', typeName(t, catalog) + '数组常量')
   }
   for (const node of nodes) (aliases[node.kind] ||= []).push(node.name)
   return entries.map(entry => {
@@ -61,7 +62,7 @@ function symbol(entry) {
 }
 
 function inputHint(entry, p, catalog) {
-  if (hasSession(p.type, catalog)) return p.required ? '需连线' : '可不连接'
+  if (wiredOnly(p.type, catalog)) return p.required ? '需连线' : '可不连接'
   if (p.rule?.default === undefined)
     return inputFallback(entry, p) || (p.required ? '运行时需要值' : '可省略')
   if (entry.node?.inputs?.[p.id]) return '已设默认值'

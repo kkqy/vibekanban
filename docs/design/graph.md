@@ -30,7 +30,7 @@
 
 [节点目录](../../internal/blueprint/library.go)集中定义种类、名称、菜单分组、排列和静态初值。`GET /nodes` 按 `kind` 排列，`menu.keywords` 取自节点帮助，`menu.expand` 指定新节点默认展开的输出字段。编辑器按 `menu.order` 展示。菜单的 `style` 用于区分流程和数据分组，同一组可以包含不同执行类别的节点。
 
-当前目录有 17 个分组、159 种节点。每种行为使用独立的 `kind`，例如 `math.add` 固定接收两个数，`math.round` 只接收一个小数。组合由画布生成，另有一篇帮助，共 160 篇。使用已移除节点类型或旧版条件组配置的图不兼容，不会自动迁移。
+当前目录有 18 个分组、164 种节点。每种行为使用独立的 `kind`，例如 `math.add` 固定接收两个数，`math.round` 只接收一个小数。组合由画布生成，另有一篇帮助，共 165 篇。使用已移除节点类型或旧版条件组配置的图不兼容，不会自动迁移。
 
 [创建菜单](../../web/blueprint/palette.js)根据当前项目的操作、命令、代理配置、类型和图中变量展开选项。拖线时结合引脚类型和方向调整初值，再通过项目的 `ports` 接口筛选可连接的引脚。新节点保存选定的 `kind`、具体 `config` 和适用的 `expand`。编辑已有节点或回放历史版本时沿用图中的配置和对应目录快照，不重新套用菜单初值。
 
@@ -42,6 +42,8 @@
 | `task` | 任务快照，含 `id, projectId, title, content, status, position, createdAt, updatedAt` 及可能存在的 `completedAt, archivedAt`。属性读取沿用对应数字、文本或枚举类型 |
 | `document` | 当前项目的文档引用。包含文本 `id, projectId, title, folderId, createdAt, updatedAt`，整数 `version, position`，逻辑值 `favorite` 和可选的文本 `deletedAt`。根目录的 `folderId` 为空文本。正文由 `document.read` 单独读取 |
 | `agent` | `provider, model, instructions, mcpIds, skillIds`，见[代理值](agents.md#代理值与优先级) |
+| `artifact` | 「发布文件」生成的只读文件引用。可展开元数据，不能从常量、表单、代理输出或手动赋值构造。数组和嵌套字段沿用相同限制 |
+| `struct:callInfo` | 调用编号、来源、应用编号与名称、外部编号。无应用身份时应用字段为空 |
 | `session` | `{"id":"…"}` 仅作当前项目内的会话引用。可连线、存入变量和数组，不能手填、构造、展开属性或隐式转换为代理 |
 | `struct:ID` | 字段 ID 到值的对象，按定义 ID 匹配。`struct:suggestion` 的标题、内容、优先级和相关文件见[样例](examples/catalog.json) |
 | `enum:ID` | 保存定义中的成员值，同一枚举的成员底层类型一致。按定义 ID 连线。内置 `enum:status`、`enum:source` 和 `enum:provider` 用字符串值 |
@@ -53,6 +55,8 @@
 4. 数据输入的 `required:true` 表示运行到需要该输入时必须有值，连线和默认值均可提供。编译允许暂时留空。例如「判断」的条件采用 `{"optional":true}` 时，执行到该节点仍需提供逻辑值。「编辑任务」需要目标任务，未提供的标题和内容则保留原值。普通动作没有执行过时不能借用别次执行或其他分支的输出。
 5. `advanced:true` 标记高级输入。编辑器默认折叠未接线且没有默认值的高级输入。`agent.call` 的 `model, mcpIds, skillIds, directory, timeout`、`session.continue` 的 `timeout` 以及 `document.edit` 的 `baseVersion` 使用此标记。
 6. 项目内同签名定义可改名并保留 ID。改变参数类型用新参数 ID，改变结构体字段类型或枚举值域时生成新的类型 ID，并给编辑器列出需更新的连线。旧版本带自己的类型快照。复制操作到另一项目时复制依赖的自定义类型并重映射 ID，保留内置类型和共享代理库引用，目标项目的任务或文档默认值在复制表单内指定。
+
+操作的 `params` 和 `outputs` 分开定义。事件出口和返回节点引脚使用稳定的字段 `id`，开放接口在输入、输出和嵌套结构体中使用 `key`，留空时用 `id`。`required` 表示操作参数无默认值时必须提供。返回节点只接受当前操作声明的输出，每一项都需要赋值。
 
 ## 节点目录
 
@@ -107,6 +111,9 @@
 | 判断 `branch` | 唯一数据输入为 `condition:bool`。为真走 `yes`，为假走 `no`，取值失败走 `fail` 并输出 `error:text` |
 | 成功结束 `end`、主动报错 `debug.error` | 分别以 `reason` 记录成功结束原因、以 `message` 记录失败信息。两者都没有后续出口 |
 | 动作 `fork / join / foreach` | 并发按 `outputs` 列表分路。「等待汇合」用 `count` 个输入 `in0…inN-1`、一个 `next`。遍历按 `itemType` 接 `items`，走 `body/done`，体内输出 `item,index`。见[分支规则](runtime.md#并发与汇合) |
+| 值 `call.info`、动作 `call.progress` | 获取本次调用的信息，或提交 0 至 100 的整数进度与说明 |
+| 动作 `artifact.publish` | 从项目目录复制文件，输出产物引用。发布与对外交付分开，详见[文件导出](../open-api.md) |
+| 终点 `call.return / call.error` | 按 `operationId` 生成结果引脚，或显式提供错误代码和说明。二者均结束当前分支 |
 | 动作 `agent.call / session.continue` | 前者接受 `agent`，总是开始新对话。后者只按 `session` 续接。二者都提供 `raw` 和可用的 `session`，支持 `args, template, outputs`。见[调用契约](agents.md) |
 | 函数 `session.agent / task.session.get` | 按会话读取代理配置，输出 `value:agent`。或按任务和名称读取关联，输出 `value:session`，缺少时可用「是否提供」判断 |
 | 动作 `task.session.set / task.session.remove` | 按 `task, name` 设置或解除关联。设置时额外接入并输出 `session`，移除时保留原会话 |

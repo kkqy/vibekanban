@@ -48,7 +48,7 @@ func failure(err error) (int, bp.Values) {
 		status, code = 400, "bad_request"
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, board.ErrMissing):
 		status, code, msg = 404, "not_found", board.ErrMissing.Error()
-	case errors.Is(err, board.ErrBlueprintConflict), errors.Is(err, board.ErrConflict), errors.Is(err, board.ErrProjectConflict), errors.Is(err, board.ErrDocumentConflict):
+	case errors.Is(err, board.ErrOperationUnavailable), errors.Is(err, board.ErrBlueprintConflict), errors.Is(err, board.ErrConflict), errors.Is(err, board.ErrProjectConflict), errors.Is(err, board.ErrDocumentConflict):
 		status, code = 409, "conflict"
 	case errors.As(err, &issues):
 		code, details = "invalid_graph", issues
@@ -102,7 +102,9 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews) {
 	registerProjects(b, route)
 	registerDocuments(mux, b, route)
 	registerFiles(mux, b, route, previews)
+	registerArtifacts(mux, b, route)
 	registerBlueprints(b, route)
+	registerOperations(b, route)
 	registerHistory(b, route)
 	registerAgents(b, route)
 }

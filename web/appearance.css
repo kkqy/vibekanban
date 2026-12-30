@@ -1,6 +1,7 @@
 /* 外观选择在浏览器里立即生效。缩略图展示各方案的页面结构和画布配色。 */
 .settings-tabs {
   display:flex;
+  flex-wrap:wrap;
   align-items:center;
   gap:24px;
   border-bottom:1px solid var(--line);

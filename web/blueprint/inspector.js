@@ -26,7 +26,7 @@ import {
   confirmAction,
 } from '../ui.js'
 import { markdown, comparison, commandOutput } from '../output.js'
-import { typeName, providerCapabilities, hasSession } from '../fields.js'
+import { typeName, providerCapabilities, wiredOnly } from '../fields.js'
 import { requestButton } from '../board.js'
 import { eventName } from '../pages.js'
 import { connect, keyOf, pair, same, source, portAt, compatible, properties } from './document.js'
@@ -106,16 +106,16 @@ function pinRow(s, n, p) {
   const linkedElsewhere = !from && s.inside && input && source(s.g, actual[0])
   let rule = ''
   if (input) {
-    const wiredOnly = hasSession(p.type, s.catalog)
+    const needsWire = wiredOnly(p.type, s.catalog)
     const fallback = inputFallback(n, p, s.layout)
     let brief = p.required ? '运行时需要值' : '可省略'
     if (p.rule?.default !== undefined) {
       const when = from || linkedElsewhere ? '未收到值时使用' : ''
       brief = (p.required ? '运行时需要值 · ' : '') + when + '默认值 ' + defaultText(s, n, p)
     } else if (fallback) brief = '未收到值时' + fallback
-    else if (wiredOnly) brief += '，由连线提供'
+    else if (needsWire) brief += '，由连线提供'
     rule = `<div class="row spread"><span class="pin-value">${esc(brief)}</span>
- ${s.readonly || wiredOnly ? '' : button('rule', '设置', '', 'text-btn', attr)}</div>`
+ ${s.readonly || needsWire ? '' : button('rule', '设置', '', 'text-btn', attr)}</div>`
   }
   const meta = n.kind === 'mcp.call' && input ? n.config.inputSchema?.properties?.[p.id] : null
   return `<div class="pin-row">

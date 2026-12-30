@@ -37,8 +37,8 @@ func (p *portBuilder) agent(c Catalog) error {
 		p.output("session", "会话", "session")
 		outputs := n.Fields("outputs")
 		for _, f := range outputs {
-			if c.HasSession(f.Type) {
-				return fmt.Errorf("请使用节点的会话输出，回复字段不能生成会话")
+			if ref := c.runtimeReference(f.Type); ref != "" {
+				return fmt.Errorf("回复字段不能生成%s，请使用已有的%s输出", ref, ref)
 			}
 			p.output(f.ID, f.Name, f.Type)
 		}
@@ -64,8 +64,8 @@ func (p *portBuilder) agent(c Catalog) error {
 		}
 		out, _ := n.Config["outputSchema"].(Values)
 		outputType := cmp.Or(n.Str("outputType"), toolType(out))
-		if c.HasSession(outputType) {
-			return fmt.Errorf("工具返回值不能生成会话")
+		if ref := c.runtimeReference(outputType); ref != "" {
+			return fmt.Errorf("工具返回值不能生成%s", ref)
 		}
 		p.value(outputType)
 		p.output("raw", "原始结果", "text")

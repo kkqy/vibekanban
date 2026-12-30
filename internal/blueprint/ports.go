@@ -151,6 +151,8 @@ func (p *portBuilder) define(g Graph, c Catalog) error {
 	switch family, _, _ := strings.Cut(p.Kind, "."); family {
 	case "event", "operation":
 		return p.event(c)
+	case "call", "artifact":
+		return p.call(c)
 	case "board", "task":
 		p.board()
 	case "document":

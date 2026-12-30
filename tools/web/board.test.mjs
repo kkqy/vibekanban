@@ -5,7 +5,8 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 const { state } = await import('../../web/ui.js')
 const { renderBoard, renderTasks, workActions } = await import('../../web/board.js')
 const { renderDetail } = await import('../../web/detail.js')
-const { requestsPage, renderHistory } = await import('../../web/pages.js')
+const { requestsPage, renderHistory, historyPage } = await import('../../web/pages.js')
+const { typeChoices, wiredOnly } = await import('../../web/fields.js')
 
 const at = '2026-12-28T00:00:00Z'
 const run = { id: 'x', blueprintId: 'workflow', status: 'waiting', version: 2, taskIds: [28], createdAt: at }
@@ -16,7 +17,7 @@ globalThis.document = { querySelector: (key) => elements[key] ??= {} }
 test.beforeEach(() => {
   Object.assign(state, {
     project: { id: 'p', name: '当前项目' }, page: 'board', search: '', archived: false, view: 'board',
-    catalog: { operations: [], types: [] },
+    catalog: { operations: [], types: [] }, builtins: [], id: undefined,
     focusTaskId: undefined, query: new URLSearchParams(), style: 'a',
     cards: [
       { task: task(17, 'todo', '计划'), requestIds: [], activeRuns: [] },
@@ -117,4 +118,31 @@ test('执行队列切换预览保留分页及状态筛选，执行和事件链�
   elements['.record-pick[aria-pressed=true]'] = item
   workActions['pick-record']({ id: second.id }, item)
   assert.match(elements['.record-preview'].innerHTML, /#task\/17.*#run\/y.*#event\/new/s)
+})
+
+test('嵌套产物可作为返回值，不能手填或作为操作参数，内部结构体不能作为返回值', () => {
+  const shape = (id, type) => ({ id, name: id, kind: 'struct', fields: [{ type }] })
+  state.builtins = [shape('boardStats', 'int'), shape('projectInfo', 'text')]
+  state.catalog.types = [shape('report', 'artifact[]'), shape('reports', 'struct:report[]'), shape('private', 'struct:projectInfo')]
+  assert.equal(wiredOnly('struct:reports[]'), true)
+  assert.doesNotMatch(typeChoices('text', true, false), /artifact|struct:report/)
+  assert.doesNotMatch(typeChoices('text', true, true, 'params'), /artifact|struct:report/)
+  const choices = typeChoices('text', true, true, 'outputs')
+  assert.match(choices, /value="artifact"/)
+  assert.match(choices, /value="struct:reports\[\]"/)
+  assert.match(choices, /value="struct:boardStats"/)
+  assert.doesNotMatch(choices, /projectInfo|private|session|agent|task|document/)
+})
+
+test('调用详情显示关联执行和结果，文件下载使用管理接口', () => {
+  Object.assign(state, { page: 'calls', id: 'invoke' })
+  const html = historyPage({
+    callId: 'invoke', operationName: '发布', source: 'external', appName: '构建服务', status: 'succeeded',
+    createdAt: at, updatedAt: at, progress: { percent: 100, message: '已发布' }, runId: 'x', eventId: 'ev',
+    blueprintId: 'workflow', version: 2, result: { report: '<检查>' },
+    files: [{ id: 'report', name: '检查结果.txt', size: 128, downloadUrl: '/api/open/v1/calls/invoke/files/report' }],
+  })
+  assert.match(html, /100%.*已发布.*构建服务.*#run\/x.*#event\/ev.*&lt;检查&gt;/s)
+  assert.match(html, /href="\/api\/v1\/artifacts\/report\/download"/)
+  assert.doesNotMatch(html, /\/api\/open\/|<检查>/)
 })

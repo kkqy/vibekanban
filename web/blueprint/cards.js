@@ -1,7 +1,7 @@
 import { state as S, esc, byID, statusNames, targetNames } from '../ui.js'
 import { icon } from '../icons.js'
 import { changeEventDefinition, nodeDefinition } from './options.js'
-import { summary, typeName, hasSession } from '../fields.js'
+import { summary, typeName, wiredOnly } from '../fields.js'
 import { keyOf, portAt, source, pair, properties } from './document.js'
 
 // 连线和引脚使用同一组类型色。数组用方形端口，执行线用箭头。
@@ -18,6 +18,7 @@ export function pinColor(pin) {
   if (t.endsWith('[]')) return 'var(--bp-array, #65baff)'
   if (t === 'task') return 'var(--bp-data)'
   if (t === 'document') return 'var(--bp-document, #9cd7ff)'
+  if (t === 'artifact') return 'var(--bp-artifact, #f4cb7e)'
   if (t === 'agent') return 'var(--bp-agent, #c4a3ff)'
   if (t === 'session') return 'var(--bp-session, #ff996f)'
   if (t === 'bool') return 'var(--bp-bool, #ff849e)'
@@ -60,6 +61,11 @@ const icons = {
   'task.note': 'edit',
   'board.stats': 'board',
   'run.info': 'activity',
+  'call.info': 'info',
+  'call.progress': 'activity',
+  'call.return': 'check',
+  'call.error': 'error',
+  'artifact.publish': 'upload',
   'project.command': 'terminal',
   'file.search.name': 'search',
   'file.search.content': 'search',
@@ -212,6 +218,16 @@ function caption(s, n) {
       return (n.label ? '常量 ' : '') + summary(conf.type, conf.value, s.catalog)
     case 'project.info':
       return s.readonly ? '项目属性' : S.project?.name || '当前项目'
+    case 'call.info':
+      return '当前操作调用'
+    case 'call.progress':
+      return '进度范围 0 到 100'
+    case 'call.return':
+      return '返回操作结果'
+    case 'call.error':
+      return '结束调用并说明原因'
+    case 'artifact.publish':
+      return '保存项目文件副本'
     case 'variable.get':
     case 'variable.getField': {
       const v = byID(s.g.variables, conf.variableId)
@@ -329,14 +345,14 @@ export function defaultText(s, n, pin) {
 }
 
 function chip(s, n, pin) {
-  const wiredOnly = hasSession(pin.type, s.catalog)
+  const needsWire = wiredOnly(pin.type, s.catalog)
   const hasDefault = pin.rule?.default !== undefined
   const fallback = inputFallback(n, pin, s.layout)
-  const showPlus = !wiredOnly && !hasDefault && !fallback
+  const showPlus = !needsWire && !hasDefault && !fallback
   const missing = !hasDefault && pin.required
   const need = missing ? '运行时需要值' : '可选'
   let value, hint
-  if (wiredOnly) {
+  if (needsWire) {
     value = s.readonly ? '未连接' : '连接'
     hint = need + '，由连线提供'
   } else if (showPlus) {
@@ -348,7 +364,7 @@ function chip(s, n, pin) {
   const title = esc(pin.name + ' ' + typeName(pin.type, s.catalog) + '，' + hint)
   const action = s.readonly
     ? 'disabled'
-    : `data-do="${wiredOnly ? 'link' : 'rule'}"${showPlus ? ' data-mode="default"' : ''} data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
+    : `data-do="${needsWire ? 'link' : 'rule'}"${showPlus ? ' data-mode="default"' : ''} data-id="${esc(n.id)}" data-pin="${esc(keyOf(pin))}"`
   return `<button type="button" class="bp-chip${showPlus ? ' unset' : ''}${missing ? ' required' : ''}" title="${title}" aria-label="${title}" ${action}>${showPlus ? icon('plus', 15) : esc(value)}</button>`
 }
 
