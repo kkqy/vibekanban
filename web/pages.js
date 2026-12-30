@@ -169,6 +169,7 @@ export function eventName(ev) {
 function group({ event: ev, runs }, single = false) {
   const title = eventName(ev)
   const doc = ev.document || (documentEvents[ev.kind] && (ev.after || ev.before))
+  const docTitle = doc ? doc.title + ' · v' + doc.version : ''
   const task = !doc && (ev.task || ev.after || ev.before)
   const entries = new Map()
   for (const r of runs) {
@@ -182,7 +183,7 @@ function group({ event: ev, runs }, single = false) {
  ${state.style === 'd' ? icon('arrow', 15) : ''}<small>${runs.length} 次执行</small>
  ${ev.parentRunId ? actionLink('run/' + ev.parentRunId + '/' + ev.parentStepId, '上游执行', 'network', 'text-btn') : ''}</div></div>
  ${task ? `<p>${!state.cards.some((c) => c.task.id === task.id) ? esc(task.title) + '（已删除）' : actionLink('task/' + task.id, '#' + task.id + ' ' + task.title, 'file', 'text-btn')}</p>` : ''}
- ${doc ? actionLink(documentRoute(ev.projectId, doc.id), doc.title + ' · v' + doc.version, 'file', 'text-btn') : ''}
+ ${doc && moduleEnabled('document') ? actionLink(documentRoute(ev.projectId, doc.id), docTitle, 'file', 'text-btn') : esc(docTitle)}
  ${single ? jsonPanel('事件数据', ev) : ''}</div>
  ${
    runs.length
@@ -262,7 +263,7 @@ export function systemInfo(online) {
 }
 
 export function keyboardHelp() {
-  const keys = state.page === 'files' || (state.page === 'documents' && state.id) ? [
+  const keys = state.page === 'files' || (state.page === 'documents' && state.id && moduleEnabled('document')) ? [
     [state.page === 'documents' ? '保存文档' : '保存文件', 'Ctrl / ⌘ + S'],
     ['格式化文档', 'Shift + Alt / ⌥ + F'],
     ['查找', 'Ctrl / ⌘ + F'],

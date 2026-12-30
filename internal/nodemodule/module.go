@@ -12,10 +12,15 @@ import (
 // Values 与蓝图引擎使用相同的值表示。数值用 float64，数组用 []any，对象用 Values。
 type Values = map[string]any
 
+type Exit struct {
+	ID, Name string
+}
+
 type Page struct {
-	Path string `json:"path"`
-	Name string `json:"name"`
-	Icon string `json:"icon"`
+	Scope string `json:"scope,omitempty"`
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Icon  string `json:"icon"`
 }
 
 type Module struct {
@@ -53,6 +58,8 @@ func (o Option) Validate(v string) error {
 
 // Node 可提供可重复执行的查询 Execute、纯计算 Evaluate，或通过 Runtime 交给宿主执行。
 type Node struct {
+	// 动作默认提供成功和失败出口。自定义出口用 next 和 fail 保持常规分支语义。
+	Exits   []Exit   `json:"-"`
 	Kind    string   `json:"kind"`
 	Name    string   `json:"name"`
 	Icon    string   `json:"-"`

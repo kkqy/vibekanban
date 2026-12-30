@@ -12,16 +12,16 @@ import (
 	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	docs "github.com/kkqy/vibekanban/internal/modules/document/service"
 )
 
 type ProjectBackup struct {
 	Format  int     `json:"format"`
 	Project Project `json:"project"`
 	bp.Catalog
-	Blueprints      []BackupBlueprint `json:"blueprints"`
-	Tasks           []Task            `json:"tasks"`
-	DocumentFolders []DocumentFolder  `json:"documentFolders,omitempty"`
-	Documents       []BackupDocument  `json:"documents,omitempty"`
+	Blueprints []BackupBlueprint `json:"blueprints"`
+	Tasks      []Task            `json:"tasks"`
+	docs.DocumentBackup
 	ProfileNames    map[string]string `json:"profileNames,omitempty"`
 	profileBindings map[string]string
 }
@@ -62,7 +62,7 @@ func (b *Board) ExportProject(id string) (ProjectBackup, error) {
 	for i := range out.Tasks {
 		out.Tasks[i].ProjectID = ""
 	}
-	if err := out.exportDocuments(tx, id); err != nil {
+	if err := out.DocumentBackup.Export(tx, id); err != nil {
 		return out, err
 	}
 	out.Blueprints, err = collect(tx, `SELECT b.name,v.graph_json FROM blueprints b
@@ -127,7 +127,7 @@ type backupRefs struct {
 	catalog               bp.Catalog
 	types, operations     map[string]string
 	tasks                 map[int64]int64
-	documents, folders    map[string]string
+	documents             docs.References
 	exportNames, bindings map[string]string
 }
 
@@ -188,7 +188,7 @@ func (backup ProjectBackup) restore(tx *sql.Tx, p Project) error {
 		}
 		r.tasks[task.ID] = id
 	}
-	if err := r.restoreDocuments(backup); err != nil {
+	if err := r.documents.Restore(tx, p.ID, r.tasks, backup.DocumentBackup); err != nil {
 		return err
 	}
 	// 类型按定义顺序导出，每项仅可引用内置类型和先前已经通过校验的类型。
@@ -270,13 +270,6 @@ func (r backupRefs) mapTaskID(ref object, key string) error {
 	return nil
 }
 
-// 已删除的目录可能仍出现在蓝图或文档快照里。保留原标识，空文本会改指根目录。
-func (r backupRefs) mapFolderID(ref object, key string) {
-	if id, found := r.folders[bp.Text(ref[key])]; found {
-		ref[key] = id
-	}
-}
-
 func (r backupRefs) value(typ string, v any) error {
 	if element, ok := strings.CutSuffix(typ, "[]"); ok {
 		items, _ := v.([]any)
@@ -296,12 +289,7 @@ func (r backupRefs) value(typ string, v any) error {
 		if r.exportNames != nil {
 			return nil
 		}
-		id := r.documents[bp.Text(obj["id"])]
-		if id == "" {
-			return fmt.Errorf("备份中找不到文档 %s", bp.Text(obj["title"]))
-		}
-		obj["id"], obj["projectId"] = id, r.project.ID
-		r.mapFolderID(obj, "folderId")
+		return r.documents.RemapDocument(r.project.ID, obj)
 	case "task", "struct:task":
 		if r.exportNames != nil {
 			return nil
@@ -333,14 +321,10 @@ func (r backupRefs) graph(g bp.Graph) error {
 		if r.exportNames != nil {
 			break
 		}
-		switch n.Kind {
-		case "task.get":
+		if n.Kind == "task.get" {
 			refs[bp.Endpoint{n.ID, "id"}] = "task"
-		case "document.move":
-			refs[bp.Endpoint{n.ID, "beforeId"}] = "document"
-			fallthrough
-		case "document.create", "document.list":
-			refs[bp.Endpoint{n.ID, "folderId"}] = "folder"
+		} else {
+			docs.ReferencePins(n, refs)
 		}
 	}
 	targets := map[bp.Endpoint][]bp.Endpoint{}
@@ -358,16 +342,7 @@ func (r backupRefs) graph(g bp.Graph) error {
 		if kind == "task" {
 			return r.mapTaskID(ref, key)
 		}
-		if kind == "folder" {
-			r.mapFolderID(ref, key)
-			return nil
-		}
-		id := r.documents[bp.Text(ref[key])]
-		if id == "" {
-			return fmt.Errorf("备份中找不到文档 %s", bp.Text(ref[key]))
-		}
-		ref[key] = id
-		return nil
+		return r.documents.RemapID(kind, ref, key)
 	}
 	for i, v := range g.Variables {
 		g.Variables[i].Type = r.mapType(v.Type)

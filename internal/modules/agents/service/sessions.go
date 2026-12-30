@@ -83,12 +83,12 @@ func TaskSession(q modhost.Queryer, pid string, in nm.Values) (any, error) {
 	return nm.Values{"id": id}, err
 }
 
-func (b *Agents) Write(tx *sql.Tx, pid, runID, kind string, in, out nm.Values) error {
-	tid, err := changeTaskSession(tx, pid, kind, in, out)
+func (b *Agents) Write(tx *sql.Tx, w *modhost.Mutation) error {
+	tid, err := changeTaskSession(tx, w.ProjectID, w.Kind, w.Inputs, w.Outputs)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec("INSERT OR IGNORE INTO run_tasks VALUES(?,?)", runID, tid)
+	_, err = tx.Exec("INSERT OR IGNORE INTO run_tasks VALUES(?,?)", w.RunID, tid)
 	return err
 }
 

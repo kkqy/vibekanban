@@ -38,18 +38,12 @@ var nodeGroups = []struct {
 	{"事件入口", "event", true, []nodeEntry{
 		{"event.operation.project", "项目操作事件", nil},
 		{"event.operation.task", "任务操作事件", nil},
-		{"event.operation.document", "文档操作事件", nil},
 		{"event.task.added", "任务添加", nil},
 		{"event.task.edited", "任务编辑", nil},
 		{"event.task.status", "任务状态变化", nil},
 		{"event.task.archived", "任务归档", nil},
 		{"event.task.restored", "任务恢复", nil},
 		{"event.task.deleted", "任务删除", nil},
-		{"event.document.created", "文档创建", nil},
-		{"event.document.edited", "文档编辑", nil},
-		{"event.document.moved", "文档移动", nil},
-		{"event.document.deleted", "文档删除", nil},
-		{"event.document.restored", "文档恢复", nil},
 	}},
 	{"任务管理", "action", true, []nodeEntry{
 		{"task.create", "创建任务", nil},
@@ -59,19 +53,6 @@ var nodeGroups = []struct {
 		{"task.restore", "恢复任务", nil},
 		{"task.delete", "删除任务", nil},
 		{"task.note", "追加任务记录", nil},
-	}},
-	{"文档管理", "action", false, []nodeEntry{
-		{"document.list", "获取文档列表", nil},
-		{"document.search", "搜索文档", nil},
-		{"task.documents", "获取任务关联文档", nil},
-		{"document.read", "读取文档", nil},
-		{"document.create", "创建文档", nil},
-		{"document.edit", "编辑文档", nil},
-		{"document.append", "追加文档", nil},
-		{"document.move", "移动文档", nil},
-		{"document.delete", "删除文档", nil},
-		{"task.document.link", "关联任务文档", nil},
-		{"task.document.unlink", "解除任务文档关联", nil},
 	}},
 	{"交互和调试", "action", false, []nodeEntry{
 		{"ui.show", "展示信息", Values{"format": "markdown"}},
@@ -105,7 +86,6 @@ var nodeGroups = []struct {
 	{"触发操作", "action", false, []nodeEntry{
 		{"operation.emit.project", "触发项目操作", nil},
 		{"operation.emit.task", "触发任务操作", nil},
-		{"operation.emit.document", "触发文档操作", nil},
 	}},
 	{"操作调用", "action", false, []nodeEntry{
 		{"call.info", "获取调用信息", nil},
@@ -128,16 +108,6 @@ var nodeGroups = []struct {
 		{"task.history", "获取任务执行记录", nil},
 		{"task.results", "获取任务成果", nil},
 		{"run.info", "获取当前执行信息", nil},
-		{"file.read", "读取文件", nil},
-		{"file.list", "获取项目文件列表", nil},
-		{"file.exists", "文件是否存在", nil},
-		{"file.search.name", "搜索文件名", nil},
-		{"file.search.content", "搜索文件内容", nil},
-	}},
-	{"开发工具", "action", false, []nodeEntry{
-		{"file.write", "写入文件", nil},
-		{"file.append", "追加文件", nil},
-		{"project.command", "执行项目命令", nil},
 	}},
 	{"常量", "constant", true, []nodeEntry{
 		{"constant", "常量", nil},
@@ -265,8 +235,8 @@ func Library() []Descriptor {
 			switch node.kind {
 			case "constant":
 				config["type"], config["value"] = "text", ""
-			case "event.operation.project", "event.operation.task", "event.operation.document",
-				"operation.emit.project", "operation.emit.task", "operation.emit.document":
+			case "event.operation.project", "event.operation.task",
+				"operation.emit.project", "operation.emit.task":
 				_, config["operationId"], _ = strings.CutLast(node.kind, ".")
 			case "call.return":
 				config["operationId"] = "project"
@@ -298,7 +268,16 @@ func Library() []Descriptor {
 	}
 	for _, m := range modules.All() {
 		for _, node := range m.Nodes {
-			d, _ := Describe(Node{Kind: node.Kind, Config: node.Preset}, graph, catalog)
+			config := node.Preset
+			if node.Runtime == "operation" {
+				_, target, _ := strings.CutLast(node.Kind, ".")
+				config = Values{"operationId": target}
+			}
+			d, _ := Describe(Node{Kind: node.Kind, Config: config}, graph, catalog)
+			d.Name = node.Name
+			if options := nodeOptions[node.Kind]; options != nil {
+				d.Config = options
+			}
 			d.Menu = &Menu{Group: cmp.Or(node.Group, m.Name), Style: cmp.Or(node.Style, d.Category), Preset: node.Preset}
 			add(d)
 		}

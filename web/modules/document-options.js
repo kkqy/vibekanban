@@ -1,4 +1,4 @@
-import { option, request, state as S } from './ui.js'
+import { option, request, state as S } from '../ui.js'
 
 // 选择器与目录树只取元数据，正文在打开文档或执行读取节点时获取。
 export async function documentChoices(projectId) {

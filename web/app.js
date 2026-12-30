@@ -1,4 +1,4 @@
-import { documentChoices } from './document-options.js'
+import { documentChoices } from './modules/document-options.js'
 import { selectAppearance, themeFor, themeKey } from './appearance.js'
 import { navigation, renderProjects, updateProjectRequests, findFeature } from './navigation.js'
 import { bindChoices } from './choices.js'
@@ -98,7 +98,6 @@ function loadView(page) {
   switch (page) {
     case 'task': return import('./detail.js')
     case 'files': return import('./files.js')
-    case 'documents': return import('./documents.js')
     case 'blueprint':
     case 'run': return import('./blueprint/studio.js')
   }
@@ -116,7 +115,8 @@ async function load(changes) {
   const graph = ['blueprint', 'run'].includes(page)
   const modulePath = moduleRoute(page)
   const loadModule = moduleViews.get(modulePath)
-  const management = !!loadModule || ['settings', 'monitor', 'projects'].includes(page)
+  const isManagement = pages => ['settings', 'monitor', 'projects'].includes(page) ||
+    (loadModule && !pages.some(p => p.path === modulePath && p.scope === 'project'))
   const first = hash !== rendered || !S.loaded
   const full = changes.global || (first && !(S.page === 'task' && page === 'board'))
   if (!full) {
@@ -125,7 +125,7 @@ async function load(changes) {
       navigation(online)
     }
     // 其他项目也会影响全局待办数。日志和安装进度仅在对应面板打开时读取。
-    if (management || !changes.projects.has(S.project?.id)) {
+    if (isManagement(S.modulePages) || !changes.projects.has(S.project?.id)) {
       const pid = query.get('projectId')
       const [requests, monitor] = await Promise.all([
         changes.projects.size ? request('requests?summary=true') : null,
@@ -166,6 +166,7 @@ async function load(changes) {
       pages,
       loadModule ? pages.then(list => list.some(p => p.path === modulePath) ? loadModule() : null) : loadView(page),
     ])
+  const management = isManagement(modulePages)
   const linked =
     (page === 'calls' && extra?.projectId) ||
     extra?.event?.projectId ||
@@ -231,9 +232,10 @@ async function load(changes) {
   }
   main.classList.toggle('studio', graph && !!project)
   if (S.page !== 'task' && drawer.open) drawer.close()
-  if (loadModule) {
-    if (view) view.render(main, first)
-    else main.innerHTML = empty('blocks', '模块不可用', '请在模块管理中检查启用状态和依赖。', actionLink('settings/modules', '模块管理', 'blocks'))
+  if (loadModule && !view) {
+    main.innerHTML = empty('blocks', '模块不可用', '请在模块管理中检查启用状态和依赖。', actionLink('settings/modules', '模块管理', 'blocks'))
+  } else if (loadModule && (management || project)) {
+    await view.render(main, first)
   } else if (graph && project) {
     if (editor) await editor.refresh(extra, tab, modulesChanged)
     else editor = await view.openStudio(main, page, id, tab, extra)
@@ -246,7 +248,6 @@ async function load(changes) {
         else main.innerHTML = onboarding()
         break
       case 'files':
-      case 'documents':
         await view.render(main)
         break
       case 'board':

@@ -219,13 +219,6 @@ var coreTypes = []TypeDef{
 	{ID: "source", Name: "事件来源", Kind: "enum", Base: "text", Members: []Member{
 		{ID: "user", Name: "用户", Value: "user"}, {ID: "blueprint", Name: "蓝图", Value: "blueprint"},
 	}},
-	{ID: "document", Name: "文档", Kind: "struct", Fields: []Field{
-		{ID: "id", Name: "文档标识", Type: "text"}, {ID: "projectId", Name: "项目标识", Type: "text"},
-		{ID: "title", Name: "标题", Type: "text"}, {ID: "folderId", Name: "目录标识", Type: "text"},
-		{ID: "version", Name: "版本", Type: "int"}, {ID: "position", Name: "位置", Type: "int"},
-		{ID: "favorite", Name: "已收藏", Type: "bool"}, {ID: "createdAt", Name: "创建时间", Type: "text"},
-		{ID: "updatedAt", Name: "更新时间", Type: "text"}, {ID: "deletedAt", Name: "删除时间", Type: "text"},
-	}},
 	{ID: "task", Name: "任务", Kind: "struct", Fields: []Field{
 		{ID: "id", Name: "编号", Type: "int"}, {ID: "projectId", Name: "项目编号", Type: "text"},
 		{ID: "title", Name: "标题", Type: "text"}, {ID: "content", Name: "内容", Type: "text"}, {ID: "status", Name: "状态", Type: "enum:status"},

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kkqy/vibekanban/internal/projectcmd"
 	"github.com/tidwall/jsonc"
 )
 
@@ -49,7 +50,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 type Keys map[string]string
 
 func (k Keys) Lookup(name string) string {
-	if name == "" || !clientVariable(name) {
+	if name == "" || !projectcmd.ClientVariable(name) {
 		return ""
 	}
 	if value := k[name]; value != "" {
@@ -59,7 +60,7 @@ func (k Keys) Lookup(name string) string {
 }
 
 func ValidKeyName(name string) bool {
-	return envName.MatchString(name) && clientVariable(name)
+	return envName.MatchString(name) && projectcmd.ClientVariable(name)
 }
 
 func validBaseURL(address string) bool {

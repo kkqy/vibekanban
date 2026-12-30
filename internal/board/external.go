@@ -1,21 +1,17 @@
 package board
 
 import (
-	"context"
 	"database/sql"
 	"errors"
-	"slices"
-	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/modhost"
 	nm "github.com/kkqy/vibekanban/internal/nodemodule"
-	"github.com/kkqy/vibekanban/internal/projectcmd"
 )
 
-func (b *Board) invokeModule(w *work, id string, def *nm.Node) (object, object, *bp.Diagnostic) {
+func (b *Board) invokeModule(w *work, id string, def *nm.Node) (object, object, string, *bp.Diagnostic) {
 	action := modhost.Action{
-		ProjectID: w.project.ID, ProjectDir: w.project.Path, DefaultProfileID: w.project.DefaultProfileID,
+		Project: w.project, Timeout: b.settings.Load().limit, Exit: "next",
 		Plan: w.plan, Node: w.node, Definition: def, Inputs: w.inputs,
 		Begin: func(record object) error { return b.beginCall(w, record) },
 		Log: func(msg string) {
@@ -31,60 +27,7 @@ func (b *Board) invokeModule(w *work, id string, def *nm.Node) (object, object, 
 	}
 	out, record, d := b.services[id].Invoke(w.ctx, &action)
 	w.commit = action.Commit
-	return out, record, d
-}
-
-func (b *Board) projectAction(w *work) (object, object, *bp.Diagnostic) {
-	n := w.node
-	requested := object{}
-	record := object{"requested": requested}
-	fail := func(err error) (object, object, *bp.Diagnostic) {
-		if len(requested) == 0 {
-			record = nil
-		}
-		return object{}, record, &bp.Diagnostic{Code: "call_failed", NodeID: n.ID, Message: err.Error()}
-	}
-	if n.Kind == "file.write" || n.Kind == "file.append" {
-		requested["path"] = w.inputs.Values["path"]
-		if err := b.beginCall(w, record); err != nil {
-			return fail(err)
-		}
-		out, err := writeFile(w.project.Path, n.Kind == "file.append", w.inputs.Values)
-		if err != nil {
-			return fail(err)
-		}
-		return out, record, nil
-	}
-	idx := slices.IndexFunc(w.project.Commands, func(c ProjectCommand) bool { return c.ID == n.Str("commandId") })
-	if idx < 0 {
-		return fail(errors.New("未找到命令，请检查项目设置"))
-	}
-	command := w.project.Commands[idx]
-	dir, err := projectcmd.WorkingDir(w.project.Path, command.Directory)
-	if err != nil {
-		return fail(err)
-	}
-	timeout := b.settings.Load().limit
-	if command.Timeout > 0 {
-		timeout = time.Duration(command.Timeout) * time.Second
-	}
-	requested["command"] = command
-	requested["directory"] = dir
-	requested["timeout"] = timeout.Seconds()
-	if err := b.beginCall(w, record); err != nil {
-		return fail(err)
-	}
-	ctx, cancel := context.WithTimeout(w.ctx, timeout)
-	defer cancel()
-	out, err := executeCommand(ctx, dir, command)
-	if err != nil {
-		reason := err.Error()
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			reason = "执行超过时限 " + timeout.String()
-		}
-		return out, record, &bp.Diagnostic{Code: "command_failed", NodeID: n.ID, Message: reason}
-	}
-	return out, record, nil
+	return out, record, action.Exit, d
 }
 
 // 外部效果开始前先提交调用记录，重启时才能区别未开始与已中断的调用。

@@ -3,31 +3,6 @@ import { fieldsEditor, wiredOnly } from '../fields.js'
 import { properties } from './document.js'
 import { list, typed } from './options.js'
 
-export function commandEditor(el, c) {
-  const commands = S.project.commands || []
-  el.innerHTML =
-    select(
-      'commandId',
-      '项目命令',
-      option('', '请选择命令') + list(commands, c.commandId),
-      'required',
-      '在项目设置中维护命令。返回非零退出码时走「未通过」，程序无法启动或超时走「执行失败」。'
-    ) +
-    '<pre class="path"></pre>' +
-    (commands.length ? '' : button('project-edit', '前往项目设置添加命令', 'settings', 'btn'))
-  const chosen = el.querySelector('select')
-  chosen.onchange = () => {
-    const cmd = byID(commands, chosen.value)
-    const view = el.querySelector('pre')
-    view.hidden = !cmd
-    if (cmd)
-      view.textContent =
-        [cmd.program, ...(cmd.args || [])].join(' ') + '\n工作目录 ' + (cmd.directory || '项目根目录')
-  }
-  chosen.onchange()
-  el.read = () => ({ commandId: chosen.value })
-}
-
 // 文本格式化与代理提示词共用具名输入，只有代理调用需要声明输出。
 export function templateEditor(el, kind, c) {
   const text = kind === 'text.format'

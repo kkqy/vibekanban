@@ -9,6 +9,7 @@ import (
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/modules/agents/service"
+	docs "github.com/kkqy/vibekanban/internal/modules/document/service"
 )
 
 func resolveDefault(q queryer, p Project, typ string, v any) (any, error) {
@@ -110,14 +111,14 @@ func (b *Board) emit(tx *sql.Tx, pid string, c bp.Catalog, op bp.Operation, inpu
 		}
 		payload["task"] = t
 	} else if op.Target == "document" {
-		doc, err := activeDocumentMeta(tx, pid, input.DocumentID)
+		doc, err := docs.ActiveDocumentMeta(tx, pid, input.DocumentID)
 		if err != nil {
 			return Dispatch{}, err
 		}
 		payload["document"] = doc
 	}
 	// 在触发时固定文档参数，入口延后执行时仍沿用当时的快照。
-	if err := bindDocumentParams(tx, pid, c, op.Params, input.Args); err != nil {
+	if err := docs.BindDocumentParams(tx, pid, c, op.Params, input.Args); err != nil {
 		return Dispatch{}, err
 	}
 	payload["args"] = input.Args

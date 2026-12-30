@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
 const { state, blankGraph } = await import('../../web/ui.js')
 const { icon } = await import('../../web/icons.js')
-const { navigation } = await import('../../web/navigation.js')
+const { navigation, renderProjects } = await import('../../web/navigation.js')
 const { renderModules, moduleActions, moduleViews, moduleRoute } = await import('../../web/modules.js')
+const { projectCommands } = await import('../../web/modules/command.js')
 const { catalogPage } = await import('../../web/catalog.js')
 const { palette, paletteGroups } = await import('../../web/blueprint/palette.js')
 const { visibleGraph } = await import('../../web/blueprint/document.js')
@@ -136,6 +137,55 @@ test('代理模块启停同步更新导航、最近访问和管理入口，旧�
   renderModules(host, [{ ...agent, enabled: false }])
   assert.doesNotMatch(panel.innerHTML + host.innerHTML, /href="#(?:agents|suppliers)"/)
   assert.match(panel.innerHTML, /href="#settings"/)
+})
+
+test('文档跟随项目导航和项目列表，命令从模块管理打开项目设置', async t => {
+  const panel = {}
+  const shell = { classList: { toggle() {} } }
+  globalThis.document = {
+    documentElement: { dataset: { theme: 'light' } },
+    querySelector: key => key === '#app-navigation' ? panel : shell,
+  }
+  t.after(() => delete globalThis.document)
+  const project = { id: 'p', name: '项目' }
+  const docs = { moduleId: 'document', path: 'documents', name: '项目文档', icon: 'file', scope: 'project' }
+  const cmd = { moduleId: 'command', path: 'project-commands', name: '项目命令', icon: 'terminal', scope: 'project-settings' }
+  Object.assign(state, { style: 'a', page: 'board', project, projects: [project], modulePages: [docs, cmd] })
+  const directory = { querySelectorAll: () => [] }
+  const settings = {}
+  renderModules(settings, [docs, cmd].map(page => ({
+    id: page.moduleId, name: page.name, enabled: true, pages: [page], nodes: [], fields: [], types: [], blueprints: [],
+  })))
+  assert.match(settings.innerHTML, /href="#documents"/)
+  assert.match(settings.innerHTML, /data-do="project-edit"/)
+  const view = await moduleViews.get('documents')()
+  assert.equal(typeof view.closeEditor, 'function')
+  navigation(true)
+  renderProjects(directory)
+  assert.match(panel.innerHTML, /project-links.*href="#documents".*href="#files"/s)
+  assert.doesNotMatch(panel.innerHTML, /system-links.*href="#documents"|#project-commands/s)
+  assert.match(directory.innerHTML, /data-page="documents"/)
+  state.modulePages = [cmd]
+  navigation(true)
+  renderProjects(directory)
+  assert.doesNotMatch(panel.innerHTML + directory.innerHTML, /documents/)
+  assert.match(panel.innerHTML, /href="#files"/)
+})
+
+test('停用命令后只读查看原设置，验收模板需要代理和命令同时启用', () => {
+  const agent = { moduleId: 'agent', path: 'agents' }
+  const command = { moduleId: 'command', path: 'project-commands' }
+  Object.assign(state, { page: 'blueprints', project: { id: 'p' }, blueprints: [], modulePages: [agent] })
+  const host = {}
+  const commands = [{ id: 'a', name: '构建', program: 'go', args: ['build', '<目标>'], directory: 'src', timeout: 15 }]
+  assert.equal(projectCommands(host, commands), undefined)
+  assert.match(host.innerHTML, /已停用.*构建.*go.*src.*build\n&lt;目标&gt;.*15 秒/s)
+  assert.doesNotMatch(host.innerHTML, /add-command|remove-command/)
+  assert.doesNotMatch(catalogPage(), /verification-new/)
+  state.modulePages = [command]
+  assert.doesNotMatch(catalogPage(), /verification-new/)
+  state.modulePages = [command, agent]
+  assert.match(catalogPage(), /verification-new/)
 })
 
 test('模块专用编辑器保留项目代理、模板预设和停用时的 MCP 签名', t => {

@@ -1,6 +1,6 @@
 import {
   state as S, $, esc, jsonPanel, uid, modalForm, byID, option, input, select, check, button,
-  post, patch, documentRoute, toast, actionLink, changed,
+  post, patch, documentRoute, moduleEnabled, toast, actionLink, changed,
 } from '../ui.js'
 import {
   valueEditor, ruleEditor, typeChoices, typeName, extensionChoices, hasSession, wiredOnly,
@@ -206,7 +206,7 @@ export function liveForm(s, id) {
       '<div class="slot"></div>' +
       jsonPanel('当前完整值', current.value) +
       (v.type === 'task' ? actionLink('task/' + current.value.id, '查看看板上的任务', 'file') : '') +
-      (v.type === 'document' ? actionLink(documentRoute(S.project.id, current.value.id), '打开项目文档', 'file') : ''),
+      (v.type === 'document' && moduleEnabled('document') ? actionLink(documentRoute(S.project.id, current.value.id), '打开项目文档', 'file') : ''),
     '立即写入',
     async () => {
       const { path } = props[Number(sel?.value || 0)]

@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 )
@@ -115,20 +114,4 @@ func (r Runner) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	req.Prompt = prompt.String()
 	return r.cli(ctx, req, servers)
-}
-
-// 看板的访问凭据及旧版内置代理密钥不参与客户端配置。
-func clientVariable(name string) bool {
-	return name != "VK_PASSWORD" && name != "VK_USERNAME" && name != "VK_API_KEY"
-}
-
-func ChildEnv() []string {
-	var env []string
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if clientVariable(name) {
-			env = append(env, entry)
-		}
-	}
-	return env
 }

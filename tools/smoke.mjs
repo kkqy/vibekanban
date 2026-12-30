@@ -25,9 +25,11 @@ for (const path of [
   '/detail.js',
   '/output.js',
   '/files.js',
-  '/documents.js',
-  '/documents-editor.js',
-  '/document-options.js',
+  '/modules/command.js',
+  '/modules/document-links.js',
+  '/modules/documents.js',
+  '/modules/documents-editor.js',
+  '/modules/document-options.js',
   '/vendor/graph.js',
   '/vendor/markdown.js',
   '/manage.js',
@@ -52,6 +54,8 @@ for (const path of [
 const pages = await api('modules/pages')
 assert.ok(pages.some(p => p.moduleId === 'agent' && p.path === 'agents'))
 assert.ok(pages.some(p => p.moduleId === 'agent' && p.path === 'suppliers'))
+assert.ok(pages.some(p => p.moduleId === 'command' && p.path === 'project-commands' && p.scope === 'project-settings'))
+assert.ok(pages.some(p => p.moduleId === 'document' && p.path === 'documents' && p.scope === 'project'))
 const settings = await api('settings')
 assert.ok(settings.concurrency >= 1 && settings.projectsDir && settings.importDir)
 assert.ok((await api('settings/keys')).every((key) => key.name && !('value' in key)))
@@ -63,8 +67,15 @@ const { id } = await api('projects', { name: '发行检查', mode: 'blank' })
 const project = 'projects/' + id + '/'
 const templates = await api(project + 'blueprints')
 assert.deepEqual(templates.map((t) => t.name).sort(), ['默认开发', '项目盘点'].sort())
-const info = (await api('nodes')).find(n => n.kind === 'project.info')
+const nodes = await api('nodes')
+const info = nodes.find(n => n.kind === 'project.info')
 assert.deepEqual(info.menu.expand.map(p => p.id), ['name', 'path', 'description'])
+for (const kind of ['project.command', 'event.document.edited', 'event.operation.document', 'operation.emit.document'])
+  assert.equal(nodes.find(n => n.kind === kind).editor, kind)
+const exits = kind => nodes.find(n => n.kind === kind).ports.filter(p => p.kind === 'exec' && p.direction === 'out').map(p => p.id)
+assert.deepEqual(exits('project.command'), ['next', 'notPassed', 'fail'])
+assert.deepEqual(exits('document.edit'), ['next', 'conflict', 'fail'])
+assert.ok(nodes.find(n => n.kind === 'event.document.edited').configSchema.source.length)
 // 已完成的卡片保留添加事件，默认开发入口不会为它启动执行。
 const change = await api(project + 'tasks', { title: '验证看板', status: 'done' })
 assert.equal(change.events.length, 1)

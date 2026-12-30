@@ -17,12 +17,18 @@ import (
 	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules/agents"
 	"github.com/kkqy/vibekanban/internal/modules/agents/service"
+	"github.com/kkqy/vibekanban/internal/modules/command"
+	commands "github.com/kkqy/vibekanban/internal/modules/command/service"
+	"github.com/kkqy/vibekanban/internal/modules/document"
+	"github.com/kkqy/vibekanban/internal/modules/filesystem"
+	files "github.com/kkqy/vibekanban/internal/modules/filesystem/service"
 	_ "modernc.org/sqlite"
 )
 
 type Runner = service.Runner
 
 type Board struct {
+	documentServiceStore
 	Agents   *service.Agents
 	services map[string]modhost.Service
 	dataDir  string
@@ -150,7 +156,12 @@ func (b *Board) openServices(runner Runner) error {
 	if err != nil {
 		return err
 	}
-	b.services = map[string]modhost.Service{agents.ID: b.Agents.Bindings()}
+	b.services = map[string]modhost.Service{
+		agents.ID:     b.Agents.Bindings(),
+		filesystem.ID: files.Bindings(),
+		command.ID:    commands.Bindings(),
+		document.ID:   b.documentService(),
+	}
 	return nil
 }
 

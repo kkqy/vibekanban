@@ -117,7 +117,7 @@ paths:
       operationId: listModulePages
       responses:
         "200":
-          description: 用于全局导航和页面加载，停用的模块仍保留在模块管理列表中。
+          description: 用于全局导航、项目导航和项目设置，停用的模块仍保留在模块管理列表中。
           content:
             application/json:
               schema:
@@ -2515,7 +2515,11 @@ components:
       type: object
       required: [path, name, icon]
       properties:
-        path: {type: string, description: 页面路由名，例如 agents。}
+        path: {type: string, description: 页面或设置入口标识，例如 agents、documents 或 project-commands。}
+        scope:
+          type: string
+          enum: [project, project-settings]
+          description: 省略表示全局页面。project 属于当前项目，project-settings 在当前项目设置中打开。
         name: {type: string}
         icon: {type: string}
     ModuleView:

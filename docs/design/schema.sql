@@ -1,8 +1,8 @@
--- VibeKanban 基础结构 v4，依次应用 automation.sql（v6）、documents.sql（v7）和 runtime_indexes.sql（v8）。
+-- VibeKanban 基础结构 v4，依次应用 automation.sql（v6）、documents.sql（v7 操作目标）和 runtime_indexes.sql（v8）。
 -- 由迁移调用方在同一事务内执行建表、搬迁和 user_version 更新。
 -- 连接打开时在事务外启用 foreign_keys 和 WAL。旧 tasks、events 仅供历史读取。
 -- 时间为 UTC 毫秒。表外生成的不透明 ID 使用 TEXT，任务、步骤和日志使用递增整数。
--- 代理配置、客户端、扩展和会话由 Agent 模块建表。
+-- 代理配置、客户端、扩展和会话由 Agent 模块建表。文档、目录、历史版本及任务关联由项目文档模块建表。
 CREATE TABLE projects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,

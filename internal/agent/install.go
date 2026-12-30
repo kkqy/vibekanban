@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/projectcmd"
 )
 
 // 每个托管客户端占用独立前缀。显式路径仍由启动方案决定。
@@ -94,7 +96,7 @@ func probeVersion(ctx context.Context, executable, node, dir string, env []strin
 	probe := clientCommand(ctx, executable, node, "--version")
 	probe.Dir = dir
 	probe.Env = env
-	CancelWithChildren(probe)
+	projectcmd.CancelWithChildren(probe)
 	out, err := probe.Output()
 	if err != nil {
 		return "", err
@@ -119,7 +121,7 @@ func Versions(ctx context.Context, a Agent) (ClientVersions, error) {
 	if a.Managed != nil {
 		v.Current = a.Managed.Version
 	} else if a.Executable != "" {
-		current, err := probeVersion(ctx, a.Executable, "", "", ChildEnv())
+		current, err := probeVersion(ctx, a.Executable, "", "", projectcmd.ChildEnv())
 		if err != nil {
 			v.Problem = "无法读取本机版本：" + err.Error()
 		}
@@ -188,7 +190,7 @@ func (in Installer) Install(ctx context.Context, id, version string, log func(st
 	log("正在安装 " + spec)
 	cmd := n.npmCommand(ctx, "install", "--prefix", stage, "--no-audit", "--no-fund", "--no-save", "--no-package-lock", "--no-progress", spec)
 	cmd.Dir = stage
-	cmd.Env = nodeEnv(ChildEnv(), n.node)
+	cmd.Env = nodeEnv(projectcmd.ChildEnv(), n.node)
 	var code string
 	output := &diagnostics{log: func(message string) {
 		if match := npmErrorCode.FindStringSubmatch(message); len(match) > 0 {
@@ -197,7 +199,7 @@ func (in Installer) Install(ctx context.Context, id, version string, log func(st
 		log(message)
 	}}
 	cmd.Stdout, cmd.Stderr = output, output
-	CancelWithChildren(cmd)
+	projectcmd.CancelWithChildren(cmd)
 	if err := cmd.Run(); err != nil {
 		switch code {
 		case "ENOTCACHED":

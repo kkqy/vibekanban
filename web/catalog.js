@@ -1,6 +1,7 @@
 import { icon } from './icons.js'
 import {
   state as S,
+  moduleEnabled,
   esc,
   button,
   iconButton,
@@ -29,7 +30,7 @@ import {
   targetNames,
 } from './ui.js'
 import { definition, fieldsEditor, typeName, valueEditor } from './fields.js'
-import { documentChoices, documentNames, documentOptions } from './document-options.js'
+import { documentChoices, documentNames, documentOptions } from './modules/document-options.js'
 
 const tabs = {
   blueprints: ['蓝图', '新建蓝图', 'blueprint-new'],
@@ -42,6 +43,7 @@ export function catalogPage() {
   const [name, label, key] = tabs[S.page]
   const blue = S.page === 'blueprints'
   const ops = S.page === 'operations'
+  const verification = blue && moduleEnabled('command') && moduleEnabled('agent')
   const split = S.style === 'b' || S.style === 'e'
   if (directory.page !== S.page || directory.project !== S.project.id)
     directory = { page: S.page, project: S.project.id, query: '' }
@@ -62,6 +64,7 @@ export function catalogPage() {
     const source = t.moduleId ? '「' + t.moduleName + '」模块' : '内置'
     const marks = `<span class="badge ${blue && t.enabled && !t.problem ? 'done' : ''}">${tag}</span>
       ${blue && t.problem ? '<span class="notice">' + esc(t.problem) + '</span>' : ''}
+      ${ops && t.target === 'document' && !moduleEnabled('document') ? '<span class="notice">文档模块已停用</span>' : ''}
       ${t.openKey ? '<span class="badge done">已开放</span><small>' + esc(t.openKey) + '</small>' : ''}
       ${builtin ? '<small>' + esc(source) + ' · 只读</small>' : t.builtinKey ? '<small>内置</small>' : ''}${t.pinned ? '<small>已固定</small>' : ''}`
     const action = (k, text, image) => button(k, text, image, 'btn compact', attr)
@@ -104,7 +107,7 @@ export function catalogPage() {
   const hint = blue ? '停用后不再接收新事件，已开始的执行会继续。'
     : ops ? '每个操作都能作为蓝图中的同名事件入口。定义和修改操作不会触发执行。'
     : '自定义类型可以在操作参数、变量、请求表单和代理输出中重复使用。'
-  return `<div class="page-title"><h1>${name}目录</h1><div class="actions wrap">${blue ? button('verification-new', '开发验收模板', 'check') : ''}${button(key, label, 'plus', 'btn primary')}</div></div>
+  return `<div class="page-title"><h1>${name}目录</h1><div class="actions wrap">${verification ? button('verification-new', '开发验收模板', 'check') : ''}${button(key, label, 'plus', 'btn primary')}</div></div>
     <div class="toolbar catalog-tools spread wrap"><div class="tabs">${Object.entries(tabs)
       .map(([k, [text]]) => `<a href="#${k}" ${k === S.page ? 'aria-current="page"' : ''}>${text}</a>`).join('')}</div>
       <label class="search">${icon('search', 16)}<input id="catalog-filter" type="search" placeholder="搜索${name}" aria-label="搜索${name}" value="${esc(directory.query)}"></label>
@@ -214,7 +217,8 @@ function operationForm(op) {
       select(
         'target',
         '使用位置',
-        Object.entries(targetNames).map(([key, name]) => option(key, name + '操作', op?.target)).join(''),
+        Object.entries(targetNames).filter(([key]) => key !== 'document' || op || moduleEnabled('document'))
+          .map(([key, name]) => option(key, name + '操作', op?.target)).join(''),
         op ? 'disabled' : ''
       ) +
       check('pinned', '固定到对应的工具栏或任务卡片', op?.pinned)],

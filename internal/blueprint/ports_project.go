@@ -12,27 +12,29 @@ func eventSnapshots(kind string) (target, before, after string) {
 		return "task", "", "新任务"
 	case "event.task.deleted":
 		return "task", "删除前任务", ""
-	case "event.document.created":
-		return "document", "", "新文档"
 	}
 	if strings.HasPrefix(kind, "event.task.") {
 		return "task", "变更前", "变更后"
 	}
-	if strings.HasPrefix(kind, "event.document.") {
-		return "document", "变更前", "变更后"
-	}
 	return "", "", ""
+}
+
+func (p *portBuilder) snapshot() error {
+	p.Category = "event"
+	p.exec("out", "next", "继续")
+	for field, value := range p.node.Config {
+		if !hasOption(nodeOptions[p.Kind][field], Text(value)) {
+			return fmt.Errorf("请检查%s的筛选条件", p.Name)
+		}
+	}
+	return nil
 }
 
 func (p *portBuilder) event(c Catalog) error {
 	n := p.node
 	if target, before, after := eventSnapshots(n.Kind); target != "" {
-		p.Category = "event"
-		p.exec("out", "next", "继续")
-		for field, value := range n.Config {
-			if !hasOption(nodeOptions[n.Kind][field], Text(value)) {
-				return fmt.Errorf("请检查%s的筛选条件", p.Name)
-			}
+		if err := p.snapshot(); err != nil {
+			return err
 		}
 		p.output("source", "来源", "enum:source")
 		if before != "" {
@@ -157,57 +159,6 @@ func (p *portBuilder) board() {
 		p.input("files", "关联文件", "text[]")
 		p.output("text", "记录内容", "text")
 		p.output("files", "关联文件", "text[]")
-	case "task.documents", "task.document.link", "task.document.unlink":
-		p.document()
-	}
-}
-
-func (p *portBuilder) document() {
-	n := p.node
-	switch n.Kind {
-	case "document.list":
-		p.input("folderId", "目录标识", "text")
-		p.value("document[]")
-	case "document.search":
-		p.input("query", "搜索文本", "text").Required = true
-		p.value("document[]")
-	case "task.documents":
-		p.input("task", "目标任务", "task").Required = true
-		p.value("document[]")
-	default:
-		p.standardAction()
-		if n.Kind != "document.create" {
-			p.input("document", "目标文档", "document").Required = true
-		}
-		output := "文档"
-		switch n.Kind {
-		case "document.create":
-			output = "新文档"
-		case "document.delete":
-			output = "已删除文档"
-		}
-		p.output("document", output, "document")
-		switch n.Kind {
-		case "document.read":
-			p.output("content", "正文", "text")
-			p.output("version", "版本", "int")
-		case "document.create":
-			p.input("title", "标题", "text").Required = true
-			p.inputDefault("content", "正文", "text", "")
-			p.inputDefault("folderId", "目录标识", "text", "")
-		case "document.edit":
-			p.input("baseVersion", "原版本", "int").Advanced = true
-			p.input("title", "新标题", "text")
-			p.input("content", "新正文", "text")
-			p.exec("out", "conflict", "版本冲突")
-		case "document.append":
-			p.input("content", "追加内容", "text").Required = true
-		case "document.move":
-			p.input("folderId", "目标目录标识", "text").Required = true
-			p.input("beforeId", "排在此文档之前", "text")
-		case "task.document.link", "task.document.unlink":
-			p.input("task", "目标任务", "task").Required = true
-		}
 	}
 }
 
@@ -218,34 +169,5 @@ func (p *portBuilder) project() {
 		p.value("struct:projectInfo")
 	case "run.info":
 		p.value("struct:runInfo")
-	case "file.list", "file.search.name", "file.search.content":
-		p.inputDefault("directory", "目录", "text", ".")
-		p.inputDefault("pattern", "文件名模式", "text", "*")
-		p.inputDefault("recursive", "包含子目录", "bool", true)
-		if n.Kind != "file.list" {
-			p.input("query", "搜索文本", "text").Required = true
-			p.inputDefault("caseSensitive", "区分大小写", "bool", true)
-		}
-		p.value("text[]")
-	case "file.exists":
-		p.input("path", "相对路径", "text").Required = true
-		p.value("bool")
-	case "file.write", "file.append":
-		p.standardAction()
-		p.input("path", "相对路径", "text").Required = true
-		p.input("text", "内容", "text").Required = true
-		p.output("path", "文件路径", "text")
-		p.output("bytes", "写入字节数", "int")
-	case "project.command":
-		p.action()
-		p.failure = "执行失败"
-		p.exec("out", "next", "通过")
-		p.exec("out", "notPassed", "未通过")
-		p.output("code", "退出码", "int")
-		p.output("stdout", "标准输出", "text")
-		p.output("stderr", "错误输出", "text")
-	case "file.read":
-		p.input("path", "相对路径", "text").Required = true
-		p.value("text")
 	}
 }

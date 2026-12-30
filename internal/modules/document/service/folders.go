@@ -1,9 +1,12 @@
-package board
+package service
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/modhost"
 )
 
 type DocumentFolder struct {
@@ -22,17 +25,17 @@ type DocumentFolderChange struct {
 
 const folderSQL = "SELECT id,coalesce(parent_id,''),name,position FROM document_folders WHERE project_id=?"
 
-func scanDocumentFolder(s scanner) (DocumentFolder, error) {
+func scanDocumentFolder(s modhost.Scanner) (DocumentFolder, error) {
 	var folder DocumentFolder
 	err := s.Scan(&folder.ID, &folder.ParentID, &folder.Name, &folder.Position)
 	return folder, err
 }
 
-func documentFolders(q queryer, pid string) ([]DocumentFolder, error) {
-	return collect(q, folderSQL+" ORDER BY parent_id,position,id", scanDocumentFolder, pid)
+func documentFolders(q modhost.Queryer, pid string) ([]DocumentFolder, error) {
+	return modhost.Collect(q, folderSQL+" ORDER BY parent_id,position,id", scanDocumentFolder, pid)
 }
 
-func (b *Board) DocumentFolders(pid string) ([]DocumentFolder, error) {
+func (b Store) DocumentFolders(pid string) ([]DocumentFolder, error) {
 	return documentFolders(b.db, pid)
 }
 
@@ -67,7 +70,7 @@ func documentPosition(tx *sql.Tx, pid, parent, before string, folder bool) (int,
 	return pos, err
 }
 
-func (b *Board) ChangeDocumentFolder(pid, id string, c DocumentFolderChange) (DocumentFolder, error) {
+func (b Store) ChangeDocumentFolder(pid, id string, c DocumentFolderChange) (DocumentFolder, error) {
 	var f DocumentFolder
 	err := b.updateProject(&pid, func(tx *sql.Tx) error {
 		var err error
@@ -75,10 +78,10 @@ func (b *Board) ChangeDocumentFolder(pid, id string, c DocumentFolderChange) (Do
 			if id != "" {
 				return errors.New("不能在已有目录上执行新建操作")
 			}
-			if _, err = project(tx, pid); err != nil {
+			if err = checkProject(tx, pid); err != nil {
 				return err
 			}
-			f.ID = uid()
+			f.ID = rand.Text()
 		} else {
 			f, err = scanDocumentFolder(tx.QueryRow(folderSQL+" AND id=?", pid, id))
 			if err != nil {

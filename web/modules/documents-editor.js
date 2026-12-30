@@ -1,11 +1,11 @@
-import { icon } from './icons.js'
+import { icon } from '../icons.js'
 import {
   state as S, $, esc, date, toast, request, patch, projectPath, documentRoute, changed,
   confirmAction, showModal, modalForm, input, area, option, select,
-} from './ui.js'
-import { comparison, markdown } from './output.js'
-import { documentOperationMenu } from './board.js'
-import { setupDivider } from './file-preview.js'
+} from '../ui.js'
+import { comparison, markdown } from '../output.js'
+import { documentOperationMenu } from '../board.js'
+import { setupDivider } from '../file-preview.js'
 
 export const star = '<svg class="docs-star" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m12 2 3.1 6.35 7 1.05-5.1 4.94 1.2 7L12 18l-6.2 3.34 1.2-7L1.9 9.4l7-1.05Z"/></svg>'
 
@@ -241,7 +241,7 @@ export function openDocument(view,doc,workspace,paths,move,draw) {
   }
 
   async function edit() {
-    const { openEditor } = await import('./file-editor.js')
+    const { openEditor } = await import('../file-editor.js')
     editor = await openEditor(host,{file:'document.md',prose:true,text:session.base.content,lineEnd,session,draft:session.draft,save,
       changed(value) {
         session.draft = value.eq(session.saved) ? undefined : value

@@ -10,7 +10,7 @@ var BaseSchema string
 var AutomationSchema string
 
 //go:embed documents.sql
-var DocumentSchema string
+var DocumentTargetMigration string
 
 //go:embed runtime_indexes.sql
 var RuntimeIndexes string

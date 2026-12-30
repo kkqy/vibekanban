@@ -1,8 +1,8 @@
-import { icon } from './icons.js'
+import { icon } from '../icons.js'
 import {
   state as S, $, esc, date, empty, toast, byID, projectPath, request, post, patch, changed,
   modalForm, showModal, input, option, select, confirmAction, navigateOrRefresh, documentRoute,
-} from './ui.js'
+} from '../ui.js'
 import { openDocument, star } from './documents-editor.js'
 import { folderPaths, moveOptions } from './document-options.js'
 

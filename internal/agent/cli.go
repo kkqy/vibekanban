@@ -16,12 +16,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kkqy/vibekanban/internal/projectcmd"
 	"github.com/tidwall/jsonc"
 )
 
 func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result, error) {
 	var args []string
-	env := nodeEnv(ChildEnv(), req.Node)
+	env := nodeEnv(projectcmd.ChildEnv(), req.Node)
 	command := cmp.Or(req.Launch.Executable, req.Agent)
 	config := req.Launch.Config
 	s := req.Supplier
@@ -260,7 +261,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 				// OpenCode 2 的 run --session 在找不到会话时会自动创建。先确认存在，丢弃导出内容。
 				check := clientCommand(ctx, command, req.Node, "session", "export", "--standalone", "--sanitize", req.SessionID)
 				check.Dir, check.Env = req.Dir, env
-				CancelWithChildren(check)
+				projectcmd.CancelWithChildren(check)
 				if err := check.Run(); err != nil {
 					return Result{}, fmt.Errorf("无法找到或读取原 OpenCode 会话：%w", err)
 				}
@@ -273,7 +274,7 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	cmd.WaitDelay = 2 * time.Second
-	CancelWithChildren(cmd)
+	projectcmd.CancelWithChildren(cmd)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = errLog

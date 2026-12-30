@@ -103,7 +103,7 @@ func (b *Board) TaskDetail(id int64, summary bool) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	related, err := documents(b.db, task.ProjectID, DocumentFilter{TaskID: id})
+	related, err := b.Documents(task.ProjectID, DocumentFilter{TaskID: id})
 	if err != nil {
 		return nil, err
 	}

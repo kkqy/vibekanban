@@ -303,7 +303,7 @@ func (b *Board) createProject(ctx context.Context, input object, backup *Project
 		b.mu.Unlock()
 	}()
 	p := Project{Name: plan.Name, Path: plan.Path}
-	if err := b.applyProjectOptions(b.db, &p, input); err != nil {
+	if err := b.applyProjectOptions(b.db, &p, input, backup != nil); err != nil {
 		return Project{}, err
 	}
 	if plan.Mode != "existing" {

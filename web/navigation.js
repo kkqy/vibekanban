@@ -2,12 +2,15 @@ import { icon } from './icons.js'
 import { moduleRoute } from './modules.js'
 import { $, state as S, moduleEnabled, esc, iconButton, button, actionLink, showModal } from './ui.js'
 
-const features = [
-  ['board','任务看板','board'], ['documents','项目文档','file'], ['files','项目文件','folder'], ['blueprints','蓝图','network'],
-  ['requests','待处理','inbox'], ['history','执行记录','history'],
-]
+function projectLinks() {
+  const pages = S.modulePages.filter(p => p.scope === 'project').map(p => [p.path, p.name, p.icon])
+  return [
+    ['board','任务看板','board'], ...pages, ['files','项目文件','folder'], ['blueprints','蓝图','network'],
+    ['requests','待处理','inbox'], ['history','执行记录','history'],
+  ]
+}
 function systemLinks() {
-  return [...S.modulePages.map(p => [p.path, p.name, p.icon]), ['settings','系统设置','settings']]
+  return [...S.modulePages.filter(p => !p.scope).map(p => [p.path, p.name, p.icon]), ['settings','系统设置','settings']]
 }
 const recent = new Map()
 let lastNavigation
@@ -23,6 +26,7 @@ function projectButton(project) {
 }
 
 export function navigation(online) {
+  const features = projectLinks()
   const system = systemLinks()
   const active = ({
     task:'board', blueprint:'blueprints', operations:'blueprints', types:'blueprints',
@@ -37,7 +41,7 @@ export function navigation(online) {
   const list = S.projects.slice(0,3)
   if (S.project && !list.some(p => p.id === S.project.id)) list[2] = S.project
   const visible = list.filter(p => style !== 'c' || p.id !== S.project.id)
-  const signature = JSON.stringify([style, theme, system, folded, active, S.project?.id, S.project?.path,
+  const signature = JSON.stringify([style, theme, features, system, folded, active, S.project?.id, S.project?.path,
     list.map(p => [p.id,p.name]), pending, online, S.session?.username, S.session?.local,
     S.data.activeAgents, S.data.concurrency])
   if (lastNavigation === signature) return
@@ -105,7 +109,7 @@ export function renderProjects(main) {
       </button>
       <code>${esc(project.path)}</code>
       ${project.description ? `<p>${esc(project.description)}</p>` : ''}
-      <div class="actions wrap">${open('board','看板','board')}${open('documents','文档','file')}${open('files','文件','folder')}${open('blueprints','蓝图','network')}
+      <div class="actions wrap">${open('board','看板','board')}${moduleEnabled('document') ? open('documents','文档','file') : ''}${open('files','文件','folder')}${open('blueprints','蓝图','network')}
         ${open('requests','待处理 <span></span>','inbox')}</div>
     </article>`
   }).join('')
@@ -124,7 +128,7 @@ export function updateProjectRequests(main) {
 }
 
 export function findFeature() {
-  const items = [...(S.project ? [...features, ['calls','调用记录','bolt'], ['artifacts','产物','download']] : []),
+  const items = [...(S.project ? [...projectLinks(), ['calls','调用记录','bolt'], ['artifacts','产物','download']] : []),
     ['projects','全部项目','grid'], ...systemLinks(), ['settings/modules','模块管理','blocks'],
     ['settings/apps','外部应用','globe'], ['monitor','运行监控','activity']]
   showModal('查找功能', `<div class="modal-body feature-finder">

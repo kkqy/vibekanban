@@ -72,7 +72,7 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews, api 
 	}
 	registerSettings(b, route)
 	registerProjects(b, route)
-	registerDocuments(mux, b, route)
+	registerDocumentDownloads(mux, b)
 	registerFiles(mux, b, route, previews)
 	registerArtifacts(mux, b, route)
 	registerBlueprints(b, route)

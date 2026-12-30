@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null }, configurable: true })
-const { dropPosition } = await import('../../web/documents.js')
-const { moveOptions, documentNames, folderOptions } = await import('../../web/document-options.js')
-const { bindMergedContent, mergeDraft } = await import('../../web/documents-editor.js')
+const { dropPosition } = await import('../../web/modules/documents.js')
+const { moveOptions, documentNames, folderOptions } = await import('../../web/modules/document-options.js')
+const { bindMergedContent, mergeDraft } = await import('../../web/modules/documents-editor.js')
 
 test('拖到文件夹中间移入目录，拖到两端按目标目录中的顺序插入', () => {
   const from = { kind: 'folder', id: 'f', parent: '' }

@@ -3,6 +3,9 @@ package modules
 
 import (
 	"github.com/kkqy/vibekanban/internal/modules/agents"
+	"github.com/kkqy/vibekanban/internal/modules/command"
+	"github.com/kkqy/vibekanban/internal/modules/document"
+	"github.com/kkqy/vibekanban/internal/modules/filesystem"
 	"github.com/kkqy/vibekanban/internal/modules/git"
 	nm "github.com/kkqy/vibekanban/internal/nodemodule"
 )
@@ -10,6 +13,9 @@ import (
 var builtins = []nm.Module{
 	git.Module(),
 	agents.Module(),
+	filesystem.Module(),
+	command.Module(),
+	document.Module(),
 }
 
 func All() []nm.Module { return builtins }

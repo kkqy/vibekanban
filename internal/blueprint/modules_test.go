@@ -33,7 +33,7 @@ func TestModuleDefinitions(t *testing.T) {
 				if (n.Execute == nil) == (n.Evaluate == nil) {
 					t.Errorf("%s 需要且只能提供一种执行方式", n.Kind)
 				}
-			case "read", "write", "call", "tool":
+			case "read", "write", "call", "tool", "invoke", "operation", "event":
 				if n.Execute != nil || n.Evaluate != nil {
 					t.Errorf("%s 已交给宿主执行", n.Kind)
 				}
@@ -48,13 +48,17 @@ func TestModuleDefinitions(t *testing.T) {
 			switch n.Kind {
 			case "mcp.call":
 				config["serverId"], config["tool"] = "demo", "search"
+			case "project.command":
+				config["commandId"] = "test"
+			case "event.operation.document", "operation.emit.document":
+				config["operationId"] = "doc"
 			case "agent.profile":
 				config["profileId"] = "demo"
 			}
 			graph.Nodes = append(graph.Nodes, Node{ID: n.Kind, Kind: n.Kind, Config: config})
 		}
 	}
-	p, issues := Compile(graph, Catalog{})
+	p, issues := Compile(graph, Catalog{Operations: []Operation{{ID: "doc", Name: "整理文档", Target: "document"}}})
 	if len(issues) > 0 || !slices.Equal(p.Modules, ids) {
 		t.Fatalf("注册的模块与编译结果不符 %v，%v", p.Modules, issues)
 	}

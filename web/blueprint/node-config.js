@@ -2,7 +2,8 @@ import { state as S, option, input, select, check, targetNames } from '../ui.js'
 import { valueEditor, fieldsEditor, typeChoices, typeName } from '../fields.js'
 import { properties, operationTarget } from './document.js'
 import { moduleFields } from '../modules.js'
-import { commandEditor, templateEditor, toolEditor } from './call-config.js'
+import { commandEditor } from '../modules/command.js'
+import { templateEditor, toolEditor } from './call-config.js'
 import {
   routeEditor, arrayPropertyEditor, fixedOptions, changeEventDefinition,
   list, typed, shapeTypes, nodeDefinition,

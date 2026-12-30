@@ -6,31 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules/agents"
 	"github.com/kkqy/vibekanban/internal/modules/agents/service"
+	"github.com/kkqy/vibekanban/internal/modules/command"
 )
 
-type ProjectCommand struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Program   string   `json:"program"`
-	Args      []string `json:"args"`
-	Directory string   `json:"directory,omitempty"`
-	Timeout   int      `json:"timeout,omitempty"`
-}
+type ProjectCommand = command.Spec
 
-type Project struct {
-	Commands         []ProjectCommand `json:"commands"`
-	ID               string           `json:"id"`
-	Name             string           `json:"name"`
-	Path             string           `json:"path"`
-	Description      string           `json:"description"`
-	Concurrency      int              `json:"concurrency"`
-	DefaultProfileID string           `json:"defaultProfileId,omitempty"`
-}
+type Project = modhost.Project
 
 const projectSQL = "SELECT id,name,path,description,coalesce(default_profile_id,''),commands_json,concurrency FROM projects"
 
@@ -90,7 +78,7 @@ func (b *Board) SaveProject(id string, patch object) (Project, error) {
 		if err := b.checkProjectLocation(tx, current, p); err != nil {
 			return err
 		}
-		if err := b.applyProjectOptions(tx, &p, patch); err != nil {
+		if err := b.applyProjectOptions(tx, &p, patch, false); err != nil {
 			return err
 		}
 		if current.Path != p.Path {
@@ -112,7 +100,7 @@ func (b *Board) SaveProject(id string, patch object) (Project, error) {
 	return p, err
 }
 
-func (b *Board) applyProjectOptions(q queryer, p *Project, patch object) error {
+func (b *Board) applyProjectOptions(q queryer, p *Project, patch object, restoring bool) error {
 	agentEnabled := b.ModuleEnabled(agents.ID)
 	if v, ok := patch["concurrency"]; ok && agentEnabled {
 		if v == nil || json.Unmarshal([]byte(encode(v)), &p.Concurrency) != nil || p.Concurrency < 0 {
@@ -123,23 +111,15 @@ func (b *Board) applyProjectOptions(q queryer, p *Project, patch object) error {
 		p.Description = bp.Text(v)
 	}
 	if v, ok := patch["commands"]; ok {
-		var commands []ProjectCommand
-		if err := json.Unmarshal([]byte(encode(v)), &commands); err != nil || commands == nil {
-			return errors.New("请检查项目命令的参数和超时时间")
+		commands, err := command.Parse([]byte(encode(v)))
+		if err != nil {
+			return err
 		}
-		p.Commands = commands
-		ids := map[string]bool{}
-		for i := range p.Commands {
-			cmd := &p.Commands[i]
-			cmd.Name = strings.TrimSpace(cmd.Name)
-			cmd.Program = strings.TrimSpace(cmd.Program)
-			if cmd.ID == "" {
-				cmd.ID = uid()
-			}
-			if cmd.Name == "" || cmd.Program == "" || cmd.Timeout < 0 || ids[cmd.ID] {
-				return fmt.Errorf("请检查第 %d 条项目命令的名称、程序、标识和超时", i+1)
-			}
-			ids[cmd.ID] = true
+		// 停用时允许旧表单回传原列表或空数组，备份恢复仍完整保留命令。
+		if disabled := b.requireModule(command.ID); disabled == nil || restoring {
+			p.Commands = commands
+		} else if len(commands) != 0 && !reflect.DeepEqual(commands, p.Commands) {
+			return disabled
 		}
 	}
 	if v, ok := patch["defaultProfileId"]; ok && agentEnabled {

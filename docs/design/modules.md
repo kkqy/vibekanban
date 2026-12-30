@@ -29,6 +29,16 @@
 
 「获取提交记录」保留 `entries` 和 `text`，新增 `commits`，类型为 `struct:git.commit[]`。旧图未设置 `order` 时按原顺序查询，选择拓扑顺序时使用 `topo`。模块类型的定义只读，值可用于普通蓝图变量和数据连线。
 
+## 使用文件系统、项目命令和项目文档
+
+| 模块 | 蓝图能力 | 设置和数据 |
+| --- | --- | --- |
+| [文件系统](../../internal/modules/filesystem/nodes.go) | 读取、列举、判断存在、搜索名称和内容、写入、追加，共 7 个节点 | 从当前项目目录读写。停用后仍可通过「项目文件」手动编辑 |
+| [项目命令](../../internal/modules/command/nodes.go) | 执行项目命令，按通过、未通过、执行失败三个出口分流 | 在「项目设置」按项目管理程序、参数、工作目录和时限。非零退出码走「未通过」，启动失败或超时走「执行失败」 |
+| [项目文档](../../internal/modules/document/nodes.go) | 11 个文档管理节点、5 个文档变更事件、文档操作事件和触发文档操作，共 18 个节点 | 目录、正文、版本和任务关联保存在看板数据库。读取正文固定本次快照，编辑冲突走「版本冲突」 |
+
+开关对所有项目生效。模块管理会同时检查运行版本和最新保存版本的节点，执行时按生效版本判断依赖。停用后保留配置和数据，已启动的执行继续，相关蓝图暂停接收新事件。恢复时不补发事件。项目命令和文档会随项目备份恢复，工作目录中的文件仍需另外备份。
+
 ## 添加普通节点模块
 
 参考 [Git 模块](../../internal/modules/git/git.go) 和 [接口定义](../../internal/nodemodule/module.go)。新建 `internal/modules/<模块名>`，将该包的 `Module()` 加入[注册表](../../internal/modules/modules.go)的 `builtins`。使用独立的模块标识作为节点和自定义类型的前缀，保持已发布的节点、字段和引脚标识稳定。节点库、属性编辑、类型列表、帮助和调度共用这些定义。
@@ -95,11 +105,13 @@ func Module() nm.Module {
 
 需要管理页面、数据存储、外部调用或会话时，参考 [Agent 定义](../../internal/modules/agents/nodes.go)和[模块服务](../../internal/modules/agents/service/service.go)。定义只包含共享元数据，服务为每个看板实例单独创建。
 
-1. 在 `Module` 声明 `Pages` 和 `Schema`。页面按路径、名称和图标声明。建表脚本使用 `CREATE TABLE IF NOT EXISTS`，在启动事务中执行，停用不删除表。写入通过看板的事务入口完成。
+1. 在 `Module` 声明 `Pages` 和 `Schema`。页面按路径、名称和图标声明。省略 `Scope` 表示全局页面，`project` 表示项目侧栏页面，`project-settings` 表示项目设置入口。建表脚本使用 `CREATE TABLE IF NOT EXISTS`，在启动事务中执行，停用不删除表。写入通过看板的事务入口完成。
 2. 在[看板初始化](../../internal/board/store.go)中绑定[服务回调](../../internal/modhost/service.go)。使用 `Read` 读取数据，`Write` 在步骤事务中写入，`Invoke` 在事务外调用客户端或工具。只登记用到的回调。服务接收看板上下文，关闭时通过 `Wait` 等待后台任务结束。
-3. 选择节点的 `Runtime`。`read` 是按需求值的读取，`write` 是事务动作，`call` 使用代理调用名额和提示词模板，`tool` 是独立的外部调用。`SessionInput` 标识需要串行续接的会话引脚。`Dynamic` 生成动态引脚，`Validate` 校验节点配置。
+3. 选择节点的 `Runtime`。`read` 是按需求值的读取，`write` 是事务动作，`call` 使用代理调用名额和提示词模板，`tool` 用于 MCP 工具，`invoke` 用于写文件和执行命令等外部动作。读取和外部动作共享项目快照。`SessionInput` 标识需要串行续接的会话引脚。`Dynamic` 生成动态引脚，`Validate` 校验节点配置。
 4. 长任务在产生外部影响前调用 `Action.Begin` 持久化请求，使用 `Log` 上报进度。可设置 `Commit` 将会话等结果与步骤一同提交。服务重启后，已开始外部调用的步骤沿用[中断恢复规则](runtime.md)。
-5. 在模块的 `Register` 中[登记接口](../../internal/modules/agents/service/routes.go)。`GET /api/v1/modules/pages` 返回已启用页面。在[前端入口表](../../web/modules.js)按路径登记异步加载函数。节点使用通用表单时声明 `Config`，需要专门编辑器时通过 `Editor` 标记并在编辑器中接入。
+5. 需要自定义出口时在 `Node.Exits` 声明出口标识和名称。事务节点通过 `Mutation.Exit` 指定分支，可附带诊断。外部动作设置 `Action.Exit`。两者默认走 `next`。
+6. `event` 节点声明来源及变更前后的快照引脚。模块与写入共用事务派发事件，宿主统一按来源、蓝图版本和监听入口调度。使用 `operation` 注册操作事件或触发操作，宿主根据项目的操作参数生成动态引脚。
+7. 在模块的 `Register` 中[登记接口](../../internal/modules/agents/service/routes.go)。`GET /api/v1/modules/pages` 返回已启用页面。在[前端入口表](../../web/modules.js)按路径登记异步加载函数。节点使用通用表单时声明 `Config`，需要专门编辑器时通过 `Editor` 标记并在编辑器中接入。
 
 停用只限制新工作。管理接口保留 GET 读取，写操作返回 HTTP 409。旧蓝图可继续查看和编辑，当时已经启动的执行仍可完成，包括其中尚未到达的会话节点。恢复后不补发停用期间的事件。
 

@@ -119,7 +119,25 @@ func Describe(n Node, g Graph, c Catalog) (Descriptor, error) {
 	if m, def := modules.Lookup(n.Kind); def != nil {
 		p.Name, p.Icon, p.ModuleID, p.ConfigFields = def.Name, cmp.Or(def.Icon, m.Icon), m.ID, def.Config
 		p.Editor = def.Editor
-		if def.Execute != nil || def.Runtime != "" && def.Runtime != "read" {
+		switch {
+		case def.Runtime == "operation":
+			if err := p.event(c); err != nil {
+				return p.Descriptor, err
+			}
+		case def.Runtime == "event":
+			if err := p.snapshot(); err != nil {
+				return p.Descriptor, err
+			}
+		case len(def.Exits) > 0:
+			p.action()
+			for _, exit := range def.Exits {
+				if exit.ID == "fail" {
+					p.failure = exit.Name
+				} else {
+					p.exec("out", exit.ID, exit.Name)
+				}
+			}
+		case def.Execute != nil || def.Runtime != "" && def.Runtime != "read":
 			p.standardAction()
 		}
 		inputs, outputs := def.Inputs, def.Outputs
@@ -192,9 +210,7 @@ func (p *portBuilder) define(g Graph, c Catalog) error {
 		return p.call(c)
 	case "board", "task":
 		p.board()
-	case "document":
-		p.document()
-	case "project", "run", "file":
+	case "project", "run":
 		p.project()
 	case "ui", "debug":
 		return p.interaction()

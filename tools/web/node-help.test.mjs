@@ -6,8 +6,10 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 const { findNodes } = await import('../../web/node-search.js')
 const { nodeIndex, article } = await import('../../web/node-help.js')
 const { taskEvents, documentEvents } = await import('../../web/ui.js')
-const docs = Object.assign(JSON.parse(readFileSync(new URL('../../internal/modules/agents/help.json', import.meta.url), 'utf8')), ...['workflows', 'control', 'documents', 'transforms'].map(file =>
-  JSON.parse(readFileSync(new URL(`../../docs/design/node-help/${file}.json`, import.meta.url), 'utf8'))))
+const docs = Object.assign({}, ...[
+  ...['agents', 'command', 'document', 'filesystem', 'git'].map(name => `internal/modules/${name}/help.json`),
+  ...['workflows', 'control', 'calls', 'transforms'].map(name => `docs/design/node-help/${name}.json`),
+].map(path => JSON.parse(readFileSync(new URL('../../' + path, import.meta.url), 'utf8'))))
 
 function topic(kind, name, group, ports = []) {
   return { ...docs[kind], kind, name, group, category: 'action', ports }

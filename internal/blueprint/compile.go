@@ -129,10 +129,6 @@ func Compile(g Graph, c Catalog) (*Plan, []Diagnostic) {
 			if lo, hi := n.ChoiceLimits(); lo < 0 || hi < lo {
 				issue(n.ID, "items", "请检查最少和最多选择数量")
 			}
-		case "project.command":
-			if n.Str("commandId") == "" {
-				issue(n.ID, "", "请选择项目命令")
-			}
 		}
 		if n.Kind == "text.format" || def != nil && def.Runtime == "call" {
 			args := n.Fields("args")

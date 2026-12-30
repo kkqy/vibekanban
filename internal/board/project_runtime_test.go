@@ -1,14 +1,11 @@
 package board
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/modules/agents/service"
@@ -147,20 +144,5 @@ func TestRetryFailedBranchRejectsTimer(t *testing.T) {
 	awaitStep(t, b, id, "delay", "waiting")
 	if _, err := b.Retry(id, "branch"); !errors.Is(err, ErrConflict) {
 		t.Fatal("延时期间不应允许重试失败分支", err)
-	}
-}
-
-func TestProjectCommandTimeoutClosesChildOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("此用例依赖 Unix shell")
-	}
-	for _, script := range []string{"sleep 5 & echo started; wait", "sleep 5 & echo started"} {
-		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-		start := time.Now()
-		out, err := executeCommand(ctx, t.TempDir(), ProjectCommand{Program: "sh", Args: []string{"-c", script}})
-		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) || out["stdout"] != "started\n" || time.Since(start) > 3*time.Second {
-			t.Fatal("命令超时后子进程仍占用输出管道", script, out, err)
-		}
 	}
 }

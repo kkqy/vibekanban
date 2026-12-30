@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/kkqy/vibekanban/docs/design"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules/agents"
+	"github.com/kkqy/vibekanban/internal/modules/document"
 )
 
 func TestUpgradeKeepsOperationEvents(t *testing.T) {
@@ -25,6 +27,12 @@ func TestUpgradeKeepsOperationEvents(t *testing.T) {
 	INSERT INTO trigger_events(id,project_id,kind,source,operation_id,payload_json,created_at,root_id)
 		VALUES('e','p','operation','user','op','{"args":{}}',2,'e');
 	`))
+			if version >= 7 {
+				must(db.Exec(document.Module().Schema + `
+	INSERT INTO documents(id,project_id,version,position,created_at,updated_at) VALUES('d','p',1,0,1,2);
+	INSERT INTO document_versions(document_id,version,title,content,source,created_at) VALUES('d',1,'旧文档','已有正文','user',1);
+	`))
+			}
 			must(db.Exec(fmt.Sprintf("PRAGMA user_version=%d", version)))
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
@@ -32,6 +40,9 @@ func TestUpgradeKeepsOperationEvents(t *testing.T) {
 
 			b := must(Open(t.Context(), dir, make(controlledRunner)))
 			defer b.Close()
+			if version >= 7 && must(b.Document("p", "d")).Content != "已有正文" {
+				t.Fatal("升级时应沿用既有文档和版本")
+			}
 			var preserved bool
 			err := b.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM operations o JOIN trigger_events e ON e.operation_id=o.id
 		WHERE o.id='op' AND o.project_id='p' AND o.name='盘点' AND o.target='project' AND o.builtin_key='inventory'
@@ -92,14 +103,13 @@ func TestDocumentHistorySurvivesRunCleanup(t *testing.T) {
 	op, _ := operationGraph(t, b, pid, "记录结果", `{"format":1,"nodes":[{"id":"start","kind":"event.operation.project","config":{"operationId":"OPERATION"}}]}`)
 	runID := must(b.Trigger(op.ID, TriggerInput{})).RunIDs[0]
 	waitRun(t, b, runID, "completed")
-	var d DocumentDetail
+	w := modhost.Mutation{ProjectID: pid, RunID: runID, Kind: "document.create", Inputs: object{"title": "验收", "content": "通过"}, Outputs: object{}}
 	if err := b.update(func(tx *sql.Tx) error {
-		var err error
-		d, err = b.changeDocument(tx, pid, "", DocumentChange{Action: "create", Title: new("验收"), Content: new("通过")}, Origin{RunID: runID})
-		return err
+		return b.services[document.ID].Write(tx, &w)
 	}); err != nil {
 		t.Fatal(err)
 	}
+	d := w.Outputs["document"].(Document)
 	if !must(b.DocumentVersions(pid, d.ID))[0].RunAvailable {
 		t.Fatal("运行记录保留期间应能从版本列表跳转")
 	}

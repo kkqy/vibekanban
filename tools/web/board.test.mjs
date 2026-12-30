@@ -84,6 +84,7 @@ test('待处理页只展示当前项目的请求和关联任务', () => {
 
 test('任务未变时抽屉同步操作和蓝图改名，保留阅读位置', async () => {
   state.page = 'task'
+  state.modulePages = [{ moduleId: 'document', path: 'documents', scope: 'project' }]
   state.id = '28'
   state.catalog.operations = [{ id: 'check', name: '旧操作', target: 'task' }]
   const card = state.cards[1]
@@ -101,6 +102,9 @@ test('任务未变时抽屉同步操作和蓝图改名，保留阅读位置', as
   state.blueprints[0].name = '最新审批'
   await refresh()
   assert.match(drawer.innerHTML, /最新审批/)
+  state.modulePages = []
+  await refresh()
+  assert.doesNotMatch(drawer.innerHTML, /#documents|关联文档|link-document/)
   assert.equal(elements['#detail-body'].scrollTop, 125)
 })
 

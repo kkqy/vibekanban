@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modhost"
+	"github.com/kkqy/vibekanban/internal/modules/document"
 )
 
 func TestDocumentReadSnapshotAndEditConflict(t *testing.T) {
@@ -129,7 +131,7 @@ func TestInventoryUsesDocumentWithoutFileAndLinksBothTaskLists(t *testing.T) {
 		t.Fatal("盘点结果应分别创建未完成和已完成任务", tasks)
 	}
 	for _, task := range tasks {
-		refs := must(documentList(b.db, p.ID, "task.documents", object{"task": bp.Decode[object](task)})).([]any)
+		refs := must(b.services[document.ID].Read(t.Context(), modhost.Project{ID: p.ID}, bp.Node{Kind: "task.documents"}, object{"task": bp.Decode[object](task)})).([]any)
 		if len(refs) != 1 || refs[0].(object)["id"] != doc.ID || refs[0].(object)["content"] != nil {
 			t.Fatal("任务应能反查到来源文档的引用", task, refs)
 		}
@@ -175,9 +177,12 @@ func TestDocumentListDistinguishesRootFromAllFolders(t *testing.T) {
 	folder := must(b.ChangeDocumentFolder(pid, "", DocumentFolderChange{Action: "create", Name: "设计"}))
 	root := must(b.ChangeDocument(pid, "", DocumentChange{Action: "create", Title: new("根目录文档")}))
 	child := must(b.ChangeDocument(pid, "", DocumentChange{Action: "create", Title: new("子目录文档"), FolderID: folder.ID}))
-	all := must(documentList(b.db, pid, "document.list", nil)).([]any)
-	top := must(documentList(b.db, pid, "document.list", object{"folderId": ""})).([]any)
-	inside := must(documentList(b.db, pid, "document.list", object{"folderId": folder.ID})).([]any)
+	list := func(in object) []any {
+		return must(b.services[document.ID].Read(t.Context(), modhost.Project{ID: pid}, bp.Node{Kind: "document.list"}, in)).([]any)
+	}
+	all := list(nil)
+	top := list(object{"folderId": ""})
+	inside := list(object{"folderId": folder.ID})
 	if len(all) != 2 || len(top) != 1 || top[0].(object)["id"] != root.ID || len(inside) != 1 || inside[0].(object)["id"] != child.ID {
 		t.Fatal("省略目录应查全部，显式空目录只查根目录", all, top, inside)
 	}

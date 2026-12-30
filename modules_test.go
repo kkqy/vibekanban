@@ -82,3 +82,45 @@ func TestAgentModulePagesAndRoutes(t *testing.T) {
 		t.Fatal("重新启用后应保留原配置", profiles)
 	}
 }
+
+func TestModuleDocumentEventsAndFileActions(t *testing.T) {
+	c := newAPIClient(t)
+	p := c.project("文档同步")
+	doc := request[board.DocumentDetail](c, "POST", p+"documents", bp.Values{"title": "接口", "content": "初稿"}, 201)
+	h := c.addGraph(p, "写入编辑标记", true, []bp.Node{
+		{ID: "edit", Kind: "event.document.edited"},
+		{ID: "file", Kind: "file.write", Inputs: map[string]bp.Values{"path": {"default": "title.md"}, "text": {"default": "已编辑"}}},
+	}, link("edit", "file"))
+	toggle := func(id string, on bool) {
+		v := request[board.ModuleView](c, "PUT", "modules/"+id, bp.Values{"enabled": on}, 200)
+		if !slices.ContainsFunc(v.Blueprints, func(b board.ModuleBlueprint) bool { return b.ID == h.ID }) {
+			t.Fatalf("模块 %s 缺少引用它的蓝图", id)
+		}
+	}
+	url := p + "documents/" + doc.ID
+	edit := bp.Values{"action": "edit", "baseVersion": 1, "content": "修订稿"}
+	toggle("document", false)
+	if err := request[bp.Values](c, "PATCH", url, edit, 409); err["code"] != "module_disabled" {
+		t.Fatal(err)
+	}
+	request[any](c, "POST", p+"document-folders", bp.Values{"name": "归档"}, 409)
+	if v := request[board.DocumentDetail](c, "GET", url, nil, 200); v.Content != "初稿" {
+		t.Fatal("停用后应保留原版本", v)
+	}
+	toggle("filesystem", false)
+	toggle("document", true)
+	if v := request[board.DocumentDetail](c, "PATCH", url, edit, 200); v.Version != 2 {
+		t.Fatal(v)
+	}
+	if rev, err := c.board.Revision(h.ID, 1); err != nil || !strings.Contains(rev.Blueprint.Problem, "文件系统") {
+		t.Fatal("仍依赖停用的文件节点", err, rev.Blueprint.Problem)
+	}
+	toggle("filesystem", true)
+	edit["baseVersion"], edit["content"] = 2, "定稿"
+	request[board.DocumentDetail](c, "PATCH", url, edit, 200)
+	runs := request[struct{ Items []board.Run }](c, "GET", "runs?blueprintId="+h.ID, nil, 200)
+	if len(runs.Items) != 1 {
+		t.Fatal("恢复后应只响应新事件", runs.Items)
+	}
+	c.wait(runs.Items[0].ID, "completed")
+}

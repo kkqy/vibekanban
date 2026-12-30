@@ -224,12 +224,6 @@ func (b *Board) perform(w *work) {
 					}
 				}()
 			}
-		case "file.write", "file.append", "project.command":
-			external = true
-			out, call, d = b.projectAction(w)
-			if w.node.Kind == "project.command" && d == nil && out["code"] != 0 {
-				exit = "notPassed"
-			}
 		default:
 			if def == nil {
 				break
@@ -237,9 +231,9 @@ func (b *Board) perform(w *work) {
 			if def.Execute != nil {
 				external = true
 				out, d = b.executeModule(w, m, def)
-			} else if def.Runtime == "call" || def.Runtime == "tool" {
+			} else if def.Runtime == "call" || def.Runtime == "tool" || def.Runtime == "invoke" {
 				external = true
-				out, call, d = b.invokeModule(w, m.ID, def)
+				out, call, exit, d = b.invokeModule(w, m.ID, def)
 			}
 		}
 	}

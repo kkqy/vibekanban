@@ -1,25 +1,27 @@
-package board
+package service
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
 
-	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
-	"github.com/kkqy/vibekanban/internal/projectcmd"
+	"github.com/kkqy/vibekanban/internal/modhost"
 )
 
-func readFiles(ctx context.Context, base, kind string, in object) (any, error) {
-	root, err := os.OpenRoot(base)
+func Bindings() modhost.Service {
+	return modhost.Service{Read: readFiles, Invoke: invoke}
+}
+
+func readFiles(ctx context.Context, p modhost.Project, n bp.Node, in bp.Values) (any, error) {
+	kind := n.Kind
+	root, err := os.OpenRoot(p.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +97,23 @@ func readFiles(ctx context.Context, base, kind string, in object) (any, error) {
 	return files, err
 }
 
-func writeFile(base string, appendMode bool, in object) (object, error) {
+func invoke(_ context.Context, w *modhost.Action) (bp.Values, bp.Values, *bp.Diagnostic) {
+	in := w.Inputs.Values
+	record := bp.Values{"requested": bp.Values{"path": in["path"]}}
+	fail := func(err error) (bp.Values, bp.Values, *bp.Diagnostic) {
+		return bp.Values{}, record, &bp.Diagnostic{Code: "call_failed", NodeID: w.Node.ID, Message: err.Error()}
+	}
+	if err := w.Begin(record); err != nil {
+		return fail(err)
+	}
+	out, err := writeFile(w.Project.Path, w.Node.Kind == "file.append", in)
+	if err != nil {
+		return fail(err)
+	}
+	return out, record, nil
+}
+
+func writeFile(base string, appendMode bool, in bp.Values) (bp.Values, error) {
 	name := bp.Text(in["path"])
 	content, ok := in["text"].(string)
 	if !ok || name == "" {
@@ -127,24 +145,5 @@ func writeFile(base string, appendMode bool, in object) (object, error) {
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	return object{"path": name, "files": []string{name}, "bytes": count}, nil
-}
-
-func executeCommand(ctx context.Context, dir string, c ProjectCommand) (object, error) {
-	cmd := exec.CommandContext(ctx, c.Program, c.Args...)
-	cmd.Dir = dir
-	cmd.Env = agent.ChildEnv()
-	var out, stderr bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &stderr
-	err := projectcmd.Run(ctx, cmd)
-	result := object{"stdout": out.String(), "stderr": stderr.String(), "code": cmd.ProcessState.ExitCode()}
-	if ctx.Err() != nil {
-		return result, ctx.Err()
-	}
-	// 有正常退出码的非零结果交给「未通过」，启动错误和被信号终止才走「执行失败」。
-	if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-		return result, nil
-	}
-	return result, err
+	return bp.Values{"path": name, "files": []string{name}, "bytes": count}, nil
 }

@@ -168,7 +168,7 @@ func TestModuleServiceBindings(t *testing.T) {
 		service := b.services[m.ID]
 		for _, n := range m.Nodes {
 			switch n.Runtime {
-			case "":
+			case "", "event", "operation":
 				continue
 			case "read":
 				if service.Read != nil {
@@ -178,7 +178,7 @@ func TestModuleServiceBindings(t *testing.T) {
 				if service.Write != nil {
 					continue
 				}
-			case "call", "tool":
+			case "call", "tool", "invoke":
 				if service.Invoke != nil {
 					continue
 				}

@@ -37,7 +37,12 @@ func TestArtifactCommitAndHistoryCleanup(t *testing.T) {
 	b := must(Open(t.Context(), dir, make(controlledRunner, 1)))
 	defer b.Close()
 	p := sampleProject(t, b)
-	must(writeFile(p.Path, false, object{"path": "输出/结果.txt", "text": "原始内容"}))
+	if err := os.Mkdir(filepath.Join(p.Path, "输出"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.Path, "输出", "结果.txt"), []byte("原始内容"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	op, _ := operationGraph(t, b, p.ID, "发布文件", `{"format":1,"nodes":[
 		{"id":"start","kind":"event.operation.project","config":{"operationId":"OPERATION"}},
 		{"id":"publish","kind":"artifact.publish","inputs":{"path":{"default":"输出/结果.txt"}}}],

@@ -53,7 +53,7 @@ var migrations = [...]string{
   CREATE INDEX steps_wake ON steps(wake_at) WHERE phase='waiting' AND wake_at IS NOT NULL;`,
 	// v3 至 v5 的启动方案、供应商和会话表已移入 Agent 模块。
 	6:  design.AutomationSchema,
-	7:  design.DocumentSchema,
+	7:  design.DocumentTargetMigration,
 	8:  design.RuntimeIndexes,
 	9:  design.ArtifactSchema,
 	10: design.OperationSchema,

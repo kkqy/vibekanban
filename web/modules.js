@@ -1,9 +1,13 @@
-import { actionLink, badge, button, byID, changed, esc, input, modalForm, option, request, select, toast } from './ui.js'
+import { state as S, actionLink, badge, button, byID, changed, esc, input, modalForm, option, request, select, toast } from './ui.js'
 import { icon } from './icons.js'
 
 // 前端登记随程序打包的页面入口，服务端决定哪些页面可见。保留原有扩展页链接。
 const agent = () => import('./modules/agent.js')
-export const moduleViews = new Map([['agents', agent], ['suppliers', agent]])
+export const moduleViews = new Map([
+  ['agents', agent],
+  ['suppliers', agent],
+  ['documents', () => import('./modules/documents.js')],
+])
 export const moduleRoute = path => path === 'extensions' ? 'agents' : path
 
 // 模块设置与单个节点的配置共用字段定义。
@@ -23,6 +27,7 @@ export function renderModules(host, items) {
   host.innerHTML = `<p class="hint">模块设置适用于所有项目。模块不可用时，相关蓝图暂停接收新事件，已有执行继续运行。模块恢复可用后，已启用的蓝图会自动恢复接收事件。</p>
     ${items.map(m => {
       const attrs = `data-id="${esc(m.id)}"`
+      const pages = m.enabled && !m.problem ? m.pages?.filter(page => !page.scope || S.project) : []
       const status = !m.enabled ? badge('stopped', '已停用') : m.problem ? badge('failed', '不可用') : badge('done', '可用')
       return `<section class="panel stack">
         <div class="row spread wrap">
@@ -35,8 +40,9 @@ export function renderModules(host, items) {
         </div>
         <p>${esc(m.description)}</p>
         ${m.enabled && m.problem ? `<p class="notice">${esc(m.problem)}</p>` : ''}
-        ${m.enabled && !m.problem && m.pages?.length ? '<div class="actions wrap">' + m.pages.map(page =>
-          actionLink(page.path, page.name, page.icon, 'btn compact')
+        ${pages?.length ? '<div class="actions wrap">' + pages.map(page =>
+          page.scope === 'project-settings' ? button('project-edit', esc(page.name), page.icon, 'btn compact')
+            : actionLink(page.path, page.name, page.icon, 'btn compact')
         ).join('') + '</div>' : ''}
         <div class="row wrap"><b>节点</b>${esc(m.nodes.map(n => n.name).join('、'))}</div>
         ${m.types.length ? `<div class="row wrap"><b>只读类型</b>${esc(m.types.map(t => t.name).join('、'))}</div>` : ''}

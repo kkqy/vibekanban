@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kkqy/vibekanban/internal/projectcmd"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -75,7 +76,7 @@ func (s Server) connect(ctx context.Context, dir string) (*mcp.ClientSession, er
 		if s.Dir != "" {
 			cmd.Dir = s.Dir
 		}
-		cmd.Env = ChildEnv()
+		cmd.Env = projectcmd.ChildEnv()
 		for name, value := range s.Env {
 			cmd.Env = append(cmd.Env, name+"="+value)
 		}

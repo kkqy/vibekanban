@@ -1,5 +1,6 @@
 import {
   state as S,
+  moduleEnabled,
   byID,
   option,
   input,
@@ -15,7 +16,7 @@ import {
   uid,
 } from './ui.js'
 import { effortLabel, modelFields, modelOptions, readModelFields, routeLabel } from './model-options.js'
-import { documentOptions, folderOptions } from './document-options.js'
+import { documentOptions, folderOptions } from './modules/document-options.js'
 
 const baseTypes = { text: '文本', bool: '逻辑', int: '整数', decimal: '小数', task: '任务', document: '文档', agent: '代理', session: '会话', artifact: '产物' }
 export const builtinShapes = ['task', 'document', 'agent', 'artifact']
@@ -410,8 +411,10 @@ export function valueEditor(type, initial, label, opts = {}) {
     const choices = opts.choices || S
     const id = type === 'document' ? initial?.id : initial
     const missing = id && !byID(choices.documents, id)
+    const placeholder = choices.documents.length ? '请选择文档'
+      : moduleEnabled('document') ? '暂无文档，请先在项目文档中新建' : '暂无文档，请先启用文档模块'
     el.innerHTML = select(name, label,
-      option('', choices.documents.length ? '请选择文档' : '暂无文档，请先在项目文档中新建', id) + documentOptions(id, choices),
+      option('', placeholder, id) + documentOptions(id, choices),
       'required', missing ? '原文档不可用，请重新选择。' : '')
     el.read = () => {
       const doc = byID(choices.documents, selector().value)

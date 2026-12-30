@@ -2,6 +2,7 @@ package board
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +11,10 @@ import (
 	"testing"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules"
+	"github.com/kkqy/vibekanban/internal/modules/command"
+	files "github.com/kkqy/vibekanban/internal/modules/filesystem/service"
 	nm "github.com/kkqy/vibekanban/internal/nodemodule"
 )
 
@@ -27,19 +31,34 @@ func TestProjectFilesAndGitQueries(t *testing.T) {
 		}
 	}
 	run("init", "-b", "main")
+	fs := files.Bindings()
+	write := func(kind string, in object) {
+		t.Helper()
+		var request object
+		out, _, d := fs.Invoke(ctx, &modhost.Action{
+			Project: modhost.Project{Path: dir}, Node: bp.Node{Kind: kind}, Inputs: bp.Evaluation{Values: in},
+			Begin: func(record object) error {
+				request = record["requested"].(object)
+				return nil
+			},
+		})
+		if d != nil || request["path"] != in["path"] || out["bytes"] != len(in["text"].(string)) {
+			t.Fatal(kind, request, out, d)
+		}
+	}
 	file := "说明/开发 记录.txt"
 	in := object{"path": file, "text": "第 1 行\n"}
-	must(writeFile(dir, false, in))
+	write("file.write", in)
 	run("add", file)
 	run("-c", "user.name=blueprint", "-c", "user.email=test@example.invalid", "commit", "-m", "第一版")
 	in["text"] = "Agent 第二行\n"
-	must(writeFile(dir, true, in))
+	write("file.append", in)
 	run("add", file)
 	in["text"] = "第三行\n"
-	must(writeFile(dir, true, in))
-	must(writeFile(dir, false, object{"path": "根目录.md", "text": "不匹配"}))
+	write("file.append", in)
+	write("file.write", object{"path": "根目录.md", "text": "不匹配"})
 	read := func(kind string, args object) any {
-		return must(readFiles(ctx, dir, kind, args))
+		return must(fs.Read(ctx, modhost.Project{Path: dir}, bp.Node{Kind: kind}, args))
 	}
 	if read("file.read", in) != "第 1 行\nAgent 第二行\n第三行\n" || read("file.exists", object{"path": "不存在"}) != false {
 		t.Fatal("写入、追加或文件判断有误")
@@ -105,7 +124,7 @@ func TestProjectCommandSeparatesExitAndInvocationErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	commands := []ProjectCommand{
-		{ID: "version", Name: "版本", Program: os.Args[0], Args: []string{"-test.run=^$"}, Directory: "服务"},
+		{ID: "version", Name: "版本", Program: os.Args[0], Args: []string{"-test.run=^$"}, Directory: "服务", Timeout: 30},
 		{ID: "invalid", Name: "参数错误", Program: os.Args[0], Args: []string{"-no-such-option"}},
 		{ID: "missing", Name: "程序不存在", Program: "./vibekanban-missing-command"},
 	}
@@ -127,11 +146,41 @@ func TestProjectCommandSeparatesExitAndInvocationErrors(t *testing.T) {
 	if err := b.db.QueryRow("SELECT outputs_json FROM steps WHERE run_id=? AND node_id='show'", id).Scan(&output); err != nil || !strings.Contains(output, "no-such-option") {
 		t.Fatal(output, err)
 	}
+	var directory, commandID string
+	var timeout int
+	if err := b.db.QueryRow(`SELECT call_json->>'$.requested.directory',call_json->>'$.requested.command.id',call_json->>'$.requested.timeout'
+		FROM steps WHERE run_id=? AND node_id='ok'`, id).Scan(&directory, &commandID, &timeout); err != nil || directory != filepath.Join(p.Path, "服务") || commandID != "version" || timeout != 30 {
+		t.Fatal("调用记录不完整", directory, commandID, timeout, err)
+	}
 	// 通过接口替换命令列表时，新命令省略的字段不能继承同一位置的旧值。
 	updated := must(b.SaveProject(p.ID, object{"commands": []object{{"name": "编译", "program": "go"}}}))
 	cmd := updated.Commands[0]
 	if cmd.ID == "" || cmd.ID == "version" || cmd.Directory != "" || len(cmd.Args) != 0 {
 		t.Fatalf("新命令仍带有旧配置 %v", cmd)
+	}
+}
+
+func TestDisabledCommandModuleKeepsProjectSettingsAndBackups(t *testing.T) {
+	b, _ := openBoard(t, 1)
+	p := sampleProject(t, b)
+	commands := []ProjectCommand{{ID: "check", Name: "测试", Program: "go", Args: []string{"test", "./..."}}}
+	must(b.SaveProject(p.ID, object{"commands": commands}))
+	must(b.SaveModule(command.ID, false, nil))
+	if _, err := b.SaveProject(p.ID, object{"commands": []ProjectCommand{{Name: "替换", Program: "npm"}}}); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatal("停用后仍可修改项目命令", err)
+	}
+	updated := must(b.SaveProject(p.ID, object{"description": "更新说明", "commands": []ProjectCommand{}}))
+	if updated.Description != "更新说明" || !reflect.DeepEqual(updated.Commands, commands) {
+		t.Fatal("保存项目设置时丢失命令或说明", updated)
+	}
+	if _, err := b.CreateVerification(p.ID, VerificationTemplate{Name: "测试验收", CommandID: "check"}); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatal("停用后仍可创建验收模板", err)
+	}
+	backup := must(b.ExportProject(p.ID))
+	restored := must(b.RestoreProject(t.Context(), RestoreInput{Backup: backup}))
+	must(b.SaveModule(command.ID, true, nil))
+	if got := must(b.Project(restored.ID)); !reflect.DeepEqual(got.Commands, commands) {
+		t.Fatal("停用期间备份恢复丢失项目命令", got)
 	}
 }
 

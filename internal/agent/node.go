@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/kkqy/vibekanban/internal/projectcmd"
 )
 
 const nodeDist = "https://nodejs.org/dist/"
@@ -53,12 +55,12 @@ func (in Installer) runtime(ctx context.Context, log func(string)) (nodeRuntime,
 	}
 	if n.node != "" && n.npm != "" {
 		probe := exec.CommandContext(ctx, n.node, "--version")
-		probe.Env = ChildEnv()
+		probe.Env = projectcmd.ChildEnv()
 		v, err := probe.Output()
 		major, _, _ := strings.Cut(strings.TrimPrefix(string(v), "v"), ".")
 		if num, _ := strconv.Atoi(major); err == nil && num >= 20 {
 			npm := n.npmCommand(ctx, "--version")
-			npm.Env = ChildEnv()
+			npm.Env = projectcmd.ChildEnv()
 			if ver, err := npm.Output(); err == nil {
 				log("使用 Node.js " + strings.TrimSpace(string(v)) + " 和 npm " + strings.TrimSpace(string(ver)))
 				return n, nil
@@ -158,7 +160,7 @@ func installNode(ctx context.Context, base, dest string, log func(string)) error
 	}
 	n := privateNode(dir)
 	probe := n.npmCommand(ctx, "--version")
-	probe.Env = ChildEnv()
+	probe.Env = projectcmd.ChildEnv()
 	if err := probe.Run(); err != nil {
 		return fmt.Errorf("独立运行环境无法启动：%w", err)
 	}

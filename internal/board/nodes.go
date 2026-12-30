@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules"
 )
 
@@ -128,13 +129,9 @@ func (b *Board) resolve(w *work) (bp.Evaluation, *bp.Diagnostic) {
 			case "board.list":
 				list, err := cards(b.db, p.ID, in["includeArchived"] == true)
 				return bp.Decode[[]any](list), err
-			case "document.list", "document.search", "task.documents":
-				return documentList(b.db, p.ID, n.Kind, in)
-			case "file.read", "file.exists", "file.list", "file.search.name", "file.search.content":
-				return readFiles(w.ctx, p.Path, n.Kind, in)
 			}
 			if owner, def := modules.Lookup(n.Kind); def != nil && def.Runtime == "read" {
-				return b.services[owner.ID].Read(p.ID, p.DefaultProfileID, n, in)
+				return b.services[owner.ID].Read(w.ctx, p, n, in)
 			}
 			return nil, fmt.Errorf("不支持的读取节点 %s", n.Kind)
 		},
@@ -169,14 +166,6 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		}
 		if n.Kind != "call.progress" {
 			exit = ""
-		}
-	case "document.read", "document.create", "document.edit", "document.append", "document.move", "document.delete", "task.document.link", "task.document.unlink":
-		err := b.documentAction(tx, r.ProjectID, n.Kind, in, out, origin)
-		if errors.Is(err, ErrDocumentConflict) {
-			return r.advance(tx, p, s, out, "conflict", &bp.Diagnostic{Code: "document_conflict", Message: err.Error()})
-		}
-		if err != nil {
-			return err
 		}
 	case "task.note":
 		t, _ := in["task"].(object)
@@ -410,9 +399,11 @@ func (b *Board) local(tx *sql.Tx, r *Run, w *work) error {
 		if def == nil || def.Runtime != "write" {
 			return fmt.Errorf("无法执行 %s", n.Kind)
 		}
-		if err := b.services[owner.ID].Write(tx, r.ProjectID, r.ID, n.Kind, in, out); err != nil {
+		change := modhost.Mutation{ProjectID: r.ProjectID, RunID: r.ID, StepID: s.ID, Kind: n.Kind, Inputs: in, Outputs: out, Exit: exit}
+		if err := b.services[owner.ID].Write(tx, &change); err != nil {
 			return err
 		}
+		return r.advance(tx, p, s, out, change.Exit, change.Diagnostic)
 	}
 	return r.advance(tx, p, s, out, exit, nil)
 }

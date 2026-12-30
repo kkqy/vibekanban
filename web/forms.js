@@ -1,5 +1,5 @@
 import { projectSetup } from './project-setup.js'
-import { icon } from './icons.js'
+import { projectCommands } from './modules/command.js'
 import {
   state,
   $,
@@ -8,7 +8,6 @@ import {
   showModal,
   modalForm,
   button,
-  uid,
   moduleEnabled,
   toast,
   request,
@@ -25,68 +24,7 @@ import {
   actionLink,
 } from './ui.js'
 import { profileOptions, parameterForm, summary, includesType } from './fields.js'
-import { documentChoices } from './document-options.js'
-
-function commandEditor(host, commands) {
-  const presets = {
-    Go: ['test\n./...', 'build\n./...', 'fmt\n./...', 'vet\n./...'],
-    npm: ['test', 'run\nbuild', 'run\nformat', 'run\nlint'],
-  }
-  const purposes = ['测试', '构建', '格式化', '静态检查']
-  host.innerHTML =
-    '<div class="row spread"><b>项目命令</b>' +
-    button('add-command', '添加命令', 'plus', 'text-btn') +
-    '</div>' +
-    '<small>蓝图可按名称选用。程序在后端运行，参数每行一项，原样传入。</small><div class="command-list stack"></div>'
-  const list = host.querySelector('.command-list')
-  function append(cmd) {
-    const row = document.createElement('details')
-    row.className = 'addon'
-    row.open = !cmd
-    row.dataset.id = cmd?.id || uid()
-    row.innerHTML = `<summary>${icon('terminal', 16)}<span>${esc(cmd?.name || '新命令')}</span>${icon('down', 14)}</summary>
-      <div class="stack command-fields">
-        ${select('tool', '工具', ['自定义', ...Object.keys(presets)].map(name => option(name, name)).join(''))}
-        ${select('purpose', '预设用途', purposes.map((name, i) => option(i, name)).join(''))}
-        ${input('cmdName', '命令名称', cmd?.name, 'required placeholder="如，单元测试"')}
-        <div class="two-col">${input('program', '可执行程序', cmd?.program, 'required placeholder="如，go" spellcheck="false"')}${input('directory', '工作目录', cmd?.directory, 'placeholder="项目根目录" spellcheck="false"')}</div>
-        ${area('args', '参数', (cmd?.args || []).join('\n'), 'rows="3" placeholder="每行填写一个参数" spellcheck="false"')}
-        <div class="two-col">${input('timeout', '超时秒数', cmd?.timeout || '', 'type="number" min="0" step="1" placeholder="跟随全局时限"')}
-        <div class="row">${button('remove-command', '移除命令', 'trash', 'text-btn danger-text')}</div></div>
-      </div>`
-    const get = (name) => row.querySelector('[name=' + name + ']')
-    const title = get('cmdName')
-    title.oninput = () => {
-      row.querySelector('summary span').textContent = title.value.trim() || '新命令'
-    }
-    const tool = get('tool')
-    const purpose = get('purpose')
-    purpose.closest('.field').hidden = true
-    tool.onchange = purpose.onchange = () => {
-      const args = presets[tool.value]
-      purpose.closest('.field').hidden = !args
-      if (!args) return
-      title.value = tool.value + ' ' + purposes[purpose.value]
-      title.oninput()
-      get('program').value = tool.value === 'Go' ? 'go' : 'npm'
-      get('args').value = args[purpose.value]
-    }
-    row.querySelector('[data-do=remove-command]').onclick = () => row.remove()
-    row.read = () => ({
-      id: row.dataset.id,
-      name: title.value.trim(),
-      program: get('program').value.trim(),
-      args: get('args').value ? get('args').value.split('\n') : [],
-      directory: get('directory').value.trim(),
-      timeout: Number(get('timeout').value),
-    })
-    list.append(row)
-    if (!cmd) title.focus()
-  }
-  commands.forEach(append)
-  host.querySelector('[data-do=add-command]').onclick = () => append()
-  return () => [...list.children].map((row) => row.read())
-}
+import { documentChoices } from './modules/document-options.js'
 
 export function projectEditor(project) {
   const editing = !!project
@@ -115,7 +53,8 @@ export function projectEditor(project) {
       (hint ? '<p class="hint">' + hint + '</p>' : '') + '</fieldset>',
     editing ? '保存设置' : '创建项目',
     async (data) => {
-      const body = { description: data.get('description'), commands: commands() }
+      const body = { description: data.get('description') }
+      if (commands && moduleEnabled('command')) body.commands = commands()
       if (agents && moduleEnabled('agent')) {
         body.concurrency = Number(data.get('concurrency') || data.get('limit'))
         if (editing || data.get('defaultProfileId')) body.defaultProfileId = data.get('defaultProfileId') || null
@@ -141,7 +80,7 @@ export function projectEditor(project) {
   const save = projectSetup(form, project)
   const host = form.querySelector('.project-commands')
   if (editing) form.querySelector('.form-error').before(host)
-  const commands = commandEditor(host, project?.commands || [])
+  const commands = projectCommands(host, project?.commands || [])
 }
 
 export function taskEditor(task, status = 'todo') {

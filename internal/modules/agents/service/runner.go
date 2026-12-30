@@ -20,20 +20,20 @@ import (
 	"github.com/kkqy/vibekanban/internal/projectcmd"
 )
 
-func (b *Agents) Read(projectID, defaultProfileID string, n bp.Node, in object) (any, error) {
+func (b *Agents) Read(_ context.Context, p modhost.Project, n bp.Node, in object) (any, error) {
 	switch n.Kind {
 	case "agent.default", "agent.profile":
-		id := defaultProfileID
+		id := p.DefaultProfileID
 		if n.Kind == "agent.profile" {
 			id = n.Str("profileId")
 		}
 		v, err := LoadProfile(b.DB, id)
 		return v.Value, err
 	case "session.agent":
-		s, err := ReadSession(b.DB, projectID, in["session"])
+		s, err := ReadSession(b.DB, p.ID, in["session"])
 		return s.Value, err
 	case "task.session.get":
-		return TaskSession(b.DB, projectID, in)
+		return TaskSession(b.DB, p.ID, in)
 	}
 	return nil, fmt.Errorf("不支持的代理读取节点 %s", n.Kind)
 }
@@ -60,7 +60,7 @@ func (b *Agents) newSession(w *modhost.Action, requested object) (Session, error
 	if id == "" {
 		return s, errors.New("请为调用选择代理")
 	}
-	dir, err := projectcmd.WorkingDir(w.ProjectDir, bp.Text(in["directory"]))
+	dir, err := projectcmd.WorkingDir(w.Project.Path, bp.Text(in["directory"]))
 	if err != nil {
 		return s, err
 	}
@@ -75,7 +75,7 @@ func (b *Agents) newSession(w *modhost.Action, requested object) (Session, error
 		def, _ := n.Inputs["agent"]["default"].(object)
 		profileID := ""
 		if n.Inputs["agent"] == nil || def["resolve"] == "projectAgent" {
-			source, profileID = "project", w.DefaultProfileID
+			source, profileID = "project", w.Project.DefaultProfileID
 		}
 		if def["resolve"] == "profile" {
 			source, profileID = "profile", bp.Text(def["profileId"])
@@ -163,14 +163,14 @@ func (b *Agents) prepareAgent(w *modhost.Action, requested object, outputs []bp.
 	var s Session
 	var err error
 	if pin := w.Definition.SessionInput; pin != "" {
-		s, err = ReadSession(b.DB, w.ProjectID, w.Inputs.Values[pin])
+		s, err = ReadSession(b.DB, w.Project.ID, w.Inputs.Values[pin])
 		if err == nil {
 			// 兼容升级前已经改过项目目录的会话，并重新检查首轮选择的子目录。
-			rel, relErr := filepath.Rel(w.ProjectDir, s.Dir)
+			rel, relErr := filepath.Rel(w.Project.Path, s.Dir)
 			if relErr != nil || !filepath.IsLocal(rel) {
 				return agent.Request{}, errors.New("会话工作目录已不在当前项目内，请重新调用 Agent")
 			}
-			s.Dir, err = projectcmd.WorkingDir(w.ProjectDir, rel)
+			s.Dir, err = projectcmd.WorkingDir(w.Project.Path, rel)
 		}
 		requested["source"], requested["session"] = "session", w.Inputs.Values[pin]
 		requested["agent"] = s.Value
@@ -314,7 +314,7 @@ func (b *Agents) Invoke(ctx context.Context, w *modhost.Action) (object, object,
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if w.Definition.Runtime == "tool" {
-		raw, structured, err := server.Call(ctx, w.ProjectDir, n.Str("tool"), args)
+		raw, structured, err := server.Call(ctx, w.Project.Path, n.Str("tool"), args)
 		out := object{"raw": bp.Render(raw)}
 		if err != nil {
 			return out, record, &bp.Diagnostic{Code: "tool_failed", NodeID: n.ID, Message: err.Error()}
@@ -374,7 +374,7 @@ func (b *Agents) Invoke(ctx context.Context, w *modhost.Action) (object, object,
 		out, summary, d := Reply(w.Plan.Catalog, n.ID, outputs, result.Text)
 		if result.SessionID != "" {
 			session.NativeID = result.SessionID
-			w.Commit = func(tx *sql.Tx) error { return session.Save(tx, w.ProjectID, time.Now().UnixMilli()) }
+			w.Commit = func(tx *sql.Tx) error { return session.Save(tx, w.Project.ID, time.Now().UnixMilli()) }
 			out["session"] = object{"id": session.ID}
 		}
 		switch {

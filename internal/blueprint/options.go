@@ -1,6 +1,10 @@
 package blueprint
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/kkqy/vibekanban/internal/modules"
+)
 
 // ConfigOption 只描述固定选项。引脚、目录和节点配置决定的动态选项由编辑器生成。
 type ConfigOption struct {
@@ -65,6 +69,13 @@ var nodeOptions = func() map[string]ConfigSchema {
 			}
 		}
 		options[kind] = filters
+	}
+	for _, m := range modules.All() {
+		for _, n := range m.Nodes {
+			if n.Runtime == "event" {
+				options[n.Kind] = ConfigSchema{"source": source}
+			}
+		}
 	}
 	return options
 }()

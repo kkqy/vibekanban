@@ -11,6 +11,7 @@ import (
 
 	"github.com/kkqy/vibekanban/docs/design"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	docs "github.com/kkqy/vibekanban/internal/modules/document/service"
 )
 
 const opSQL = "SELECT id,name,target,pinned,coalesce(builtin_key,''),params_json,outputs_json FROM operations"
@@ -215,7 +216,7 @@ func (b *Board) SaveOperation(pid, id string, op bp.Operation, reset bool) (bp.O
 		}
 		for _, f := range op.Params {
 			if v, ok := f.Rule["default"]; ok && c.HasDocument(f.Type) {
-				doc, err := resolveDocumentValue(tx, pid, c, f.Type, v, nil)
+				doc, err := docs.ResolveDocumentValue(tx, pid, c, f.Type, v, nil)
 				if err != nil {
 					return fmt.Errorf("%s %w", f.Name, err)
 				}
@@ -351,7 +352,7 @@ func (b *Board) CopyOperation(id, target string, defaults map[string]int64, docu
 				f.Rule["default"] = object{"resolve": "task", "taskId": t.ID}
 			}
 			if v, ok := f.Rule["default"]; ok && c.HasDocument(f.Type) {
-				doc, err := resolveDocumentValue(tx, target, c, f.Type, v, documentDefaults)
+				doc, err := docs.ResolveDocumentValue(tx, target, c, f.Type, v, documentDefaults)
 				if err != nil {
 					return fmt.Errorf("请为 %s 选择目标项目的文档", f.Name)
 				}

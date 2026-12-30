@@ -8,7 +8,7 @@
 
 手册默认显示示例引脚。编辑蓝图、查看历史版本或回放执行时，选中节点并点击「节点说明」，即可查看当前配置生成的引脚，包括自定义操作参数、展开属性和具名输出。组合节点只展示对外可见的引脚。全屏时也能从「画布说明」打开手册。
 
-手册的结构化说明按[项目与任务](node-help/workflows.json)、[Agent 模块](../../internal/modules/agents/help.json)、[操作调用](node-help/calls.json)、[文档管理](node-help/documents.json)、[流程与交互](node-help/control.json)、[数据处理](node-help/transforms.json)和[Git 模块](../../internal/modules/git/help.json)维护。节点名称、分类、引脚及排列顺序与节点库共用。完整文档可通过 [`GET /api/v1/nodes/help`](openapi.yaml) 读取。
+手册的结构化说明按[项目与任务](node-help/workflows.json)、[Agent 模块](../../internal/modules/agents/help.json)、[操作调用](node-help/calls.json)、[文档管理](../../internal/modules/document/help.json)、[文件系统](../../internal/modules/filesystem/help.json)、[项目命令](../../internal/modules/command/help.json)、[流程与交互](node-help/control.json)、[数据处理](node-help/transforms.json)和[Git 模块](../../internal/modules/git/help.json)维护。节点名称、分类、引脚及排列顺序与节点库共用。完整文档可通过 [`GET /api/v1/nodes/help`](openapi.yaml) 读取。
 
 ## 添加与连接节点
 

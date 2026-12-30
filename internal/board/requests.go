@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	docs "github.com/kkqy/vibekanban/internal/modules/document/service"
 )
 
 type Answer struct {
@@ -172,7 +173,7 @@ func (b *Board) Answer(id string, answer Answer) (object, error) {
 				if err != nil {
 					return err
 				}
-				if err := bindDocumentParams(tx, pr.ID, p.Catalog, fields, output); err != nil {
+				if err := docs.BindDocumentParams(tx, pr.ID, p.Catalog, fields, output); err != nil {
 					return err
 				}
 				decision["values"] = output

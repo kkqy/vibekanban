@@ -7,7 +7,9 @@ import (
 
 	"github.com/kkqy/vibekanban/docs/design"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modules/agents"
 	"github.com/kkqy/vibekanban/internal/modules/agents/service"
+	"github.com/kkqy/vibekanban/internal/modules/command"
 )
 
 type VerificationTemplate struct {
@@ -19,6 +21,12 @@ type VerificationTemplate struct {
 
 // 模板生成后就是普通蓝图，测试命令、审查代理和修复次数都可以在画布上调整。
 func (b *Board) CreateVerification(pid string, v VerificationTemplate) (Blueprint, error) {
+	if err := b.requireModule(command.ID); err != nil {
+		return Blueprint{}, err
+	}
+	if err := b.requireModule(agents.ID); err != nil {
+		return Blueprint{}, err
+	}
 	p, err := b.Project(pid)
 	if err != nil {
 		return Blueprint{}, err
