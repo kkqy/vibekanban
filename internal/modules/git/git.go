@@ -1,4 +1,4 @@
-// Package git 提供项目仓库的只读查询节点。
+// Package git 提供项目仓库查询和任务工作区节点。
 package git
 
 import (
@@ -18,13 +18,16 @@ import (
 //go:embed help.json
 var help []byte
 
+//go:embed schema.sql
+var schema string
+
 func Module() nm.Module {
 	path := nm.Field{ID: "path", Name: "文件路径", Type: "text"}
 	from := nm.Field{ID: "from", Name: "基准版本", Type: "text"}
 	patch := nm.Field{ID: "diff", Name: "差异", Type: "text"}
 	return nm.Module{
-		ID: "git", Name: "Git", Icon: "git", Version: "1.0.0",
-		Description: "查看项目的 Git 状态、文件差异和提交记录。",
+		Schema: schema, ID: "git", Name: "Git", Icon: "git", Version: "1.0.0",
+		Description: "查看 Git 状态、差异和提交记录，按任务创建独立工作区并验收合并。",
 		Help:        help,
 		Settings: []nm.Option{{
 			Key: "program", Name: "Git 程序路径", Description: "留空时使用系统中的 git。也可填写服务器上的 Git 可执行文件完整路径。",
@@ -47,6 +50,11 @@ func Module() nm.Module {
 			},
 		}},
 		Nodes: []nm.Node{
+			{Kind: "git.workspace", Name: "打开任务工作区", Icon: "git", Runtime: "workspace", Inputs: []nm.Field{{ID: "task", Name: "目标任务", Type: "task", Required: true}, {ID: "from", Name: "起始版本", Type: "text", Advanced: true}}, Outputs: []nm.Field{{ID: "directory", Name: "工作区目录", Type: "text"}, {ID: "branch", Name: "任务分支", Type: "text"}, {ID: "base", Name: "起始提交", Type: "text"}}},
+			{Kind: "git.changes", Name: "获取任务改动", Icon: "git", Runtime: "workspace", Outputs: []nm.Field{patch, {ID: "files", Name: "文件列表", Type: "text[]"}}},
+			{Kind: "git.review", Name: "请求人工验收", Icon: "git", Runtime: "workspace", Inputs: []nm.Field{{ID: "report", Name: "审查意见", Type: "text"}, {ID: "tests", Name: "测试结果", Type: "text"}}, Outputs: []nm.Field{{ID: "feedback", Name: "修改意见", Type: "text"}, {ID: "commit", Name: "验收提交", Type: "text"}}, Exits: []nm.Exit{{ID: "next", Name: "接受"}, {ID: "revise", Name: "要求修改"}, {ID: "fail", Name: "失败"}}},
+			{Kind: "git.merge", Name: "合并任务工作区", Icon: "git", Runtime: "workspace", Inputs: []nm.Field{{ID: "commit", Name: "验收提交", Type: "text", Required: true}}, Outputs: []nm.Field{{ID: "merged", Name: "合并提交", Type: "text"}}},
+			{Kind: "git.cleanup", Name: "移除已合并工作区", Icon: "git", Runtime: "workspace"},
 			{
 				Kind: "git.status", Name: "获取 Git 状态", Icon: "git", Execute: status,
 				Outputs: []nm.Field{

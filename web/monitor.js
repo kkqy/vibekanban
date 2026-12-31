@@ -21,7 +21,7 @@ function stepTime(step) {
 
 function stepRow(step) {
   const task = step.taskId ? ' / 任务 #' + step.taskId + ' ' + (step.taskTitle || '') : ''
-  return `<a class="history-row" href="#run/${esc(step.runId)}/${step.stepId}">
+  return `<a class="history-row" href="#${['agent.call','session.continue'].includes(step.kind) ? 'agent-calls/' + step.stepId : 'run/' + esc(step.runId) + '/' + step.stepId}">
     ${badge(step.state, states[step.state])}
     <span>
       <b>${esc(step.label)} <small>#${step.stepId}</small></b>
@@ -77,7 +77,8 @@ export function monitorContent(query, { counts, steps, usage, total, offset, lim
         <dt>执行步骤</dt><dd>#${step.stepId}</dd>
         ${step.taskId ? `<dt>关联任务</dt><dd>#${step.taskId} ${esc(step.taskTitle)}</dd>` : ''}</dl>
         ${step.reason ? `<p class="monitor-reason">${esc(step.reason)}</p>` : ''}
-        <div>${actionLink('run/' + step.runId + '/' + step.stepId, '打开执行步骤', 'network', 'btn primary')}</div>
+        <div class="row wrap">${['agent.call', 'session.continue'].includes(step.kind) ? actionLink('agent-calls/' + step.stepId, '查看 Agent 调用', 'robot', 'btn primary') : ''}
+          ${actionLink('run/' + step.runId + '/' + step.stepId, '打开执行步骤', 'network', 'btn')}</div>
         </div>${clients}</div>`)
     return header + `<section class="stack">${heading}${queue}${page}</section>`
   }

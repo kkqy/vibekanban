@@ -25,6 +25,9 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	env := nodeEnv(projectcmd.ChildEnv(), req.Node)
 	command := cmp.Or(req.Launch.Executable, req.Agent)
 	config := req.Launch.Config
+	if req.Interactive && config != "" {
+		return Result{}, errors.New("Codex 实时交互不支持 --profile，请选择不带原生配置名称的启动方案，或关闭实时交互")
+	}
 	s := req.Supplier
 	options := s.EffectiveModelOptions(req.Agent)
 	key := ""
@@ -45,6 +48,29 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		model = s.Models[0]
 	}
 	errLog := &diagnostics{log: req.Log}
+	// 仅在展示和返回文本时遮蔽密钥，避免改动协议字段和原生会话标识。
+	secrets := []string{key, req.Keys.Lookup(ClientKey(req.Agent))}
+	secrets = slices.AppendSeq(secrets, maps.Values(req.Keys))
+	for _, ext := range req.Extensions {
+		if ext.Kind == "skill" {
+			continue
+		}
+		values := append([]string{ext.Server.Command, ext.Server.Dir, ext.Server.URL}, ext.Server.Args...)
+		values = slices.AppendSeq(values, maps.Values(ext.Server.Env))
+		values = slices.AppendSeq(values, maps.Values(ext.Server.Headers))
+		for _, value := range values {
+			for _, m := range variable.FindAllStringSubmatch(value, -1) {
+				secrets = append(secrets, req.Keys.Lookup(m[1]+m[3]))
+			}
+		}
+	}
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	var masks []string
+	for _, secret := range secrets {
+		if secret != "" {
+			masks = append(masks, secret, "***")
+		}
+	}
 	if s.ClientProtocol != "" {
 		local, err := startRelay(ctx, s, model, key)
 		if err != nil {
@@ -54,14 +80,29 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 		// 仅替换本次启动参数。供应商密钥可能来自宿主环境，不能随环境传给客户端。
 		env = withoutVars(env, s.KeyEnv)
 		s.BaseURL, s.Auth, key = local.baseURL, "api-key", local.token
-		errLog.redact = strings.NewReplacer(strings.TrimSuffix(local.baseURL, "/v1"), "本机转接", local.token, "***")
+		masks = append(masks, strings.TrimSuffix(local.baseURL, "/v1"), "本机转接", local.token, "***")
+	}
+	if len(masks) > 0 {
+		errLog.redact = strings.NewReplacer(masks...)
+		if emit := req.Event; emit != nil {
+			req.Event = func(kind string, data map[string]any) {
+				for _, field := range []string{"text", "target", "reason"} {
+					if value, ok := data[field].(string); ok {
+						data[field] = errLog.redact.Replace(value)
+					}
+				}
+				emit(kind, data)
+			}
+		}
 	}
 	var openCodeV2 bool
 	var settings map[string]any
 	switch req.Agent {
 	case "codex":
 		args = []string{"exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--color", "never", "--json"}
-		if config != "" {
+		if req.Interactive {
+			args = []string{"app-server", "-c", "features.default_mode_request_user_input=true"}
+		} else if config != "" {
 			args = append(args, "--profile", config)
 		}
 		if s.ID != "" {
@@ -178,11 +219,11 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	default:
 		return Result{}, fmt.Errorf("未知代理 %q", req.Agent)
 	}
-	if model != "" {
+	if model != "" && !req.Interactive {
 		args = append(args, "--model", model)
 	}
 	if req.Agent == "codex" {
-		if len(req.OutputSchema) != 0 {
+		if len(req.OutputSchema) != 0 && !req.Interactive {
 			path, err := r.tempJSON("output-schema-*.json", req.OutputSchema)
 			if err != nil {
 				return Result{}, err
@@ -250,6 +291,9 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 			}
 		}
 	}
+	if req.Interactive {
+		return runCodexServer(ctx, req, command, model, args, env, errLog)
+	}
 	if req.SessionID != "" {
 		switch req.Agent {
 		case "codex":
@@ -277,9 +321,19 @@ func (r Runner) cli(ctx context.Context, req Request, servers []Server) (Result,
 	projectcmd.CancelWithChildren(cmd)
 	var out bytes.Buffer
 	cmd.Stdout = &out
+	if req.Event != nil && (req.Agent == "codex" || req.Agent == "opencode") {
+		cmd.Stdout = &eventOutput{out: &out, req: req}
+	}
 	cmd.Stderr = errLog
 	err := cmd.Run()
-	response, reported := parseReply(req.Agent, errLog.clean(out.String()))
+	errLog.flush()
+	response, reported := parseReply(req.Agent, strings.TrimSpace(ansi.ReplaceAllString(out.String(), "")))
+	if errLog.redact != nil {
+		response.Text = errLog.redact.Replace(response.Text)
+		if reported != nil {
+			reported = errors.New(errLog.redact.Replace(reported.Error()))
+		}
+	}
 	sessionMismatch := req.SessionID != "" && response.SessionID != req.SessionID
 	if sessionMismatch {
 		// 即使客户端同时报告执行错误，也不能把替代会话交给看板。
@@ -335,9 +389,10 @@ func (r Runner) tempJSON(pattern string, data []byte) (string, error) {
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[a-zA-Z]")
 
 type diagnostics struct {
-	last   string
-	log    func(string)
-	redact *strings.Replacer
+	pending string
+	last    string
+	log     func(string)
+	redact  *strings.Replacer
 }
 
 func (d *diagnostics) clean(raw string) string {
@@ -349,11 +404,29 @@ func (d *diagnostics) clean(raw string) string {
 }
 
 func (d *diagnostics) Write(p []byte) (int, error) {
-	if msg := d.clean(string(p)); msg != "" {
-		d.last = msg
-		d.log(msg)
+	raw := string(p)
+	if d.redact != nil {
+		// 子进程写入边界可能落在密钥中间，等同一行收完再清理。
+		raw = d.pending + raw
+		end := strings.LastIndexByte(raw, '\n') + 1
+		raw, d.pending = raw[:end], raw[end:]
 	}
+	d.record(raw)
 	return len(p), nil
+}
+
+func (d *diagnostics) flush() {
+	d.record(d.pending)
+	d.pending = ""
+}
+
+func (d *diagnostics) record(raw string) {
+	if msg := d.clean(raw); msg != "" {
+		d.last = msg
+		if d.log != nil {
+			d.log(msg)
+		}
+	}
 }
 
 // Gemini 的系统级配置要求管理员所有权。指定供应商或附加 MCP 时在会话目录合并设置，

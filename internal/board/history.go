@@ -89,6 +89,13 @@ func (b *Board) TaskDetail(id int64, summary bool) (object, error) {
 		return nil, err
 	}
 	out := object{"card": card, "runs": runs}
+	var workspace bool
+	if err = b.db.QueryRow("SELECT EXISTS(SELECT 1 FROM task_workspaces WHERE task_id=?)", id).Scan(&workspace); err != nil {
+		return nil, err
+	}
+	if workspace {
+		out["workspace"] = true
+	}
 	if summary {
 		var count int
 		err = b.db.QueryRow("SELECT count(*)"+taskResultsFrom, id).Scan(&count)
@@ -423,8 +430,15 @@ func (b *Board) runDetail(id string, summary bool) (object, error) {
 		seen[s.BranchID] = true
 		branch := object{"id": s.BranchID, "stepId": s.ID, "nodeId": s.NodeID, "phase": s.Phase}
 		kind := plan.Nodes[s.NodeID].Kind
-		if s.Phase == "waiting" {
-			branch["waitingFor"] = map[string]string{"ui.choose.single": "choice", "ui.choose.multiple": "choice", "ui.input": "input", "join": "join", "delay": "delay", "wait": "condition", "ui.buttons": "buttons", "ui.confirm": "confirm", "debug.break": "breakpoint"}[kind]
+		if s.Phase == "calling" && s.RequestID != "" && plan.Nodes[s.NodeID].IsAgentCall() {
+			branch["waitingFor"] = "agent_native"
+		} else if s.Phase == "waiting" && plan.Nodes[s.NodeID].IsAgentCall() {
+			branch["waitingFor"] = "agent_question"
+			if s.WakeAt != 0 {
+				branch["waitingFor"] = "agent_limit"
+			}
+		} else if s.Phase == "waiting" {
+			branch["waitingFor"] = map[string]string{"agent.handoff": "handoff", "git.review": "workspace_review", "ui.choose.single": "choice", "ui.choose.multiple": "choice", "ui.input": "input", "join": "join", "delay": "delay", "wait": "condition", "ui.buttons": "buttons", "ui.confirm": "confirm", "debug.break": "breakpoint"}[kind]
 		} else if (s.Phase == "ready" || s.Phase == "evaluating") && plan.Nodes[s.NodeID].IsAgentCall() {
 			branch["waitingFor"] = "agent"
 		}

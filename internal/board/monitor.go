@@ -47,7 +47,7 @@ type Monitor struct {
 const monitorActivity = `WITH activity AS (
  SELECT s.id, CASE
  WHEN s.phase='ready' OR (s.phase='evaluating' AND s.id IN (SELECT value FROM json_each(?3))) THEN 'queued'
- WHEN s.phase='waiting' THEN 'waiting'
+ WHEN s.phase='waiting' OR (s.phase='calling' AND EXISTS (SELECT 1 FROM interactions i WHERE i.step_id=s.id AND i.state='pending')) THEN 'waiting'
  WHEN s.phase IN ('evaluating','calling') THEN 'running'
  WHEN json_extract(s.error_json,'$.code')='agent_blocked' THEN 'blocked'
  ELSE 'failed' END AS state

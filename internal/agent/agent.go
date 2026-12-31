@@ -60,13 +60,24 @@ func (Runner) Agents() []Agent {
 
 // Result 中模型和令牌用量只取自客户端报告，缺失时不回填配置值。
 type Result struct {
+	Limit     string
+	ResetsAt  int64
 	Text      string
 	SessionID string
 	Model     string
 	Usage     map[string]int64
 }
 
+type Input struct {
+	Text      string
+	RequestID string
+	Values    map[string]any
+	Done      chan error
+}
+
 type Request struct {
+	Interactive          bool
+	Control              chan Input
 	Keys                 Keys   `json:"-"`
 	Node                 string `json:"-"`
 	SessionID            string
@@ -81,6 +92,7 @@ type Request struct {
 	OutputSchema         []byte
 	Extensions           []Extension
 	Log                  func(string)
+	Event                func(kind string, data map[string]any)
 }
 
 func (r Runner) Run(ctx context.Context, req Request) (Result, error) {

@@ -78,8 +78,53 @@ func registerAPI(mux *http.ServeMux, b *board.Board, previews *webPreviews, api 
 	registerBlueprints(b, route)
 	registerOperations(b, route)
 	registerHistory(b, route)
+	registerWorkspaces(b, route)
+	registerAgentCalls(b, route)
 	legacy := modhost.Route(func(pattern string, _ int, fn endpoint) { api(pattern, fn) })
 	b.RegisterModuleRoutes(route, legacy)
+}
+
+func registerWorkspaces(b *board.Board, route routeFunc) {
+	route("GET /tasks/{taskId}/workspace", 200, func(r *http.Request) (any, error) {
+		id, _ := strconv.ParseInt(r.PathValue("taskId"), 10, 64)
+		return b.WorkspaceChanges(r.Context(), id, r.URL.Query().Get("previous") == "true")
+	})
+	route("DELETE /tasks/{taskId}/workspace", 200, func(r *http.Request) (any, error) {
+		id, _ := strconv.ParseInt(r.PathValue("taskId"), 10, 64)
+		return bp.Values{"removed": true}, b.RemoveWorkspace(r.Context(), id)
+	})
+}
+
+// 已开始的调用即使在模块停用后仍要能处理，因此由宿主注册这些执行接口。
+func registerAgentCalls(b *board.Board, route routeFunc) {
+	callStep := func(r *http.Request) int64 {
+		id, _ := strconv.ParseInt(r.PathValue("stepId"), 10, 64)
+		return id
+	}
+	route("GET /agent-quotas", 200, func(r *http.Request) (any, error) { return b.Agents.Quotas() })
+	route("GET /agent-calls", 200, func(r *http.Request) (any, error) {
+		q := r.URL.Query()
+		task, _ := strconv.ParseInt(q.Get("taskId"), 10, 64)
+		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		return b.AgentCalls(board.AgentFilter{
+			Project: q.Get("projectId"), Provider: q.Get("provider"), Status: q.Get("status"),
+			Session: q.Get("session"), Before: before, Task: task, Limit: limit,
+		})
+	})
+	route("GET /agent-calls/{stepId}", 200, func(r *http.Request) (any, error) { return b.AgentCall(callStep(r)) })
+	route("GET /agent-calls/{stepId}/events", 200, func(r *http.Request) (any, error) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		return b.Agents.Events(callStep(r), after, limit)
+	})
+	route("POST /agent-calls/{stepId}/input", 200, body(func(r *http.Request, v struct {
+		Text      string
+		Immediate bool
+	}) (any, error) {
+		return bp.Values{"accepted": true}, b.AgentInput(callStep(r), v.Text, v.Immediate)
+	}))
+	route("POST /agent-calls/{stepId}/end", 202, func(r *http.Request) (any, error) { return bp.Values{"accepted": true}, b.EndAgent(callStep(r)) })
 }
 
 func registerSettings(b *board.Board, route routeFunc) {

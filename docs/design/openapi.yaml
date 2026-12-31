@@ -614,6 +614,27 @@ paths:
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
+  /tasks/{taskId}/workspace:
+    parameters:
+      - {"$ref": "#/components/parameters/taskId"}
+    get:
+      summary: 查看任务工作区改动及最近一次验收
+      operationId: getTaskWorkspace
+      parameters:
+        - {"name": "previous", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "为 true 且有上一版验收提交时，以该提交为比较起点。否则使用工作区起始提交。"}
+      responses:
+        "200": {"description": "待验收时比较已提交的验收版本，其他时间比较当前工作区。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskWorkspace"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+    delete:
+      summary: 移除已合并的任务工作区，保留任务分支
+      operationId: removeTaskWorkspace
+      responses:
+        "200": {"description": "已移除", "content": {"application/json": {"schema": {"type": "object", "required": ["removed"], "properties": {"removed": {"const": true}}, "additionalProperties": false}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
   /projects/{projectId}/catalog:
     parameters:
       - {"$ref": "#/components/parameters/projectId"}
@@ -1252,7 +1273,7 @@ paths:
         - {"name": "projectId", "in": "query", "schema": {"type": "string"}}
         - {"name": "taskId", "in": "query", "schema": {"type": "integer"}}
         - {"name": "runId", "in": "query", "schema": {"type": "string"}}
-        - {"name": "summary", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "为 true 时省略 items、fields、buttons 和 value。按请求 ID 读取完整内容。"}
+        - {"name": "summary", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "为 true 时省略 items、fields、buttons、value、text、report、tests 和 untracked。按请求 ID 读取完整内容。"}
       responses:
         "200":
           description: 默认返回完整待办列表，summary=true 时返回摘要列表
@@ -1271,7 +1292,7 @@ paths:
     parameters:
       - {"$ref": "#/components/parameters/requestId"}
     get:
-      summary: 读取冻结的表单或选择候选
+      summary: 读取交互请求或从调用事件回看已回答的历史问题
       operationId: getRequest
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Interaction"}}}}
@@ -1287,6 +1308,88 @@ paths:
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Decision"}}}}
       responses:
         "200": {"description": "操作成功", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Interaction"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent-calls:
+    get:
+      summary: 按步骤编号从新到旧列出 Agent 调用摘要
+      operationId: listAgentCalls
+      parameters:
+        - {"name": "projectId", "in": "query", "schema": {"type": "string"}}
+        - {"name": "taskId", "in": "query", "schema": {"type": "integer"}}
+        - {"name": "provider", "in": "query", "schema": {"$ref": "#/components/schemas/ProviderId"}}
+        - {"name": "session", "in": "query", "schema": {"type": "string"}, "description": "看板内的会话标识。"}
+        - name: status
+          in: query
+          description: 省略时返回全部。active 筛选未结束调用，history 筛选已结束调用，也可以指定单个状态。
+          schema:
+            oneOf:
+              - {"type": "string", "enum": ["active", "history"]}
+              - {"$ref": "#/components/schemas/AgentCallStatus"}
+        - {"name": "before", "in": "query", "schema": {"type": "integer"}, "description": "传入上一页末项的 stepId，仅返回编号更小的步骤。"}
+        - {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}}
+      responses:
+        "200": {"description": "每个调用步骤一条记录，不含对话正文。", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/AgentCallSummary"}}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent-calls/{stepId}:
+    parameters:
+      - {"$ref": "#/components/parameters/stepId"}
+    get:
+      summary: 读取 Agent 调用详情、步骤快照和当前可用操作
+      operationId: getAgentCall
+      responses:
+        "200": {"description": "调用详情", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentCallDetail"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent-calls/{stepId}/events:
+    parameters:
+      - {"$ref": "#/components/parameters/stepId"}
+    get:
+      summary: 按事件编号升序读取调用时间线
+      operationId: listAgentCallEvents
+      parameters:
+        - {"name": "after", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}, "description": "只读取编号大于此值的事件。翻页和重连使用上次返回的 nextAfter。"}
+        - {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 100}}
+      responses:
+        "200": {"description": "调用事件页", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentEventPage"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent-calls/{stepId}/input:
+    parameters:
+      - {"$ref": "#/components/parameters/stepId"}
+    post:
+      summary: 向运行中的 Agent 补充要求
+      operationId: sendAgentInput
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentInput"}}}}
+      responses:
+        "200": {"description": "已接受补充要求", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentAccepted"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "409": {"$ref": "#/components/responses/Error"}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent-calls/{stepId}/end:
+    parameters:
+      - {"$ref": "#/components/parameters/stepId"}
+    post:
+      summary: 结束本次调用，按失败出口继续蓝图
+      operationId: endAgentCall
+      responses:
+        "202": {"description": "已接受结束请求。可从调用详情查看进度。", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AgentAccepted"}}}}
+        "401": {"$ref": "#/components/responses/AuthRequired"}
+        "403": {"$ref": "#/components/responses/Forbidden"}
+        "409": {"$ref": "#/components/responses/Error"}
+        default: {"$ref": "#/components/responses/Error"}
+  /agent-quotas:
+    get:
+      summary: 按客户端、供应商、启动方案和额度窗口读取最新上报
+      operationId: listAgentQuotas
+      responses:
+        "200": {"description": "仅返回实际收到的额度样本或服务限制。", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/AgentQuota"}}}}}
         "401": {"$ref": "#/components/responses/AuthRequired"}
         "403": {"$ref": "#/components/responses/Forbidden"}
         default: {"$ref": "#/components/responses/Error"}
@@ -1987,11 +2090,33 @@ components:
       properties:
         card: {"$ref": "#/components/schemas/Card"}
         runs: {"type": "array", "items": {"$ref": "#/components/schemas/Run"}}
+        workspace: {"const": true, "description": "存在任务工作区时返回。"}
         legacy: {"$ref": "#/components/schemas/LegacyTask"}
         results: {"type": "array", "items": {"$ref": "#/components/schemas/TaskResult"}}
         resultCount: {"type": "integer", "minimum": 0, "description": "仅任务摘要返回"}
         sessions: {"type": "array", "items": {"$ref": "#/components/schemas/TaskSession"}}
         documents: {"type": "array", "items": {"$ref": "#/components/schemas/Document"}, "description": "当前任务关联的在用文档"}
+      additionalProperties: false
+    TaskWorkspace:
+      type: object
+      required: ["taskId", "base", "branch", "target", "commits", "directory", "untracked", "files", "diff", "tests", "report", "reviewState", "previous", "review", "merged", "requestId"]
+      properties:
+        taskId: {"type": "integer"}
+        base: {"type": "string", "description": "本次比较的起始提交。"}
+        branch: {"type": "string", "description": "任务分支。"}
+        target: {"type": "string", "description": "合并目标分支。"}
+        directory: {"type": "string"}
+        commits: {"type": "string", "description": "比较范围内的提交，每行一条。"}
+        untracked: {"type": "string", "description": "未跟踪文件，每行一个。待验收时读取验收提交前的记录。"}
+        files: {"type": ["array", "null"], "items": {"type": "string"}}
+        diff: {"type": "string"}
+        tests: {"type": "string"}
+        report: {"type": "string"}
+        reviewState: {"type": "string", "enum": ["", "pending", "submitted", "cancelled", "stopped"]}
+        previous: {"type": "string", "description": "上一次验收提交，尚无记录时为空字符串。"}
+        review: {"type": "string", "description": "最近的验收提交。"}
+        merged: {"type": "string", "description": "合并后目标分支的提交，未合并时为空字符串。"}
+        requestId: {"type": "string", "description": "待验收请求的标识，无待验收请求时为空字符串。"}
       additionalProperties: false
     Dispatch:
       type: object
@@ -2011,7 +2136,7 @@ components:
     MonitorState:
       type: string
       enum: ["running", "queued", "waiting", "blocked", "failed"]
-      description: 等待占用中的会话计入排队，中断计入失败。
+      description: 等待占用中的会话计入排队，客户端进程仍在运行的原生待办计入等待，中断计入失败。
     MonitoredStep:
       type: object
       required: ["state", "projectId", "projectName", "blueprintId", "blueprintName", "version", "runId", "stepId", "nodeId", "label", "kind", "at"]
@@ -2037,8 +2162,8 @@ components:
       required: ["provider", "calls", "durationMs", "usageCalls"]
       properties:
         provider: {"$ref": "#/components/schemas/ProviderId"}
-        calls: {"type": "integer", "minimum": 0, "description": "实际调用次数，含报错和自动修正"}
-        durationMs: {"type": "integer", "minimum": 0, "description": "调用总耗时，不含排队"}
+        calls: {"type": "integer", "minimum": 0, "description": "实际调用轮次，含续接、报错和自动修正"}
+        durationMs: {"type": "integer", "minimum": 0, "description": "调用总耗时，不含排队和进程退出后的等待时间"}
         usageCalls: {"type": "integer", "minimum": 0, "description": "上报词元总数的调用次数"}
         totalTokens: {"type": "integer", "minimum": 0, "description": "仅累计已上报的词元总数，无报告时省略"}
       additionalProperties: false
@@ -3019,7 +3144,34 @@ components:
                 additionalProperties: false
         -
           if: {"properties": {"kind": {"type": "string", "enum": ["agent.call", "session.continue"]}}}
-          then: {"properties": {"config": {"$ref": "#/components/schemas/AgentCallConfig"}}}
+          then:
+            properties:
+              config: {"$ref": "#/components/schemas/AgentCallConfig"}
+              inputs:
+                properties:
+                  allowQuestions: {"description": "允许 Agent 提问并等待回答，默认关闭。", "properties": {"default": {"type": "boolean"}}}
+                  interactive: {"description": "启用 Codex 实时交互，默认关闭。", "properties": {"default": {"type": "boolean"}}}
+                  onLimit: {"description": "额度耗尽或限流时，默认走失败出口。wait 需有恢复时间，ask 等待用户答复，二者均需可续接的会话。", "properties": {"default": {"enum": ["fail", "wait", "ask"]}}}
+        -
+          if: {"properties": {"kind": {"const": "agent.handoff"}}}
+          then:
+            description: 从指定会话或当前路径最近一次调用生成交接内容，用户确认后输出 text 和 source。
+            properties:
+              inputs:
+                properties:
+                  session: {"description": "来源会话。"}
+                  task: {"description": "附上的任务需求。"}
+                  messages: {"description": "附上公开消息，默认开启。", "properties": {"default": {"type": "boolean"}}}
+                  tests: {"description": "测试记录。"}
+                  note: {"description": "补充说明。"}
+                  changes: {"description": "附上任务工作区差异。", "properties": {"default": {"type": "boolean"}}}
+        -
+          if: {"properties": {"kind": {"enum": ["git.workspace", "git.changes", "git.review", "git.merge", "git.cleanup"]}}}
+          then:
+            description: |
+              git.workspace 按 task 打开或复用工作区，from 指定起始版本。git.changes 输出 files 和 diff。
+              git.review 接收 report 和 tests，通过时输出 commit，退回时从 revise 出口输出 feedback。
+              git.merge 只合并通过验收的 commit，输出 merged。git.cleanup 移除已合并的工作区。
         -
           if: {"properties": {"kind": {"type": "string", "enum": ["mcp.call"]}}}
           then:
@@ -3255,6 +3407,7 @@ components:
         name: {"type": "string", "minLength": 1}
         commandId: {"type": "string", "description": "项目中已有的测试命令标识"}
         reviewerId: {"type": "string", "description": "审查代理配置标识，留空跟随项目"}
+        workspace: {"type": "boolean", "default": false, "description": "启用 Git 任务工作区，在测试和审查通过后请求人工验收。退回时共用修复次数，通过后合并。"}
         repairs: {"type": "integer", "minimum": 0, "default": 0, "description": "最多自动修复次数，0 只验证"}
       additionalProperties: false
     VersionInfo:
@@ -3360,7 +3513,7 @@ components:
         nodeId: {"type": "string"}
         phase: {"type": "string", "enum": ["ready", "evaluating", "calling", "waiting"]}
         requestId: {"type": "string"}
-        wakeAt: {"type": "integer", "description": "延时结束或下次检查条件的 UTC 毫秒时间戳"}
+        wakeAt: {"type": "integer", "description": "延时结束、下次检查条件或额度恢复的 UTC 毫秒时间戳"}
       additionalProperties: false
     Step:
       type: object
@@ -3370,7 +3523,7 @@ components:
         branchId: {"type": "string"}
         nodeId: {"type": "string"}
         inputPort: {"type": "string"}
-        wakeAt: {"type": "integer", "description": "延时结束或下次检查条件的 UTC 毫秒时间戳"}
+        wakeAt: {"type": "integer", "description": "延时结束、下次检查条件或额度恢复的 UTC 毫秒时间戳"}
         phase: {"type": "string", "enum": ["ready", "evaluating", "calling", "waiting", "succeeded", "failed", "interrupted", "stopped"]}
         exitPort: {"type": "string"}
         createdAt: {"type": "string", "format": "date-time"}
@@ -3387,7 +3540,7 @@ components:
         nodeId: {"type": "string"}
         stepId: {"type": "integer"}
         phase: {"type": "string", "enum": ["ready", "evaluating", "calling", "waiting", "succeeded", "failed", "interrupted", "stopped"]}
-        waitingFor: {"type": "string", "enum": ["input", "choice", "join", "agent", "delay", "condition", "buttons", "confirm", "breakpoint"]}
+        waitingFor: {"type": "string", "enum": ["input", "choice", "join", "agent", "delay", "condition", "buttons", "confirm", "breakpoint", "agent_question", "agent_native", "agent_limit", "workspace_review", "handoff"]}
       additionalProperties: false
     StepPage:
       type: object
@@ -3433,6 +3586,7 @@ components:
       additionalProperties: false
     StepDetail:
       type: object
+      description: Agent 步骤的 inputs 可含 allowQuestions、interactive 和 onLimit。等待续接时保留 call，最终完成时写入业务输出。
       required: ["step", "inputs", "outputs", "logs"]
       properties:
         step: {"$ref": "#/components/schemas/Step"}
@@ -3462,6 +3616,27 @@ components:
       properties:
         mode: {"type": "string", "enum": ["restart", "resume", "branch"], "description": "branch 仅适用于存在未处理失败且其余未结束步骤都在等待汇合的执行。"}
       additionalProperties: false
+    NativeMethod:
+      type: string
+      enum: ["item/tool/requestUserInput", "item/commandExecution/requestApproval", "item/fileChange/requestApproval"]
+    NativeField:
+      type: object
+      required: ["id", "label"]
+      properties:
+        id: {"type": "string"}
+        label: {"type": "string"}
+        options: {"type": ["array", "null"], "items": {"type": "string"}}
+      additionalProperties: false
+    AgentAnswer:
+      type: object
+      description: 请求详情中保存的用户答复。原生请求提交成功后，可重新读取请求查看答复。
+      required: ["text"]
+      properties:
+        requestId: {"type": "string"}
+        text: {"type": "string"}
+        action: {"type": "string", "enum": ["submit", "cancel"]}
+        nativeRequest: {"type": "string"}
+      additionalProperties: false
     InteractionBase:
       type: object
       required:
@@ -3481,7 +3656,19 @@ components:
         runId: {"type": "string"}
         stepId: {"type": "integer"}
         state: {"type": "string", "enum": ["pending", "submitted", "cancelled", "stopped"]}
-        kind: {"type": "string", "enum": ["input", "choice", "buttons", "breakpoint"]}
+        kind: {"type": "string", "enum": ["input", "choice", "buttons", "breakpoint", "agent_question", "agent_native", "handoff", "workspace_review"]}
+        source: {"type": "integer", "description": "交接来源的 Agent 调用步骤编号。"}
+        text: {"type": "string", "description": "待确认的交接内容或历史问题原文。"}
+        requestId: {"type": "string", "description": "从问答事件读取历史请求时保留的原请求标识。"}
+        nativeRequest: {"type": "string", "description": "客户端原生请求标识。答复时使用看板请求的 id。"}
+        turnId: {"type": ["string", "null"]}
+        method: {"$ref": "#/components/schemas/NativeMethod"}
+        reason: {"type": ["string", "null"]}
+        taskId: {"type": "integer", "description": "本次工作区验收的任务。"}
+        commit: {"type": "string", "description": "本次验收的固定提交。"}
+        untracked: {"type": "string"}
+        tests: {"type": ["string", "null"]}
+        report: {"type": ["string", "null"]}
         valueType: {"type": "string"}
         prompt: {"type": "string"}
         itemType: {"type": "string"}
@@ -3503,15 +3690,27 @@ components:
       properties:
         buttons: {"type": "array", "items": {"$ref": "#/components/schemas/Button"}}
         value: {}
-        fields: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
         items: {"type": "array", "items": {}}
-        answer: {"$ref": "#/components/schemas/Decision"}
+        answer:
+          oneOf:
+            - {"$ref": "#/components/schemas/Decision"}
+            - {"$ref": "#/components/schemas/AgentAnswer"}
       unevaluatedProperties: false
       oneOf:
-        - {"properties": {"kind": {"const": "input"}}, "required": ["fields"]}
+        - properties:
+            kind: {"const": "input"}
+            fields: {"type": "array", "items": {"$ref": "#/components/schemas/Parameter"}}
+          required: ["fields"]
         - {"properties": {"kind": {"const": "choice"}}, "required": ["itemType", "items", "multiple"]}
         - {"properties": {"kind": {"const": "buttons"}}, "required": ["buttons"]}
         - {"properties": {"kind": {"const": "breakpoint"}}, "required": ["valueType"]}
+        - {"properties": {"kind": {"const": "agent_question"}}}
+        - properties:
+            kind: {"const": "agent_native"}
+            fields: {"type": ["array", "null"], "items": {"$ref": "#/components/schemas/NativeField"}}
+          required: ["nativeRequest", "method"]
+        - {"properties": {"kind": {"const": "handoff"}}, "required": ["source", "text"]}
+        - {"properties": {"kind": {"const": "workspace_review"}}, "required": ["taskId", "commit"]}
     Button:
       type: object
       required: ["id", "name"]
@@ -3520,7 +3719,15 @@ components:
         name: {"type": "string"}
       additionalProperties: false
     Decision:
-      description: "按钮用单个下标提交，历史答案保存所选按钮。断点只提交 action。"
+      description: |
+        按请求的 kind 提交。按钮用单个下标，历史答案保存所选按钮。断点只提交 action。
+        agent_question 用 values.text 回答，cancel 结束本次调用。handoff 用 values.text 提交确认后的交接内容。
+        agent_native 只接受 submit。原生提问按 fields 中每个 id 提交非空文本，命令和文件审批用 values.decision 选择 accept 或 decline。
+        workspace_review 用 values.decision 选择 accept 或 revise。选择 revise 时须在 values.feedback 中填写修改意见。交接和工作区验收只接受 submit，也可以停止整次执行。
+      examples:
+        - {"action": "submit", "values": {"text": "只处理当前项目。"}}
+        - {"action": "submit", "values": {"decision": "decline"}}
+        - {"action": "submit", "values": {"decision": "revise", "feedback": "请补充未登录场景的测试。"}}
       oneOf:
         - {"type": "object", "required": ["action"], "properties": {"action": {"const": "submit"}}, "additionalProperties": false}
         - {"type": "object", "required": ["action", "button"], "properties": {"action": {"const": "submit"}, "button": {"$ref": "#/components/schemas/Button"}}, "additionalProperties": false}
@@ -3539,6 +3746,142 @@ components:
             indices: {"type": "array", "items": {"type": "integer", "minimum": 0}, "uniqueItems": true}
           additionalProperties: false
         - {"type": "object", "required": ["action"], "properties": {"action": {"const": "cancel"}}, "additionalProperties": false}
+    AgentCallStatus:
+      type: string
+      enum: ["queued", "running", "waiting", "delayed", "succeeded", "failed", "interrupted", "stopped"]
+      description: waiting 表示等待答复，包括仍在运行的原生请求。delayed 表示等待额度或限流恢复。
+    AgentCallSummary:
+      type: object
+      required: ["stepId", "runId", "nodeId", "phase", "status", "blueprintId", "blueprintName", "version", "projectId", "projectName", "provider", "profile", "model", "session", "round", "reason", "requestId", "lastEvent", "lastTool", "createdAt", "updatedAt", "tasks"]
+      properties:
+        stepId: {"type": "integer"}
+        runId: {"type": "string"}
+        nodeId: {"type": "string"}
+        phase: {"$ref": "#/components/schemas/Step/properties/phase"}
+        status: {"$ref": "#/components/schemas/AgentCallStatus"}
+        blueprintId: {"type": "string"}
+        blueprintName: {"type": "string"}
+        version: {"type": "integer"}
+        projectId: {"type": "string"}
+        projectName: {"type": "string"}
+        provider: {"type": "string", "description": "尚未确定客户端时为空字符串。"}
+        profile: {"type": "string"}
+        model: {"type": "string", "description": "请求的模型。客户端上报的实际模型见详情中的 detail.call.reported.model。"}
+        session: {"type": "string", "description": "看板内的会话标识，不可用时为空字符串。"}
+        round: {"type": "integer", "minimum": 0, "description": "当前轮次，从 1 开始。尚未启动或没有轮次记录时为 0。"}
+        reason: {"type": "string"}
+        requestId: {"type": "string", "description": "当前待回答请求的标识，无请求时为空字符串。"}
+        lastEvent: {"type": "string", "description": "最近一次事件的 kind，无事件时为空字符串。"}
+        lastTool: {"type": "string"}
+        createdAt: {"type": "string", "format": "date-time"}
+        updatedAt: {"type": "string", "format": "date-time"}
+        startedAt: {"type": "string", "format": "date-time"}
+        finishedAt: {"type": "string", "format": "date-time"}
+        tasks:
+          type: array
+          description: 同一次执行关联的所有任务，项目级调用可为空数组。
+          items:
+            type: object
+            required: ["id", "title"]
+            properties:
+              id: {"type": "integer"}
+              title: {"type": "string"}
+            additionalProperties: false
+    AgentCallDetail:
+      type: object
+      allOf:
+        - {"$ref": "#/components/schemas/AgentCallSummary"}
+      required: ["detail", "ending"]
+      properties:
+        detail: {"$ref": "#/components/schemas/StepDetail"}
+        source: {"type": "integer", "description": "通过交接节点传入提示词时，原 Agent 调用的步骤编号。"}
+        ending: {"type": "boolean", "description": "已要求结束，正在等待客户端退出。"}
+        resumable: {"type": "boolean", "description": "可中断当前轮并在同一会话续接。"}
+        live: {"type": "boolean", "description": "可向当前轮立即发送补充要求。"}
+      unevaluatedProperties: false
+    AgentInput:
+      type: object
+      required: ["text"]
+      properties:
+        text: {"type": "string", "minLength": 1, "description": "补充要求，不能全为空白。"}
+        immediate: {"type": "boolean", "default": false, "description": "为 true 时要求 live，立即发送。为 false 时要求 resumable，中断当前轮并续接。待回答请求请走请求答复接口。"}
+      additionalProperties: false
+    AgentAccepted:
+      type: object
+      required: ["accepted"]
+      properties:
+        accepted: {"const": true}
+      additionalProperties: false
+    AgentEventPage:
+      type: object
+      required: ["items", "nextAfter", "hasMore"]
+      properties:
+        items: {"type": "array", "items": {"$ref": "#/components/schemas/AgentEvent"}}
+        nextAfter: {"type": "integer", "description": "本页最后一个事件编号，空页沿用传入的 after。编号可不连续。"}
+        hasMore: {"type": "boolean"}
+      additionalProperties: false
+    AgentEvent:
+      type: object
+      required: ["id", "stepId", "round", "kind", "payload", "createdAt"]
+      properties:
+        id: {"type": "integer"}
+        stepId: {"type": "integer"}
+        round: {"type": "integer", "minimum": 1}
+        kind: {"type": "string", "enum": ["round_started", "session", "live", "message", "tool", "reply", "question", "answer", "supplement", "approval", "decision", "quota", "limit"]}
+        createdAt: {"type": "string", "format": "date-time"}
+        payload:
+          type: object
+          description: 字段随事件类型变化。question 和 approval 的 requestId 可用于读取请求或提交答复。
+          properties:
+            text: {"type": "string"}
+            reason: {"type": "string", "description": "开始轮次时为 start、answer、supplement、correction 或 quota，审批时为客户端说明。"}
+            resumable: {"type": "boolean"}
+            available: {"type": "boolean"}
+            id: {"type": "string", "description": "客户端的消息或工具标识。"}
+            tool: {"type": "string"}
+            target: {"type": "string"}
+            status: {"type": "string"}
+            exitCode: {"type": ["integer", "null"]}
+            requestId: {"type": "string"}
+            action: {"type": "string", "enum": ["submit", "cancel"]}
+            nativeRequest: {"type": "string"}
+            turnId: {"type": "string"}
+            method: {"$ref": "#/components/schemas/NativeMethod"}
+            fields: {"type": "array", "items": {"$ref": "#/components/schemas/NativeField"}}
+      allOf:
+        - if: {"properties": {"kind": {"const": "quota"}}}
+          then: {"properties": {"payload": {"$ref": "#/components/schemas/QuotaWindow"}}}
+        - if: {"properties": {"kind": {"const": "limit"}}}
+          then: {"properties": {"payload": {"$ref": "#/components/schemas/AgentLimit"}}}
+      additionalProperties: false
+    QuotaWindow:
+      type: object
+      required: ["window", "minutes", "usedPercent", "resetsAt"]
+      properties:
+        window: {"type": "string", "enum": ["primary", "secondary"]}
+        minutes: {"type": "integer", "description": "额度窗口时长，单位为分钟。"}
+        usedPercent: {"type": "number", "description": "已用百分比。"}
+        resetsAt: {"$ref": "#/components/schemas/AgentLimit/properties/resetsAt"}
+    AgentLimit:
+      type: object
+      required: ["limit", "text", "resetsAt"]
+      properties:
+        limit: {"type": "string", "enum": ["quota", "rate"], "description": "quota 表示额度耗尽，rate 表示临时限流。"}
+        text: {"type": "string"}
+        resetsAt: {"type": "integer", "description": "预计恢复时间的 Unix 秒数，0 表示未知。"}
+    AgentQuota:
+      type: object
+      required: ["stepId", "observedAt", "provider", "supplier", "launch"]
+      properties:
+        stepId: {"type": "integer"}
+        observedAt: {"type": "string", "format": "date-time"}
+        provider: {"type": "string"}
+        supplier: {"type": "string"}
+        launch: {"type": "string"}
+      oneOf:
+        - {"$ref": "#/components/schemas/QuotaWindow"}
+        - {"$ref": "#/components/schemas/AgentLimit"}
+      unevaluatedProperties: false
     TemplatePart:
       oneOf:
         - {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}, "additionalProperties": false}
@@ -3578,15 +3921,18 @@ components:
         timeout: {"type": "number"}
         sourceNode: {"type": "string"}
         prompt: {"type": "string"}
+        interactive: {"type": "boolean", "description": "是否使用 Codex 实时交互。"}
         responseInstructions: {"type": "string", "description": "在每轮提示末尾附加的无人值守指令和输出要求"}
       additionalProperties: false
     CallRecord:
       type: object
       required: ["requested"]
       properties:
+        handoffStep: {"type": "integer", "description": "直接提供提示词的交接节点步骤编号。"}
         requested:
           oneOf:
             - {"$ref": "#/components/schemas/AgentSelection"}
+            - {"type": "object", "required": ["directory"], "properties": {"directory": {"type": "string"}}, "additionalProperties": false, "description": "Git 工作区操作的目录。"}
             - {"type": "object", "required": ["path"], "properties": {"path": {"type": ["string", "null"]}}, "additionalProperties": false}
             -
               type: object
@@ -3604,15 +3950,17 @@ components:
                 tool: {"type": "string"}
               additionalProperties: false
         reported:
-          description: 代理步骤结束时记录最终结果与自动修正次数。历史记录可能只有模型、用量等字段。
+          description: 代理步骤分轮记录已发起的调用数及已返回的耗时与用量。历史记录可能只有模型、用量等字段。
           type: object
           properties:
-            status: {"type": "string", "enum": ["completed", "blocked", "failed"], "description": "本次代理调用的结果。受阻与失败均走失败出口，具体原因见步骤错误。"}
+            status: {"type": "string", "enum": ["completed", "blocked", "failed", "waiting"], "description": "本次代理调用的结果。受阻与失败均走失败出口，具体原因见步骤错误。"}
+            limit: {"$ref": "#/components/schemas/AgentLimit/properties/limit"}
+            resetsAt: {"$ref": "#/components/schemas/AgentLimit/properties/resetsAt"}
             corrections: {"type": "integer", "minimum": 0, "maximum": 2, "description": "本步骤续接原会话进行自动修正的次数，不含首次调用"}
             summary: {"type": "string", "description": "代理在具名结果之外提供的执行说明"}
-            calls: {"type": "integer", "minimum": 1, "maximum": 3, "description": "实际调用次数，含报错和自动修正"}
-            durationMs: {"type": "integer", "minimum": 0, "description": "各轮调用耗时之和，不含排队"}
-            usageCalls: {"type": "integer", "minimum": 1, "maximum": 3, "description": "上报词元总数的调用次数，无报告时省略"}
+            calls: {"type": "integer", "minimum": 1, "description": "累计轮次，含答复续接、补充要求、恢复、报错和自动修正"}
+            durationMs: {"type": "integer", "minimum": 0, "description": "各轮调用耗时之和，不含排队和进程退出后的等待时间"}
+            usageCalls: {"type": "integer", "minimum": 0, "description": "上报词元总数的轮次"}
             model: {"type": "string", "description": "最后一次上报的实际模型，同轮上报模型列表时用顿号分隔"}
             usage:
               type: object

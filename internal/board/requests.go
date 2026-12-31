@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	docs "github.com/kkqy/vibekanban/internal/modules/document/service"
@@ -72,7 +73,7 @@ const requestFrom = `,i.answer_json,i.created_at,r.id,b.project_id,
 FROM interactions i JOIN steps s ON s.id=i.step_id JOIN runs r ON r.id=s.run_id JOIN blueprints b ON b.id=r.blueprint_id`
 
 const requestSQL = requestColumns + "i.prompt_json" + requestFrom
-const requestSummarySQL = requestColumns + `json_remove(i.prompt_json,'$.items','$.fields','$.buttons','$.value')` + requestFrom
+const requestSummarySQL = requestColumns + `json_remove(i.prompt_json,'$.items','$.fields','$.buttons','$.value','$.text','$.report','$.tests','$.untracked')` + requestFrom
 
 func scanRequest(s scanner) (object, error) {
 	var id, state, run, pid string
@@ -102,10 +103,26 @@ func (b *Board) Requests(pid string, tid int64, rid string, summary bool) ([]obj
  AND (?=0 OR r.id IN (SELECT run_id FROM run_tasks WHERE task_id=?)) ORDER BY i.created_at,i.id`, scanRequest, pid, pid, rid, rid, tid, tid)
 }
 func (b *Board) Request(id string) (object, error) {
-	return scanRequest(b.db.QueryRow(requestSQL+" WHERE i.id=?", id))
+	q, err := scanRequest(b.db.QueryRow(requestSQL+" WHERE i.id=?", id))
+	if !errors.Is(err, sql.ErrNoRows) {
+		return q, err
+	}
+	// 同一步只保留当前请求。下一问替换旧请求后，原链接仍可从对应问答事件只读回看。
+	return scanRequest(b.db.QueryRow(`SELECT ?1,q.step_id,'submitted',
+ json_set(q.payload_json,'$.kind',CASE q.kind WHEN 'question' THEN 'agent_question' ELSE 'agent_native' END,
+ '$.prompt',json_extract(q.payload_json,'$.text')),a.payload_json,q.created_at,r.id,b.project_id,
+ (SELECT json_group_array(task_id) FROM run_tasks WHERE run_id=r.id)
+ FROM agent_call_events q JOIN agent_call_events a ON a.step_id=q.step_id AND a.id>q.id
+ JOIN steps s ON s.id=q.step_id JOIN runs r ON r.id=s.run_id JOIN blueprints b ON b.id=r.blueprint_id
+ WHERE q.kind IN ('question','approval') AND a.kind IN ('answer','decision')
+ AND json_extract(q.payload_json,'$.requestId')=?1 AND json_extract(a.payload_json,'$.requestId')=?1`, id))
 }
 
 func (b *Board) Answer(id string, answer Answer) (object, error) {
+	// 原生答复要等客户端接收，等待期间必须允许事件回写。
+	if q, err := b.Request(id); err == nil && q["kind"] == "agent_native" {
+		return b.answerNative(q, answer)
+	}
 	var result object
 	var pid string
 	err := b.updateProject(&pid, func(tx *sql.Tx) error {
@@ -129,13 +146,22 @@ func (b *Board) Answer(id string, answer Answer) (object, error) {
 		if err != nil {
 			return err
 		}
+		if q["kind"] == "agent_question" {
+			result, err = answerAgent(tx, &r, p, st, q, answer)
+			return err
+		}
 		next, state := "next", "submitted"
 		decision := object{"action": answer.Action}
 		output := object{}
 		switch answer.Action {
 		case "cancel":
-			if q["kind"] == "breakpoint" {
+			switch q["kind"] {
+			case "breakpoint":
 				return errors.New("断点只能继续执行或停止整次执行")
+			case "workspace_review":
+				return errors.New("请接受改动、退回修改或停止整次执行")
+			case "handoff":
+				return errors.New("请确认交接内容或停止整次执行")
 			}
 			if answer.Values != nil || answer.Indices != nil {
 				return errors.New("取消时不能提交答案")
@@ -147,6 +173,28 @@ func (b *Board) Answer(id string, answer Answer) (object, error) {
 				if answer.Values != nil || answer.Indices != nil {
 					return errors.New("继续执行时不需要填写答案")
 				}
+			case "handoff":
+				text := strings.TrimSpace(bp.Text(answer.Values["text"]))
+				if text == "" {
+					return errors.New("请保留需要交接的内容")
+				}
+				output["text"], output["source"] = text, q["source"]
+				decision["values"] = answer.Values
+			case "workspace_review":
+				feedback := strings.TrimSpace(bp.Text(answer.Values["feedback"]))
+				switch answer.Values["decision"] {
+				case "accept":
+					output["commit"] = q["commit"]
+				case "revise":
+					if feedback == "" {
+						return errors.New("请填写需要修改的内容")
+					}
+					next = "revise"
+				default:
+					return errors.New("请选择验收结果")
+				}
+				output["feedback"] = feedback
+				decision["values"] = answer.Values
 			case "buttons":
 				buttons := bp.Decode[[]object](q["buttons"])
 				if answer.Values != nil || len(answer.Indices) != 1 || answer.Indices[0] < 0 || answer.Indices[0] >= len(buttons) {

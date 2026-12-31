@@ -49,8 +49,9 @@ type iteration struct {
 }
 
 type arrival struct {
-	Refs   map[string]int64 `json:"refs"`
-	Frames []string         `json:"frames,omitempty"`
+	Workspace int64            `json:"workspace,omitempty"`
+	Refs      map[string]int64 `json:"refs"`
+	Frames    []string         `json:"frames,omitempty"`
 }
 
 type Step struct {
@@ -107,7 +108,7 @@ func runByID(q queryer, id string) (Run, error) {
 
 const stepColumns = `SELECT s.id,s.run_id,s.branch_id,s.node_id,s.input_port,s.phase,coalesce(s.exit_port,''),s.created_at,s.started_at,s.finished_at,s.error_json,`
 const stepFrom = `,coalesce(i.id,''),CASE WHEN s.phase IN ('waiting','ready') THEN coalesce(s.wake_at,0) ELSE 0 END
- FROM steps s LEFT JOIN interactions i ON i.step_id=s.id`
+ FROM steps s LEFT JOIN interactions i ON i.step_id=s.id AND (i.state='pending' OR s.finished_at IS NOT NULL OR s.phase='ready')`
 const stepSQL = stepColumns + "s.context_json" + stepFrom
 const stepListSQL = stepColumns + "NULL" + stepFrom
 
@@ -258,7 +259,7 @@ func (r *Run) endPath(tx *sql.Tx, a arrival, failed bool) error {
 			continue
 		}
 		loop.Index++
-		next := arrival{Refs: loop.Base.Refs, Frames: []string{key}}
+		next := arrival{Workspace: loop.Base.Workspace, Refs: loop.Base.Refs, Frames: []string{key}}
 		if err := enqueue(tx, r.ID, loop.BranchID, bp.Endpoint{loop.NodeID, "item"}, next); err != nil {
 			return err
 		}
@@ -330,7 +331,7 @@ func (r *Run) iterate(tx *sql.Tx, p *bp.Plan, s Step, in object) error {
 		return r.advance(tx, p, s, object{}, "done", nil)
 	}
 	loop.Pending = 1
-	s.Context = arrival{Refs: maps.Clone(loop.Base.Refs), Frames: []string{key}}
+	s.Context = arrival{Workspace: loop.Base.Workspace, Refs: maps.Clone(loop.Base.Refs), Frames: []string{key}}
 	return r.advance(tx, p, s, out, "body", nil)
 }
 
@@ -381,7 +382,7 @@ func (r *Run) join(tx *sql.Tx, p *bp.Plan, s Step) error {
 			return err
 		}
 	}
-	merged := arrival{Refs: map[string]int64{}}
+	merged := arrival{Workspace: s.Context.Workspace, Refs: map[string]int64{}}
 	for pin := range inputs {
 		key := pin.ID
 		st, err := step(tx, q[key][0])
@@ -389,6 +390,9 @@ func (r *Run) join(tx *sql.Tx, p *bp.Plan, s Step) error {
 			return err
 		}
 		q[key] = q[key][1:]
+		if merged.Workspace != st.Context.Workspace {
+			merged.Workspace = 0
+		}
 		if err = finishRecord(tx, st.ID, "succeeded", "next", object{}, nil); err != nil {
 			return err
 		}
@@ -438,8 +442,17 @@ func mergeRef(tx *sql.Tx, node string, a, b int64) (int64, error) {
 	return -1, nil
 }
 
+// 连接断开和重启时都不能确认在途操作的结果，不自动走失败出口。
+func (r *Run) interrupted(tx *sql.Tx, st Step, d *bp.Diagnostic) error {
+	if err := finishRecord(tx, st.ID, "interrupted", "", object{}, d); err != nil {
+		return err
+	}
+	r.State.Unhandled = append(r.State.Unhandled, st.ID)
+	return r.endPath(tx, st.Context, true)
+}
+
 func (b *Board) recoverRuns(tx *sql.Tx) error {
-	if _, err := tx.Exec("UPDATE steps SET phase='ready',started_at=NULL WHERE phase='evaluating'"); err != nil {
+	if _, err := tx.Exec("UPDATE steps SET phase='ready',started_at=CASE WHEN id IN (SELECT step_id FROM agent_call_state WHERE continuation_json IS NOT NULL) THEN started_at END WHERE phase='evaluating'"); err != nil {
 		return err
 	}
 	list, err := collect(tx, runSQL+" WHERE "+liveRuns, scanRun)
@@ -452,12 +465,14 @@ func (b *Board) recoverRuns(tx *sql.Tx) error {
 			return err
 		}
 		for _, st := range pending {
-			d := bp.Diagnostic{Code: "interrupted", NodeID: st.NodeID, Message: "调用已中断，请核对外部结果后决定是否重试"}
-			if err = finishRecord(tx, st.ID, "interrupted", "", object{}, &d); err != nil {
+			if _, err = tx.Exec("UPDATE interactions SET state='stopped',answered_at=? WHERE step_id=? AND state='pending'", now(), st.ID); err != nil {
 				return err
 			}
-			r.State.Unhandled = append(r.State.Unhandled, st.ID)
-			if err = r.endPath(tx, st.Context, true); err != nil {
+			if _, err = tx.Exec("UPDATE agent_call_state SET continuation_json=NULL WHERE step_id=?", st.ID); err != nil {
+				return err
+			}
+			d := bp.Diagnostic{Code: "interrupted", NodeID: st.NodeID, Message: "调用已中断，请核对外部结果后决定是否重试"}
+			if err = r.interrupted(tx, st, &d); err != nil {
 				return err
 			}
 		}
@@ -474,6 +489,9 @@ func stopRun(tx *sql.Tx, r *Run) error {
 	}
 	ts := now()
 	if _, err := tx.Exec("UPDATE interactions SET state='stopped',answered_at=? WHERE state='pending' AND step_id IN (SELECT id FROM steps WHERE run_id=?)", ts, r.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE agent_call_state SET continuation_json=NULL WHERE continuation_json IS NOT NULL AND step_id IN (SELECT id FROM steps WHERE run_id=?)", r.ID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("UPDATE steps SET phase='stopped',finished_at=? WHERE run_id=? AND phase IN ('ready','waiting','calling','evaluating')", ts, r.ID); err != nil {

@@ -3,6 +3,7 @@ package blueprint
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/kkqy/vibekanban/docs/design"
@@ -23,7 +24,7 @@ func fixture[T any](t *testing.T, name string) T {
 
 func TestTemplates(t *testing.T) {
 	c := fixture[Catalog](t, "catalog")
-	for _, name := range []string{"default-development", "inventory", "review-agent", "parallel-review", "delivery", "task-session", "verified-development"} {
+	for _, name := range []string{"default-development", "clarify-development", "inventory", "review-agent", "parallel-review", "delivery", "task-session", "verified-development"} {
 		t.Run(name, func(t *testing.T) {
 			g := fixture[Graph](t, name)
 			plan, issues := Compile(g, c)
@@ -165,7 +166,7 @@ func TestSessionPinsAreExplicitReferences(t *testing.T) {
 	for id, layout := range plan.Layout {
 		for _, p := range layout.Ports {
 			if p.Direction == "in" && (id == "call" && p.ID == "session" ||
-				id == "continue" && p.Kind == "data" && p.ID != "session" && p.ID != "prompt" && p.ID != "timeout") {
+				id == "continue" && p.Kind == "data" && !slices.Contains([]string{"session", "prompt", "timeout", "allowQuestions", "interactive", "onLimit"}, p.ID)) {
 				t.Fatal("两种调用的固定参数不应混用", p)
 			}
 		}

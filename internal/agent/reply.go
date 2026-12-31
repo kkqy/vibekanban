@@ -32,6 +32,13 @@ func (r *Result) addUsage(client string, tokens gjson.Result) {
 		collect("cachedInputTokens", "cached_input_tokens")
 		collect("reasoningTokens", "reasoning_output_tokens")
 		collect("totalTokens", "total_tokens")
+	case "app-server":
+		collect("inputTokens", "inputTokens")
+		collect("outputTokens", "outputTokens")
+		collect("cachedInputTokens", "cachedInputTokens")
+		collect("cacheWriteTokens", "cacheWriteInputTokens")
+		collect("reasoningTokens", "reasoningOutputTokens")
+		collect("totalTokens", "totalTokens")
 	case "claude":
 		collect("inputTokens", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 		collect("outputTokens", "output_tokens")
@@ -77,6 +84,29 @@ func (r *Result) addUsage(client string, tokens gjson.Result) {
 	}
 }
 
+// 只根据客户端结构化错误判定。普通 429、网络断开和自由文本不推测套餐剩余量。
+func (r *Result) readLimit(v gjson.Result) {
+	for _, key := range []string{"codexErrorInfo", "code", "type", "data.code", "data.type"} {
+		switch v.Get(key).Str {
+		case "usageLimitExceeded", "usage_limit_reached", "insufficient_quota", "quota_exceeded":
+			r.Limit = "quota"
+		case "rateLimitExceeded", "rate_limit_exceeded", "rate_limit_error", "rate_limit":
+			r.Limit = "rate"
+		default:
+			continue
+		}
+		break
+	}
+	if r.Limit != "" {
+		for _, key := range []string{"resets_at", "resetsAt", "reset_at", "data.resets_at", "data.resetsAt", "data.reset_at"} {
+			if ts := v.Get(key).Int(); ts > 0 {
+				r.ResetsAt = ts
+				break
+			}
+		}
+	}
+}
+
 // 工具事件和推理过程不参与蓝图的具名输出解析。
 func parseReply(client, raw string) (Result, error) {
 	var result Result
@@ -105,6 +135,10 @@ func parseReply(client, raw string) (Result, error) {
 			if result.Model == "" {
 				result.Model = strings.Join(slices.Sorted(maps.Keys(models)), "、")
 			}
+			result.readLimit(v.Get("error"))
+			if result.Limit != "" {
+				result.SessionID = v.Get("session_id").Str
+			}
 			if v.Get("is_error").Bool() {
 				return result, errors.New(cmp.Or(v.Get("result").Str, "Claude Code 调用失败"))
 			}
@@ -130,6 +164,9 @@ func parseReply(client, raw string) (Result, error) {
 		}
 		event := gjson.Parse(line)
 		kind := event.Get("type").Str
+		if kind == "turn.failed" || client == "opencode" && kind == "error" {
+			result.readLimit(event.Get("error"))
+		}
 		if client == "codex" {
 			switch kind {
 			case "thread.started":

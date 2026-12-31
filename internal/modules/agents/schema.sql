@@ -1,3 +1,21 @@
+CREATE TABLE IF NOT EXISTS agent_call_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    step_id INTEGER NOT NULL REFERENCES steps(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_events_by_step ON agent_call_events(step_id,id);
+
+CREATE TABLE IF NOT EXISTS agent_call_state (
+    step_id INTEGER PRIMARY KEY REFERENCES steps(id) ON DELETE CASCADE,
+    session_ref TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    continuation_json TEXT
+);
+CREATE INDEX IF NOT EXISTS agent_session_calls ON agent_call_state(session_ref,step_id);
+
 -- 模块启停不影响持久化数据。与早期看板 v1 至 v5 版本的表结构共用。
 CREATE TABLE IF NOT EXISTS extensions (
     id TEXT PRIMARY KEY,

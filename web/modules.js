@@ -5,6 +5,7 @@ import { icon } from './icons.js'
 const agent = () => import('./modules/agent.js')
 export const moduleViews = new Map([
   ['agents', agent],
+  ['agent-calls', () => import('./modules/agent-calls.js')],
   ['suppliers', agent],
   ['documents', () => import('./modules/documents.js')],
 ])

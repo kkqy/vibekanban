@@ -1,4 +1,37 @@
 {
+  "git.workspace": {
+    "summary":"从指定提交创建独立任务分支，已有工作区会再次打开。",
+    "usage":["把任务接到目标任务。后续代理、项目命令、Git、文件和发布产物在任务目录中执行。起始版本默认使用当前提交。"],
+    "example":"将设置任务状态的任务输出连接到这里，再调用开发代理。",
+    "notes":["项目须位于 Git 仓库根目录，有当前分支和初始提交。未提交的项目文件不会带入任务。第一次打开时的项目分支是合并目标。"],
+    "keywords":["工作树","隔离","worktree"],"related":["git.changes","git.review"]
+  },
+  "git.changes": {
+    "summary":"查看当前任务相对起始版本的修改。",
+    "usage":["先打开任务工作区。差异包含新文件，忽略 Git 已排除的文件。"],
+    "example":"连接展示 Git 补丁，在任务成果中展示改动。",
+    "keywords":["变更","补丁"],"related":["git.workspace","ui.diff.patch"]
+  },
+  "git.review": {
+    "summary":"在任务分支提交修改，等待用户查看并验收。",
+    "usage":["把测试输出和独立审查意见接入。接受时输出验收提交，退回时输出修改意见。可在任务的「改动」页查看本次验收，复验时可只看上次验收后的修改。"],
+    "notes":["送审时自动提交任务目录里所有未被 Git 忽略的改动，包括未跟踪文件。请先配置 Git 提交者姓名和邮箱。"],
+    "example":"把要求修改出口连回开发会话，再运行测试。",
+    "keywords":["人工验收","退回"],"related":["git.merge","session.continue"]
+  },
+  "git.merge": {
+    "summary":"合并已经验收的任务提交。",
+    "usage":["连接人工验收输出的提交。项目应停留在原分支，先处理未提交的修改。需求或工作区内容变更后须重新验收。"],
+    "notes":["合并检查需要支持 merge-tree --write-tree 的 Git。若出现冲突，在保留的任务工作区合入目标分支，解决冲突并提交，再从头执行开发验收模板。"],
+    "example":"合并成功后设置任务状态为已完成。合并检查失败时保留工作树。",
+    "keywords":["合并","冲突"],"related":["git.review","git.cleanup"]
+  },
+  "git.cleanup": {
+    "summary":"移除已合并的独立任务目录，保留任务分支。",
+    "usage":["接在合并成功之后。Git 拒绝移除时请先检查工作区。"],
+    "example":"确认成果已合并后移除工作树。",
+    "keywords":["移除","清理"],"related":["git.merge","git.workspace"]
+  },
   "git.status": {
     "summary": "检查项目的 Git 分支和本地文件变更情况。",
     "usage": [

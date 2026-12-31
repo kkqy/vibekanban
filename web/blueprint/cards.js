@@ -129,7 +129,11 @@ export function nodeIcon(kind, glyph = nodeDefinition(kind)?.icon) {
 
 export function stepLabel(kind, step) {
   if (step.error?.code === 'agent_blocked') return '受阻'
+  if (step.phase === 'calling' && step.requestId) return '等待处理'
   if (step.phase !== 'waiting') return statusNames[step.phase]
+  if (kind === 'git.review') return '待验收'
+  if (kind === 'agent.handoff') return '核对交接'
+  if (step.wakeAt && ['agent.call', 'session.continue'].includes(kind)) return '等待恢复'
   if (step.wakeAt) return kind === 'delay' ? '延时中' : '等待条件'
   if (kind === 'debug.break') return '断点暂停'
   return step.requestId ? '待回答' : '待汇合'
@@ -141,7 +145,7 @@ function nodeState(s, n, singleExit) {
   const active = steps.filter((st) => !st.finishedAt)
   if (active.length) {
     const st = active.at(-1)
-    const waiting = st.phase === 'waiting'
+    const waiting = st.phase === 'waiting' || (st.phase === 'calling' && st.requestId)
     const label = waiting
       ? stepLabel(n.members ? s.layout[st.nodeId].kind : n.kind, st)
       : st.phase === 'ready' || (st.phase === 'evaluating' && n.kind === 'session.continue')

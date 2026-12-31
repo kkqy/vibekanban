@@ -47,7 +47,10 @@ export function requestsPage() {
     ${button('reload', '刷新', 'refresh')}</div>`
   if (!list.length) return header + empty('inbox', '没有待处理的请求',
     '当前项目的蓝图需要输入或选择时，请求会出现在这里。', actionLink('board', '返回看板', 'board'))
-  const kind = (q) => ({ breakpoint: '断点', buttons: '选择下一步', input: '填写信息' }[q.kind] || (q.multiple ? '多选' : '单选'))
+  const kind = (q) => ({
+    breakpoint: '断点', buttons: '选择下一步', input: '填写信息', agent_question: '代理提问',
+    agent_native: '客户端等待处理', workspace_review: '任务验收', handoff: '核对交接',
+  }[q.kind] || (q.multiple ? '多选' : '单选'))
   const title = (q) => esc(q.prompt || prompts[q.kind])
   const entry = (q, index) => {
     const trail = state.style === 'd'
@@ -59,7 +62,8 @@ export function requestsPage() {
         ${q.multiple ? `<small>选择 ${q.min} 至 ${q.max} 项</small>` : ''}${taskLinks(q.taskIds)}</div>
       </div>
       <div class="actions wrap">${actionLink('run/' + q.runId + '/' + q.stepId, '查看执行', 'network', 'btn compact')}
-        ${requestButton(q.id, q.kind === 'breakpoint' ? '查看断点' : '现在回答')}</div></article>`
+        ${q.kind.startsWith('agent_') ? actionLink('agent-calls/' + q.stepId, '查看调用', 'robot', 'btn compact') : ''}
+        ${requestButton(q.id, { breakpoint: '查看断点', agent_native: '处理请求', workspace_review: '验收改动', handoff: '核对内容' }[q.kind] || '现在回答')}</div></article>`
   }
   if (state.style === 'b' || state.style === 'e')
     return header + recordQueue(list, (q) => q.id, (q) => `<span class="row">${badge('waiting', kind(q))}

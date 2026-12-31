@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/modules/command"
 	nm "github.com/kkqy/vibekanban/internal/nodemodule"
@@ -39,8 +40,31 @@ type Service struct {
 	Wait     func()
 }
 
+// Continuation 保存进程退出后再次进入同一节点所需的会话、用量和时限。
+type Continuation struct {
+	Session     string
+	Round       int
+	Corrections int
+	TimeoutNS   int64
+	DurationNS  int64
+	Usage       map[string]int64
+	UsageCalls  int
+	Prompt      string
+	Question    string
+	WakeAt      int64
+}
+
+type Supplement string
+
+func (s Supplement) Error() string { return string(s) }
+
 // Action 由宿主为每个长任务创建。Begin 在调用前持久化请求，Commit 与步骤结果一起提交。
 type Action struct {
+	Round      func(context.Context, context.CancelCauseFunc, chan agent.Input, bp.Values) error
+	StepID     int64
+	Resume     *Continuation
+	WaitFor    *Continuation
+	Event      func(round int, session, kind string, data bp.Values)
 	Project    Project
 	Timeout    time.Duration
 	Exit       string

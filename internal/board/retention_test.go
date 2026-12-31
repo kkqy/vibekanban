@@ -34,6 +34,8 @@ func TestRetentionKeepsWholeChainsAndReferencedVersions(t *testing.T) {
 		stepID := must(must(b.writer.Exec(`INSERT INTO steps(run_id,branch_id,node_id,input_port,phase,context_json,created_at,finished_at)
 			VALUES(?,'a','start','in','succeeded','{}',1,1)`, root)).LastInsertId())
 		must(b.writer.Exec("INSERT INTO interactions(id,step_id,state,prompt_json,created_at,answered_at) VALUES(?,?,'submitted','{}',1,1)", root, stepID))
+		must(b.writer.Exec("INSERT INTO agent_call_state(step_id,session_ref,round) VALUES(?,'keep',1)", stepID))
+		must(b.writer.Exec("INSERT INTO agent_call_events(step_id,round,kind,payload_json,created_at) VALUES(?,1,'message','{}',1)", stepID))
 		logTime := int64(1)
 		if root == "recent" {
 			logTime = now()
@@ -61,6 +63,12 @@ func TestRetentionKeepsWholeChainsAndReferencedVersions(t *testing.T) {
 	}
 	if len(must(b.Versions(g.ID))) != 3 || len(must(b.TaskDetail(card, true))["sessions"].([]object)) != 1 {
 		t.Fatal("应保留使用中的版本、卡片和会话")
+	}
+	for _, table := range []string{"agent_call_events", "agent_call_state"} {
+		var count int
+		if err := b.db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 2 {
+			t.Fatal(table, err, count)
+		}
 	}
 	if *must(b.CleanHistory(30)).Removed != (HistoryCounts{}) {
 		t.Fatal("不能重复清理")

@@ -10,6 +10,26 @@ import (
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 )
 
+func TestAgentQuestionProtocol(t *testing.T) {
+	c := bp.Catalog{}
+	for _, fields := range [][]bp.Field{nil, {{ID: "passed", Type: "bool"}}} {
+		raw := `{"status":"needs_input","reason":"是否保留筛选？","summary":"已核对订单","outputs":null}`
+		if _, _, d := Reply(c, "a", fields, raw); d == nil || d.Code != "output_format" || strings.Contains(string(Schema(c, fields)), "needs_input") {
+			t.Fatal("改变了原有协议", d)
+		}
+		out, summary, d := parseReply(c, "a", fields, raw, true)
+		if d == nil || d.Code != "agent_question" || d.Message != "是否保留筛选？" || summary != "已核对订单" || out["passed"] != nil || !strings.Contains(string(schemaFor(c, fields, true)), "needs_input") {
+			t.Fatal(out, summary, d)
+		}
+		if _, _, d := parseReply(c, "a", fields, strings.Replace(raw, "needs_input", "blocked", 1), true); d == nil || d.Code != "agent_blocked" {
+			t.Fatal(d)
+		}
+		if _, _, d := parseReply(c, "a", fields, strings.Replace(raw, "null", `{"passed":true}`, 1), true); d == nil || d.Code != "output_format" {
+			t.Fatal(d)
+		}
+	}
+}
+
 func TestAgentReplySeparatesStatusFromContent(t *testing.T) {
 	c := bp.Catalog{}
 	const nodeID = "continue"

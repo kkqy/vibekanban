@@ -14,6 +14,7 @@
 | 节点模块 | [模块接口与扩展示例](design/modules.md) | [Git 模块](../internal/modules/git/git.go) · [注册表](../internal/modules/modules.go) |
 | 执行引擎 | [调度、汇合、交互、恢复与版本](design/runtime.md) | [执行验收](design/acceptance.md#交互执行与恢复) |
 | 代理和工具 | [供应商、客户端、代理配置与扩展](design/agents.md) | [代理验收](design/acceptance.md#agent-调用与扩展) |
+| Agent 调用管理 | [对话、执行过程与人工介入](design/agent-runs.md) | [实施进度与验收](design/agent-runs-plan.md) · [开发中澄清需求示例](design/examples/clarify-development.json) |
 | 外部应用 | [操作调用与产物下载](open-api.md) · [运行语义](design/runtime.md#操作调用与答复) | [示例项目](design/examples/text-to-file.json) · [产物表](design/artifacts.sql) · [应用与调用表](design/operations.sql) |
 | HTTP 与 Web | [接口用法、页面和交互](design/web.md) | [OpenAPI 3.1 契约](design/openapi.yaml) |
 
@@ -66,7 +67,7 @@ flowchart LR
 | [main.go](../main.go)、[http.go](../http.go)、[auth.go](../auth.go) | 进程生命周期、配置、静态资源、登录会话、跨站写入限制、SSE | 按资源注册新路由，HTTP 只解码、调用用例和返回可定位的错误 |
 | [store.go](../internal/board/store.go) | `Board` 作为用例入口，数据库连接、写入串行化、变更通知 | 启动依次迁移、恢复、调度。表中保存运行事实，内存维护编译缓存、活动调用和安装进度。进度日志只通知界面，产生就绪步骤时同时唤醒调度器 |
 | [tasks.go](../internal/board/tasks.go)、[execute.go](../internal/board/execute.go) | 任务内容版本、进程取消、全局与项目并发额度 | 以任务变更、事件分发和执行推进取代按任务出队及固定分工。可按执行或整条事件链停止，主、子代理均由图调用 |
-| [workspace.go](../internal/board/workspace.go) | 旧工作树、文件和补丁查看 | 项目可以是普通目录，默认工作目录为项目自身。保留旧成果的读取路径 |
+| [任务工作区](../internal/board/task_workspace.go) · [补丁](../internal/board/workspace.go) | 独立工作树、验收、合并与清理 | Git 项目可选择启用，普通项目沿用原目录。保留旧成果的读取路径 |
 | [project_setup.go](../internal/board/project_setup.go) · [project-setup.js](../web/project-setup.js) | 新建、打开或克隆项目 | 浏览服务端目录，预览名称与路径，确认手填值冲突时的建议，准备目录后再登记项目 |
 | [internal/blueprint](../internal/blueprint) | 纯 Go，输入是定义、类型目录和值 | 编译图、校验引脚、按需解释数据线、拼装提示词和校验具名输出。通过调用参数接收读取函数，不依赖 HTTP、SQL 或具体代理 |
 | [internal/agent](../internal/agent) | 四种外部客户端、供应商接入、启动方案、导入器和工具连接 | 解析模型与参数，启动外部进程，必要时按次转接协议。保留原始回复，支持独立调用 MCP 工具 |

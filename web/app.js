@@ -164,7 +164,7 @@ async function load(changes) {
       graph && full ? request('nodes') : S.nodes,
       S.loaded ? S.builtins : request('types'),
       pages,
-      loadModule ? pages.then(list => list.some(p => p.path === modulePath) ? loadModule() : null) : loadView(page),
+      loadModule ? pages.then(list => (page === 'agent-calls' && id) || list.some(p => p.path === modulePath) ? loadModule() : null) : loadView(page),
     ])
   const management = isManagement(modulePages)
   const linked =

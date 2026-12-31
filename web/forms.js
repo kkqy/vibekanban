@@ -160,12 +160,80 @@ export async function triggerOperation(op, taskId, documentId) {
 export async function answerRequest(id) {
   const q = await request('requests/' + id)
   if (q.state !== 'pending') {
+    if (q.kind === 'agent_question' || q.kind === 'agent_native') {
+      showModal(
+        '已结束的请求',
+        `<pre class="path">${esc(q.prompt)}</pre><p>${esc(q.answer?.text || '此请求已关闭')}</p>
+        ${actionLink('agent-calls/' + q.stepId, '查看此次调用', 'robot', 'text-btn')}`
+      )
+      return
+    }
     toast('该请求已经结束')
     return
   }
   const r = await request('runs/' + q.runId + '?summary=true')
   const rev = await request('blueprints/' + r.run.blueprintId + '?version=' + r.run.version)
   const ctx = `<small>${esc(byID(state.projects, q.projectId)?.name)} / ${esc(rev.blueprint.name)} v${r.run.version}${q.taskIds.length ? ' / 任务 #' + q.taskIds.join('、#') : ''}</small>`
+  // 查看来源时保留弹窗里尚未发送的回答和编辑内容。
+  const callLink = (stepId, label) =>
+    `<a href="#agent-calls/${esc(stepId)}" target="_blank" rel="noopener" class="text-btn">${label}（新标签页）</a>`
+  if (q.kind === 'handoff') {
+    modalForm(
+      '发送交接内容',
+      ctx +
+        `<label>可直接删改后再发送<textarea rows="14" required name="text">${esc(q.text)}</textarea></label>
+      ${callLink(q.source, '查看来源调用')}`,
+      '确认并继续',
+      async (data) => {
+        await post('requests/' + id + '/answer', { action: 'submit', values: { text: data.get('text') } })
+        changed(q.projectId)
+      },
+      'wide'
+    )
+    return
+  }
+  if (q.kind === 'workspace_review') return (await import('./modules/workspace.js')).reviewWorkspace(q)
+  if (q.kind === 'agent_native') {
+    const fields = q.fields || []
+    const controls = fields.length
+      ? fields
+          .map(
+            (f, i) => `<label>${esc(f.label)}
+      <input required name="answer-${i}" list="answers-${i}"><datalist id="answers-${i}">${(f.options || []).map((v) => option(v, v)).join('')}</datalist></label>`
+          )
+          .join('')
+      : '<label>本次决定<select required name="decision"><option value="">请选择</option><option value="decline">拒绝</option><option value="accept">批准本次操作</option></select></label>'
+    modalForm(
+      'Codex 等待处理',
+      ctx +
+        `<pre class="path">${esc(q.prompt)}</pre><p>${esc(q.reason || '')}</p>${controls}<small>进程仍在运行，调用时限继续计算。</small>
+      ${callLink(q.stepId, '查看此次调用')}`,
+      '发送决定',
+      async (data) => {
+        const values = fields.length
+          ? Object.fromEntries(fields.map((f, i) => [f.id, data.get('answer-' + i)]))
+          : { decision: data.get('decision') }
+        await post('requests/' + id + '/answer', { action: 'submit', values })
+        changed(q.projectId)
+      }
+    )
+    return
+  }
+  if (q.kind === 'agent_question') {
+    modalForm(
+      'Agent 等待回答',
+      ctx +
+        `<p class="answer-prompt">${esc(q.prompt)}</p>
+      <label>你的回答<textarea name="answer" required rows="4"></textarea></label>
+      ${callLink(q.stepId, '查看此次调用')}`,
+      '回答并继续',
+      async (data) => {
+        await post('requests/' + id + '/answer', { action: 'submit', values: { text: data.get('answer') } })
+        changed(q.projectId)
+      }
+    )
+    return
+  }
   if (q.kind === 'buttons' || q.kind === 'breakpoint') {
     const paused = q.kind === 'breakpoint'
     const view = paused

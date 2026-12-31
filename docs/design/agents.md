@@ -4,6 +4,8 @@
 
 ## 模块职责
 
+独立调用页面、过程事件、人工回答和原生交互见[Agent 调用管理设计](agent-runs.md)和[实施计划](agent-runs-plan.md)。
+
 在「系统设置 → 模块管理」启停 Agent 模块。停用后，生效版使用 Agent 模块的蓝图暂停接收新事件。已开始的执行和其他蓝图可以继续运行。恢复后可沿用原有代理配置和会话。
 
 - [模块定义](../../internal/modules/agents/nodes.go)提供「代理和工具」和「任务管理」中的九个节点、代理类型、客户端枚举、管理页面及[节点帮助](../../internal/modules/agents/help.json)。会话沿用只传标识的运行时引用。节点标识和已有引脚保持不变。
@@ -93,7 +95,7 @@
 
 ## 执行接口和调用记录
 
-[代理调用](../../internal/modules/agents/service/runner.go)负责准备请求和校验具名输出。[Runner](../../internal/modules/agents/service/service.go) 接收 [agent.Request](../../internal/agent/agent.go)，根据 [命令行适配器](../../internal/agent/cli.go) 启动进程。命令异常退出时同时保留可得的标准输出与错误信息。
+[节点入口](../../internal/modules/agents/service/runner.go)负责准备请求。[调用服务](../../internal/modules/agents/service/call.go)统一驱动轮次、校验输出、决定修正或等待。[调用记录](../../internal/modules/agents/service/history.go)负责按项目、任务和会话查询摘要、事件及额度观测。[Runner](../../internal/modules/agents/service/service.go) 接收 [agent.Request](../../internal/agent/agent.go)，根据 [命令行适配器](../../internal/agent/cli.go) 启动进程。命令异常退出时同时保留可得的标准输出与错误信息。
 
 | 边界 | 输入 | 返回和副作用 |
 | --- | --- | --- |
@@ -102,11 +104,11 @@
 | `Server.Tools` | 服务 ID、工作目录 | 工具名、说明、参数定义及可用输出定义 |
 | `Server.Call` | 可取消上下文、服务、工具名、参数 | 工具原始内容、可识别的结构化结果或调用错误 |
 
-执行前在 `steps.call_json.requested` 记录来源、代理值、有效模型和扩展选择。`source` 取 `project / profile / literal / wire / session`，分别对应跟随项目、指定配置、固定值、数据线或已有会话。连线时 `sourceNode` 记录实际取值的节点名称。`prompt` 保存任务提示词及首轮代理指令，`responseInstructions` 保存无人值守指令与结果要求。`agent` 保存首轮引脚原值或续接时的代理配置，`supplier` 保存本次接入快照，`launch` 保存命名启动方案快照，`executable` 记录检测到的程序。`mcpMode, skillMode` 标明继承、覆盖或沿用会话选择，`extensions` 保存最终提供的条目摘要。
+执行前在 `steps.call_json.requested` 记录来源、代理值、有效模型和扩展选择。`source` 取 `project / profile / literal / wire / session`，分别对应跟随项目、指定配置、固定值、数据线或已有会话。连线时 `sourceNode` 记录实际取值的节点名称。`prompt` 保存任务提示词及首轮代理指令，`responseInstructions` 保存本次选用的执行指令与结果要求。`interactive` 记录是否选择 Codex 双向交互。`agent` 保存首轮引脚原值或续接时的代理配置，`supplier` 保存本次接入快照，`launch` 保存命名启动方案快照，`executable` 记录检测到的程序。`mcpMode, skillMode` 标明继承、覆盖或沿用会话选择，`extensions` 保存最终提供的条目摘要。
 
 `outputs_json` 存业务回复、会话引用及通过校验的动态输出。步骤结束时，`call_json.reported.status` 记录最终结果，`corrections` 记录实际修正次数。具名输出校验通过时，代理提供的补充说明单独保存到 `reported.summary`。校验失败时仍保留可用的会话引用，便于从失败分支继续处理。进度和修正原因写入 `run_logs`。启动方案只记录配置路径或名称。
 
-`reported.calls` 包含首轮与自动修正，`durationMs` 累加各轮执行器耗时，包含报错轮次，不计排队时间。`usageCalls` 统计其中有总词元数的调用次数，便于核对用量覆盖情况。一次客户端调用内部可能发出多个模型请求。`reported.model` 取最近一次有报告的轮次。客户端只给出分模型计数时，按模型名排序并列出。
+`reported.calls` 包含首轮、自动修正、回答续接、结束当前轮后补充和额度恢复，`durationMs` 累加各轮执行器耗时，包含报错轮次，不计排队时间。`usageCalls` 统计其中有总词元数的调用次数，便于核对用量覆盖情况。一次客户端调用内部可能发出多个模型请求。`reported.model` 取最近一次有报告的轮次。客户端只给出分模型计数时，按模型名排序并列出。
 
 `reported.usage` 逐轮累加，输入 `inputTokens` 已包含缓存读取和写入，输出 `outputTokens` 已包含推理。明细 `cachedInputTokens`、`cacheWriteTokens`、`reasoningTokens` 不再重复计入总量。`totalTokens` 优先使用已报告的总数，否则在输入、输出均已知时相加。未上报的字段省略，旧记录仍可查看。
 
@@ -120,7 +122,7 @@
 
 ### 客户端原生配置
 
-各客户端用 `--model` 接收主模型。首轮和续接均按[免审批模式](../configuration.md#执行权限)启动，代理可以修改运行账户有权写入的工作目录外文件。Linux 和 macOS 上 Claude Code 要求以非 root 用户运行。
+单向调用用 `--model` 接收主模型。首轮和续接默认按[免审批模式](../configuration.md#执行权限)启动，代理可以修改运行账户有权写入的工作目录外文件。Linux 和 macOS 上 Claude Code 要求以非 root 用户运行。
 
 | 客户端 | `modelOptions` 的落点 |
 | --- | --- |
@@ -155,9 +157,17 @@
 
 「获取会话代理」输出首轮确定的代理值，可接入「调用 Agent」另开对话。会话历史、上下文保留和压缩均由客户端管理，看板不会回放步骤记录。跨次执行的连线示例见[任务讨论](nodes.md#在同一张任务上继续讨论)，目录要求见[配置说明](../configuration.md#选择代理和模型)。
 
+## 过程和交互
+
+[逐行适配](../../internal/agent/events.go)在完整行到达时提取公开消息和工具状态。Codex 的推理事件不进入时间线。OpenCode 按同一消息 ID 拼接文本，最终结果仍由原有解析器提取。Claude Code、Gemini CLI 和单次脚本以返回内容为准。诊断日志与结构化事件分别展示。
+
+打开「Codex 实时交互」后，[双向适配](../../internal/agent/codex_live.go)通过标准输入输出连接 `codex app-server`，用 `thread/start` 或 `thread/resume` 指定目录、模型和按需审批策略，`turn/start` 发送提示词和输出约束。即时补充等待 `turn/steer` 回应。原生请求绑定客户端请求 ID、步骤和轮次。只支持当次批准或拒绝，不授予永久权限。秘密输入不能通过待处理收集。详见[客户端实测范围](agent-runs.md#真正的运行中交互)。
+
+「生成交接内容」从指定会话在当前项目最近结束的已采集调用，或本执行路径上最近的代理步骤选取材料。用户在「待处理」核对后将 `text` 连到新「调用 Agent」的提示词，来源写进 `handoffStep`，原生会话、密钥和账号配置由各客户端独立管理。
+
 ## 无人值守回复与具名输出
 
-[代理回复协议](../../internal/modules/agents/service/reply.go)为「调用 Agent」和「继续会话」生成相同的执行约定。每轮在任务、技能和 MCP 说明之后追加指令，要求代理根据项目现状自主选择方案、验证成果并给出结论。代理无法独立解决的问题以受阻或失败结束。只有显式交互节点和断点创建待处理请求。
+[代理回复协议](../../internal/modules/agents/service/reply.go)为「调用 Agent」和「继续会话」生成相同的执行约定。每轮在任务、技能和 MCP 说明之后追加指令，要求代理根据项目现状自主选择方案、验证成果并给出结论。代理无法独立解决的问题以受阻或失败结束。默认模式下不把普通提问当成暂停信号。开启「允许 Agent 提问」后，提示词和输出约束增加 `needs_input`。
 
 四种客户端都按下列格式提供最终回复。例如，开发代理完成了一次评估并给出业务结论。
 
@@ -173,6 +183,7 @@
 | 状态 | 回复内容与蓝图出口 |
 | --- | --- |
 | `completed` | 未声明具名输出时，`summary` 填写完整正文，`outputs` 为 `null`。有具名输出时，`outputs` 按字段 ID 提供业务对象。`raw` 引脚在这两种情况下分别显示为「回复正文」和「结果 JSON」，对应完整正文和业务对象的 JSON。有效的 `false` 或「不通过」也走成功出口 |
+| `needs_input` | 仅在允许提问时有效。`reason` 是明确问题，`summary` 为进度，`outputs` 必须为 `null`。有可续接会话时原步骤等待答复，否则按受阻处理 |
 | `blocked` | 缺少必要条件，在 `reason` 写明原因，`summary` 可记录进度，`outputs` 为 `null`。走失败出口，错误码为 `agent_blocked` |
 | `failed` | 已尝试执行但无法完成，按受阻时的格式说明失败原因。走失败出口，错误码为 `agent_failed` |
 

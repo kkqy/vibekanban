@@ -3,28 +3,34 @@ package board
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"log"
 	"os"
 	"time"
 
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
+	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules"
 	"github.com/kkqy/vibekanban/internal/modules/agents"
 	"github.com/kkqy/vibekanban/internal/modules/agents/service"
 )
 
 type work struct {
-	run          Run
-	step         Step
-	plan         *bp.Plan
-	node         bp.Node
-	project      Project
-	inputs       bp.Evaluation
-	commit       func(*sql.Tx) error
-	sessionID    string
-	taskVersions map[int64]int64
-	ctx          context.Context
-	cancel       context.CancelFunc
+	workspace       *taskWorkspace
+	review          object
+	run             Run
+	step            Step
+	plan            *bp.Plan
+	node            bp.Node
+	project         Project
+	inputs          bp.Evaluation
+	commit          func(*sql.Tx) error
+	sessionID       string
+	previousCall    object
+	resume, waitFor *modhost.Continuation
+	taskVersions    map[int64]int64
+	ctx             context.Context
+	cancel          context.CancelFunc
 }
 
 // 断点挂起本次执行的后续步骤，已开始的外部调用仍可记录结果。
@@ -32,10 +38,12 @@ const runnable = ` NOT EXISTS(SELECT 1 FROM interactions question JOIN steps pau
  WHERE question.state='pending' AND paused.run_id=s.run_id AND json_extract(question.prompt_json,'$.kind')='breakpoint')`
 
 func (b *Board) schedule() {
+	// 到点但没有名额的调用由 release 唤醒，计时器只负责上次扫描后才到期的步骤。
+	var scannedAt int64
 	for b.ctx.Err() == nil {
 		var timer <-chan time.Time
 		var due sql.NullInt64
-		err := b.db.QueryRow("SELECT min(s.wake_at) FROM steps s WHERE s.phase='waiting' AND s.wake_at IS NOT NULL AND " + runnable).Scan(&due)
+		err := b.db.QueryRow("SELECT min(s.wake_at) FROM steps s WHERE s.phase='waiting' AND s.wake_at>? AND "+runnable, scannedAt).Scan(&due)
 		if err != nil {
 			log.Printf("查询等待时间失败 %v", err)
 		}
@@ -49,6 +57,7 @@ func (b *Board) schedule() {
 		case <-timer:
 		}
 		for b.ctx.Err() == nil {
+			scannedAt = now()
 			w, err := b.claim()
 			if err != nil {
 				log.Printf("认领蓝图步骤失败 %v", err)
@@ -115,6 +124,24 @@ func (b *Board) claim() (*work, error) {
 	}
 	n := p.Nodes[s.NodeID]
 	agent := n.IsAgentCall()
+	var resume *modhost.Continuation
+	var inputs bp.Evaluation
+	var previousCall object
+	if agent && (s.RequestID != "" || s.WakeAt != 0) {
+		var raw, saved, call []byte
+		if err = tx.QueryRow("SELECT s.inputs_json,c.continuation_json,s.call_json FROM steps s JOIN agent_call_state c ON c.step_id=s.id WHERE s.id=?", id).Scan(&raw, &saved, &call); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(raw, &inputs); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(call, &previousCall); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(saved, &resume); err != nil {
+			return nil, err
+		}
+	}
 	pr, err := project(tx, r.ProjectID)
 	if err != nil {
 		return nil, err
@@ -130,7 +157,7 @@ func (b *Board) claim() (*work, error) {
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
 	b.active[s.ID] = runningCall{runID: r.ID, projectID: pr.ID, agent: agent, cancel: cancel}
-	return &work{run: r, step: s, plan: p, node: n, project: pr, ctx: ctx, cancel: cancel}, nil
+	return &work{previousCall: previousCall, resume: resume, inputs: inputs, run: r, step: s, plan: p, node: n, project: pr, ctx: ctx, cancel: cancel}, nil
 }
 
 // 已取参的会话与新步骤共用同一条队列，均受断点、全局和项目上限约束。
@@ -141,6 +168,23 @@ func (b *Board) nextStep(tx *sql.Tx) (int64, error) {
 		if call.agent && call.wait == nil {
 			slots.Take(call.projectID, call.session)
 		}
+	}
+	reserved := map[string]int64{}
+	owners, err := tx.Query("SELECT session_ref,step_id FROM agent_call_state JOIN steps ON steps.id=step_id WHERE continuation_json IS NOT NULL AND finished_at IS NULL")
+	if err != nil {
+		return 0, err
+	}
+	for owners.Next() {
+		var session string
+		var id int64
+		if err = owners.Scan(&session, &id); err != nil {
+			owners.Close()
+			return 0, err
+		}
+		reserved[session] = id
+	}
+	if err = owners.Err(); err != nil {
+		return 0, err
 	}
 	rows, err := tx.Query(`SELECT s.id,s.phase,s.node_id,r.blueprint_id,r.version,p.id,p.concurrency
 		FROM steps s JOIN runs r ON r.id=s.run_id JOIN blueprints b ON b.id=r.blueprint_id JOIN projects p ON p.id=b.project_id
@@ -162,7 +206,7 @@ func (b *Board) nextStep(tx *sql.Tx) (int64, error) {
 				continue
 			}
 			if call.agent {
-				if !slots.Available(pid, limit, call.session) {
+				if owner := reserved[call.session]; owner != 0 && owner != id || !slots.Available(pid, limit, call.session) {
 					continue
 				}
 				slots.Take(pid, call.session)
@@ -170,6 +214,9 @@ func (b *Board) nextStep(tx *sql.Tx) (int64, error) {
 			close(call.wait)
 			call.wait = nil
 			b.active[id] = call
+			continue
+		}
+		if _, ok := b.active[id]; ok {
 			continue
 		}
 		if !slots.Available(pid, limit, "") {
@@ -196,11 +243,23 @@ func (b *Board) perform(w *work) {
 	if !evaluate && w.node.Kind == "while" {
 		evaluate = !w.run.State.Loops[w.step.Context.Frames[0]].Break
 	}
-	if !delayDone && evaluate {
+	if w.step.Context.Workspace != 0 && w.node.Kind != "git.workspace" {
+		ws, err := workspaceByTask(b.db, w.step.Context.Workspace)
+		if err != nil || ws.Root != w.project.Path || ws.Project != w.project.ID {
+			d = &bp.Diagnostic{Code: "workspace_missing", NodeID: w.node.ID, Message: "任务工作区已移除或项目目录已变更"}
+		} else {
+			w.workspace = &ws
+			w.project.Path = ws.Directory
+		}
+	}
+	if d == nil && !delayDone && evaluate && w.resume == nil {
 		w.inputs, d = b.resolve(w)
 	}
 	m, def := modules.Lookup(w.node.Kind)
-	if d == nil && def != nil && def.SessionInput != "" {
+	if w.resume != nil {
+		w.sessionID = w.resume.Session
+		b.waitForTurn(w)
+	} else if d == nil && def != nil && def.SessionInput != "" {
 		w.sessionID = service.SessionID(w.inputs.Values[def.SessionInput])
 		if w.sessionID != "" {
 			b.waitForTurn(w)
@@ -228,7 +287,10 @@ func (b *Board) perform(w *work) {
 			if def == nil {
 				break
 			}
-			if def.Execute != nil {
+			if invoke := hostActions[def.Runtime]; invoke != nil {
+				external = true
+				out, call, d = invoke(b, w)
+			} else if def.Execute != nil {
 				external = true
 				out, d = b.executeModule(w, m, def)
 			} else if def.Runtime == "call" || def.Runtime == "tool" || def.Runtime == "invoke" {
@@ -245,6 +307,13 @@ func (b *Board) perform(w *work) {
 		if err != nil {
 			return err
 		}
+		// 续接在启动前失败时，保留首轮的输入、来源以及累计用量。
+		if w.resume != nil && s.Phase == "evaluating" {
+			call = w.previousCall
+			if report, ok := call["reported"].(object); ok {
+				report["status"] = "failed"
+			}
+		}
 		// 手动停止时仍统计已经发生的调用，不写回结果或推进后继节点。
 		if call["reported"] != nil {
 			if _, err = tx.Exec("UPDATE steps SET call_json=? WHERE id=?", encode(call), s.ID); err != nil {
@@ -258,7 +327,7 @@ func (b *Board) perform(w *work) {
 		if err != nil {
 			return err
 		}
-		if !delayDone && s.Phase != "calling" {
+		if !delayDone && s.Phase != "calling" && w.resume == nil {
 			var details any
 			if call != nil {
 				details = encode(call)
@@ -289,6 +358,50 @@ func (b *Board) perform(w *work) {
 				if err := w.commit(tx); err != nil {
 					return err
 				}
+			}
+			if d == nil && w.node.Kind == "git.workspace" {
+				s.Context.Workspace = w.workspace.Task
+				if _, err = tx.Exec("INSERT OR IGNORE INTO run_tasks VALUES(?,?)", r.ID, w.workspace.Task); err != nil {
+					return err
+				}
+			}
+			if d == nil && w.node.Kind == "git.cleanup" {
+				s.Context.Workspace = 0
+			}
+			if d == nil && w.review != nil {
+				if _, err = tx.Exec("INSERT INTO interactions(id,step_id,state,prompt_json,created_at) VALUES(?,?,'pending',?,?)", uid(), s.ID, encode(w.review), now()); err != nil {
+					return err
+				}
+				if _, err = tx.Exec("UPDATE steps SET phase='waiting' WHERE id=?", s.ID); err != nil {
+					return err
+				}
+				return r.refresh(tx)
+			}
+			if w.node.IsAgentCall() {
+				if _, err = tx.Exec("UPDATE interactions SET state='stopped',answered_at=? WHERE step_id=? AND state='pending' AND json_extract(prompt_json,'$.kind')='agent_native'", now(), s.ID); err != nil {
+					return err
+				}
+			}
+			if b.active[s.ID].ending {
+				d = endedAgent(s.NodeID)
+				out = object{}
+			}
+			if w.waitFor != nil && d == nil {
+				if err := waitAgent(tx, w.step.ID, w.waitFor); err != nil {
+					return err
+				}
+				return r.refresh(tx)
+			}
+			if w.resume != nil {
+				if _, err = tx.Exec("UPDATE agent_call_state SET continuation_json=NULL WHERE step_id=?", s.ID); err != nil {
+					return err
+				}
+			}
+			if d != nil && d.Code == "interrupted" {
+				if err = r.interrupted(tx, s, d); err != nil {
+					return err
+				}
+				return r.refresh(tx)
 			}
 			if s.InputPort == "item" {
 				key := s.Context.Frames[0]

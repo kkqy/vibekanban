@@ -11,8 +11,22 @@ import (
 )
 
 func Instructions(catalog bp.Catalog, fields []bp.Field) string {
+	return instructions(catalog, fields, false, false)
+}
+
+func instructions(catalog bp.Catalog, fields []bp.Field, questions, interactive bool) string {
 	var prompt strings.Builder
-	prompt.WriteString(`本轮为无人值守任务。请先核对当前进度，接着完成剩余工作，不要重复执行已完成的操作。遇到选项或歧义时，查阅项目代码、文档和规范，在授权范围内自行选择方案，并简要说明依据。独立验证结果，如实报告。不要请求确认、等待用户回复或用提问代替成果。只有任务明确要求时，计划、问卷等才是最终成果。
+	if interactive {
+		prompt.WriteString("请核对进度，继续完成任务并独立验证结果。确需用户决定时，可使用 request_user_input 提问。工具需要权限时通过客户端请求本次批准。不要在终端等待输入。")
+		if questions {
+			prompt.WriteString("需要结束本轮等待用户时也可返回 needs_input，reason 写明问题，summary 简述进度，outputs 填 null。")
+		}
+	} else if questions {
+		prompt.WriteString(`请先核对进度并继续完成任务，独立验证结果。仅在确实需要用户决定时，结束本轮并返回 needs_input，reason 写明一个具体问题，summary 简述进度，outputs 填 null。不要在终端等待输入。`)
+	} else {
+		prompt.WriteString(`本轮为无人值守任务。请先核对当前进度，接着完成剩余工作，不要重复执行已完成的操作。遇到选项或歧义时，查阅项目代码、文档和规范，在授权范围内自行选择方案，并简要说明依据。独立验证结果，如实报告。不要请求确认、等待用户回复或用提问代替成果。只有任务明确要求时，计划、问卷等才是最终成果。`)
+	}
+	prompt.WriteString(`
 
 最终只返回一个 JSON 对象，不加代码围栏。必须包含且仅包含 status、reason、summary、outputs 四个键。前三项为字符串。status 只能取以下值之一。
 - completed 表示已按本轮要求执行、验证并得出结论，reason 填空字符串。审查不通过等有效结论也使用 completed。不得虚报完成。
@@ -20,6 +34,9 @@ func Instructions(catalog bp.Catalog, fields []bp.Field) string {
 - failed 表示执行失败且无法自行修复，reason 必须写明失败原因。
 blocked 和 failed 时，summary 可说明已完成的部分或填空字符串，outputs 填 null，不要编造结果。
 `)
+	if questions {
+		prompt.WriteString("另允许 needs_input 表示请求用户回答。\n")
+	}
 	if len(fields) == 0 {
 		prompt.WriteString("completed 时，summary 必须提供实际成果的完整正文，不能为空，outputs 填 null。")
 		return prompt.String()
@@ -48,7 +65,12 @@ blocked 和 failed 时，summary 可说明已完成的部分或填空字符串�
 	return prompt.String()
 }
 
-func Schema(catalog bp.Catalog, fields []bp.Field) []byte {
+func Schema(catalog bp.Catalog, fields []bp.Field) []byte { return schemaFor(catalog, fields, false) }
+func schemaFor(catalog bp.Catalog, fields []bp.Field, questions bool) []byte {
+	statuses := []string{"completed", "blocked", "failed"}
+	if questions {
+		statuses = append(statuses, "needs_input")
+	}
 	scalars := map[string]string{"text": "string", "int": "integer", "decimal": "number", "bool": "boolean"}
 	var schema func(string) bp.Values
 	object := func(fields []bp.Field) bp.Values {
@@ -86,7 +108,7 @@ func Schema(catalog bp.Catalog, fields []bp.Field) []byte {
 		"type": "object", "additionalProperties": false,
 		"required": []string{"status", "reason", "summary", "outputs"},
 		"properties": bp.Values{
-			"status":  bp.Values{"type": "string", "enum": []string{"completed", "blocked", "failed"}},
+			"status":  bp.Values{"type": "string", "enum": statuses},
 			"reason":  bp.Values{"type": "string"},
 			"summary": bp.Values{"type": "string"},
 			"outputs": outputs,
@@ -95,14 +117,19 @@ func Schema(catalog bp.Catalog, fields []bp.Field) []byte {
 	return data
 }
 
+type replyEnvelope struct {
+	Status  string         `json:"status"`
+	Reason  string         `json:"reason"`
+	Summary string         `json:"summary"`
+	Outputs jsontext.Value `json:"outputs"`
+}
+
 // Reply 将业务引脚与执行说明分开。客户端可能省略空字段，只校验当前状态需要的内容。
 func Reply(catalog bp.Catalog, nodeID string, fields []bp.Field, raw string) (values bp.Values, summary string, issue *bp.Diagnostic) {
-	var reply struct {
-		Status  string         `json:"status"`
-		Reason  string         `json:"reason"`
-		Summary string         `json:"summary"`
-		Outputs jsontext.Value `json:"outputs"`
-	}
+	return parseReply(catalog, nodeID, fields, raw, false)
+}
+func parseReply(catalog bp.Catalog, nodeID string, fields []bp.Field, raw string, questions bool) (values bp.Values, summary string, issue *bp.Diagnostic) {
+	var reply replyEnvelope
 	out := bp.Values{"raw": raw}
 	invalid := func(message string) (bp.Values, string, *bp.Diagnostic) {
 		return out, "", &bp.Diagnostic{Code: "output_format", NodeID: nodeID, Message: message}
@@ -111,6 +138,11 @@ func Reply(catalog bp.Catalog, nodeID string, fields []bp.Field, raw string) (va
 		return invalid("代理没有按约定格式返回完整结果")
 	}
 	switch reply.Status {
+	case "needs_input":
+		if !questions || strings.TrimSpace(reply.Reason) == "" || string(reply.Outputs) != "null" {
+			return invalid("未开启提问或问题格式不正确")
+		}
+		return out, reply.Summary, &bp.Diagnostic{Code: "agent_question", NodeID: nodeID, Message: strings.TrimSpace(reply.Reason)}
 	case "blocked", "failed":
 		reason := strings.TrimSpace(reply.Reason)
 		if reason == "" {

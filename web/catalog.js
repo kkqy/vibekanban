@@ -380,17 +380,24 @@ function typeForm(t) {
   sel.onchange()
 }
 
-function verificationForm() {
+async function verificationForm() {
   const project = S.project
   if (!project.commands.length) {
     showModal('开发验收模板', `<div class="modal-body">添加一条项目测试命令后，就能让蓝图先运行测试，再交给独立会话审查。</div>
       <footer>${button('close', '取消')}${button('project-edit', '打开项目设置', 'settings', 'btn primary')}</footer>`)
     return
   }
+  // Git 仅提供蓝图节点，模块导航里没有页面可用于判断是否可用。
+  const git = byID(await request('modules'), 'git')
+  const workspace = git?.enabled && !git.problem
+    ? check('workspace', '使用独立 Git 工作区，人工验收后合并') +
+      '<small>请使用 Git 仓库根目录并配置提交身份。验收前会在任务分支提交修改和未忽略的新文件，接受后合并到本地原分支。</small>'
+    : '<small>要在独立工作区验收，请先在模块管理中启用并配置 Git。</small>'
   catalogForm(
     '开发验收模板',
     [['基本信息', '<p class="hint">用户添加未完成任务后，开发代理实现需求。项目测试和独立审查都通过，卡片才进入已完成。</p>' +
-      input('name', '蓝图名称', '开发与自动验收', 'required')],
+      input('name', '蓝图名称', '开发与自动验收', 'required') +
+      workspace],
      ['测试与独立审查', select('commandId', '测试命令', project.commands.map((c) => option(c.id, c.name)).join('')) +
       select('reviewerId', '审查代理', option('', '跟随项目') + S.profiles.map((p) => option(p.id, p.name)).join(''), '', '每次审查都开启新会话。')],
      ['未通过时', input('repairs', '最多修复次数', 2, 'type="number" min="0" step="1" required', '测试或审查未通过时，在开发会话中修复并重新验收。填 0 则直接退回未完成。') +
@@ -398,7 +405,7 @@ function verificationForm() {
     '创建并查看',
     async (data) => {
       const h = await post('projects/' + project.id + '/verification-blueprint', {
-        ...Object.fromEntries(data), repairs: Number(data.get('repairs')),
+        ...Object.fromEntries(data), workspace: data.has('workspace'), repairs: Number(data.get('repairs')),
       })
       location.hash = 'blueprint/' + h.id
     }

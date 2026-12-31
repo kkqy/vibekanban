@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kkqy/vibekanban/internal/agent"
 	bp "github.com/kkqy/vibekanban/internal/blueprint"
 	"github.com/kkqy/vibekanban/internal/modhost"
 	"github.com/kkqy/vibekanban/internal/modules/agents"
@@ -53,13 +54,18 @@ type Board struct {
 }
 
 type runningCall struct {
-	projectID string
-	runID     string
-	agent     bool
-	calling   bool
-	cancel    context.CancelFunc
-	session   string
-	wait      chan struct{}
+	round           context.Context
+	interrupt       context.CancelCauseFunc
+	control         chan agent.Input
+	resumable, live bool
+	projectID       string
+	runID           string
+	agent           bool
+	calling         bool
+	ending          bool
+	cancel          context.CancelFunc
+	session         string
+	wait            chan struct{}
 }
 
 type queryer = modhost.Queryer

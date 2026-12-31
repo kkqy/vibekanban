@@ -14,7 +14,7 @@ import (
 	"github.com/kkqy/vibekanban/internal/modules"
 )
 
-// 只跟踪代理实际读过的任务。一次调用同时读取变更前后快照时，以更新的版本为准。
+// 跟踪代理实际读过或用于打开工作区的任务。一次调用同时读取变更前后快照时，以更新的版本为准。
 func (w *work) rememberTask(value any) {
 	if list, ok := value.([]any); ok {
 		for _, v := range list {

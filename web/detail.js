@@ -14,6 +14,7 @@ import {
   byID,
   graphName,
   providerName,
+  moduleEnabled,
   actionLink,
   jsonPanel,
 } from './ui.js'
@@ -21,7 +22,9 @@ import { linkedDocuments } from './modules/document-links.js'
 import { requestButton, operationButtons, taskStatus } from './board.js'
 import { markdown, comparison, renderDiff, commandOutput } from './output.js'
 
-export { actions } from './modules/document-links.js'
+import { actions as documentActions } from './modules/document-links.js'
+import { workspaceChanges, workspacePanel, bindDiff, removeWorkspace } from './modules/workspace.js'
+export const actions = { ...documentActions, 'workspace-remove': removeWorkspace }
 
 function eventsList(events) {
   return `<div class="timeline">${events
@@ -122,20 +125,38 @@ export async function renderDetail(id, tab = 'overview', data) {
     ['runs', '执行记录 ' + data.runs.length],
     ['results', '成果 ' + (data.resultCount ?? data.results.length)],
   ]
+  if (data.workspace) tabs.push(['workspace', '改动'])
   if (data.sessions?.length) tabs.push(['sessions', '会话 ' + data.sessions.length])
   if (data.legacy) tabs.push(['legacy', '旧版记录'])
   // 任务响应没有项目名、蓝图名和操作。重用抽屉前一起比较，避免重复解析成果中的 Markdown。
-  const controls = tab === 'overview' ? operationButtons(t.id) + linkedDocuments(t, data.documents || []) : ''
+  const calls = moduleEnabled('agent') ? actionLink('agent-calls?taskId=' + t.id + '&status=all', 'Agent 调用', 'robot', 'btn compact') : ''
+  const controls = tab === 'overview' ? calls + operationButtons(t.id) + linkedDocuments(t, data.documents || []) : ''
   const { results: outputs, legacy, ...summary } = data
+  const samePage = drawer.open && lastDetail?.id === id && lastDetail.tab === tab
+  let workspace, previous
+  if (tab === 'workspace' && data.workspace) {
+    previous = samePage && drawer.querySelector('[data-previous]')?.checked
+    workspace = await workspaceChanges(id, previous)
+    if (S.page !== 'task' || S.id !== id || S.tab !== tab) return
+  }
   const signature = JSON.stringify([
-    S.style, tabs, summary, tab === 'results' && outputs, tab === 'legacy' && legacy,
+    S.style, tabs, summary, workspace, tab === 'results' && outputs, tab === 'legacy' && legacy,
     S.project.name, controls, S.blueprints.map(({ id, name }) => [id, name]),
   ]) + queue
-  const samePage = drawer.open && lastDetail?.id === id && lastDetail.tab === tab
   if (samePage && lastDetail.signature === signature) return
   const scroll = samePage ? $('#detail-body').scrollTop : 0
-  let content
-  if (tab === 'runs')
+  let content, patchScroll, expanded
+  if (workspace) {
+    if (samePage) {
+      patchScroll = drawer.querySelector('[data-patch]')?.scrollTop
+      expanded = [...drawer.querySelectorAll('[data-section][open]')].map(el => el.dataset.section)
+    }
+    content = `<section class="detail-section stack">
+      ${workspace.requestId ? requestButton(workspace.requestId, '验收并添加意见') : ''}
+      ${workspacePanel(workspace, false, previous)}
+      ${workspace.merged ? button('workspace-remove', '移除已合并工作区', 'trash', 'btn', 'data-id="' + t.id + '"') : ''}
+    </section>`
+  } else if (tab === 'runs')
     content = data.runs.length
       ? `<div class="history-list">${data.runs.map(runRow).join('')}</div>`
       : empty('history', '还没有执行记录')
@@ -170,6 +191,11 @@ export async function renderDetail(id, tab = 'overview', data) {
   <div id="detail-body">${content}</div>
   <div class="drawer-foot row spread wrap">${button('archive', t.archivedAt ? '恢复任务' : '归档任务', 'inbox', 'btn', attrs)}
   ${taskStatus(t)}</div>`
+  if (workspace) {
+    bindDiff(drawer, workspace)
+    for (const key of expanded || []) drawer.querySelector(`[data-section="${key}"]`)?.setAttribute('open', '')
+    if (patchScroll) drawer.querySelector('[data-patch]').scrollTop = patchScroll
+  }
   lastDetail = { id, tab, signature }
   if (!drawer.open) drawer.showModal()
   $('#detail-body').scrollTop = scroll

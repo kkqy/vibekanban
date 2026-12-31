@@ -178,6 +178,10 @@ func TestModuleServiceBindings(t *testing.T) {
 				if service.Write != nil {
 					continue
 				}
+			case "workspace", "handoff":
+				if hostActions[n.Runtime] != nil {
+					continue
+				}
 			case "call", "tool", "invoke":
 				if service.Invoke != nil {
 					continue

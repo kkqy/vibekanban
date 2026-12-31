@@ -4,6 +4,7 @@ import {
   $,
   $$,
   esc,
+  date,
   byID,
   providerName,
   option,
@@ -140,6 +141,23 @@ function profileCard(profile) {
   </section>`
 }
 
+let quotas = []
+
+function quotaSummary(provider) {
+  const reports = quotas.filter(v => v.provider === provider)
+  if (!reports.length) return '可用额度未上报'
+  return reports.map(v => {
+    const available = v.usedPercent != null ? (v.minutes ? v.minutes + ' 分钟内' : '') + '剩余 ' + Math.max(0, 100 - v.usedPercent) + '%' : v.text
+    const reset = v.resetsAt ? ' · 预计恢复 ' + date(v.resetsAt * 1000) : ''
+    return `<div>${actionLink('agent-calls/' + v.stepId, v.supplier + ' / ' + v.launch, '', 'text-btn')} · ${esc(available + reset)}<small> 上报于 ${date(v.observedAt)}</small></div>`
+  }).join('')
+}
+
+export async function refreshQuotas(main) {
+  quotas = await request('agent-quotas')
+  for (const el of main.querySelectorAll('[data-quota]')) el.innerHTML = quotaSummary(el.dataset.quota)
+}
+
 function clientCard(a) {
   const { supplier, model, modelOptions, needsModel } = agentSelection({ provider: a.id })
   const extra = modelSummary(a.id, modelOptions)
@@ -152,6 +170,7 @@ function clientCard(a) {
       ${clientInstall(a)}
       ${button('setup', '登录与密钥', 'keyboard', 'btn compact', attrs)}
       <dl class="agent-summary">
+        <dt>额度记录</dt><dd data-quota="${esc(a.id)}">${quotaSummary(a.id)}</dd>
         <dt>代理配置</dt><dd>${profiles.map(p => esc(p.name)).join('、') || '无'}</dd>
         <dt>默认使用的项目</dt><dd>${projects.map(p => esc(p.name)).join('、') || '无'}</dd>
       </dl>
@@ -278,7 +297,7 @@ export function renderManager(main, first) {
   }
   const hint = {
     profiles: '配置可跨项目使用，每个项目可以设置一份默认配置。',
-    clients: '默认设置对新对话生效，已有会话沿用原配置。代理运行本机命令、修改文件时无需确认，可访问的范围取决于后台进程或容器的权限。',
+    clients: '默认设置对新对话生效，已有会话沿用原配置。默认无人值守时，代理可直接运行命令、修改文件，访问范围取决于后台进程或容器的权限。开启 Codex 实时交互后，部分操作需要你单独批准。',
     mcp: '点击客户端名称即可切换默认启用状态。只影响看板发起的调用。',
     skill: '启用后，看板会在调用对应客户端时附加技能指令。',
   }

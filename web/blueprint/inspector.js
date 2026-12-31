@@ -285,6 +285,11 @@ function overview(s) {
     choice: '待选择',
     join: '待汇合',
     agent: '排队中',
+    agent_question: '等待回答',
+    agent_native: '客户端等待处理',
+    agent_limit: '等待额度恢复',
+    workspace_review: '等待验收',
+    handoff: '核对交接内容',
     buttons: '待选择',
     confirm: '待确认',
     breakpoint: '断点暂停',
@@ -302,7 +307,7 @@ function overview(s) {
    .map(([id, c]) => '<small>' + esc(title(s, id)) + '</small>' + joinCounts(c))
    .join('')}
  ${s.steps
-   .filter((st) => st.requestId && st.phase === 'waiting')
+   .filter((st) => st.requestId && ['waiting', 'calling'].includes(st.phase))
    .map((st) =>
      requestButton(
        st.requestId,
@@ -362,7 +367,7 @@ async function stepDetails(s, holder, offset, open) {
     const { step, inputs, outputs, logs, call, functions } = d
     s.visit = step
     const kind = s.layout[step.nodeId].kind
-    const waiting = step.phase === 'waiting'
+    const waiting = ['waiting', 'calling'].includes(step.phase)
     const raw = outputs?.raw
     const rawLabel = step.error && ['agent.call', 'session.continue'].includes(kind)
       ? '原始回复'
@@ -375,10 +380,11 @@ async function stepDetails(s, holder, offset, open) {
     holder.innerHTML = `<div class="row spread">${badge(step.phase, stepLabel(kind, step))}<time ${step.finishedAt ? '' : `data-start="${step.startedAt || step.createdAt}"`}>${duration(step.startedAt || step.createdAt, step.finishedAt)}</time></div>
  ${step.error ? errMsg(step.error, s) : ''}
  ${step.requestId && waiting ? requestButton(step.requestId, kind === 'debug.break' ? '查看断点' : '回答请求') : ''}
- ${step.wakeAt ? `<small>${stamp(step.wakeAt)}${kind === 'delay' ? ' 继续' : ' 再次检查'}</small>` : ''}
+ ${step.wakeAt ? `<small>${stamp(step.wakeAt)}${kind === 'delay' ? ' 继续' : ['agent.call', 'session.continue'].includes(kind) ? ' 再次调用' : ' 再次检查'}</small>` : ''}
  ${kind.startsWith('ui.diff.') && outputs?.comparison ? comparison(outputs.comparison) : text ? (outputs.format === 'plain' ? `<pre class="path">${esc(text)}</pre>` : markdown(text)) : ''}
  ${call?.reported?.summary ? `<details class="values" open><summary>执行说明</summary><pre class="path">${esc(call.reported.summary)}</pre></details>` : ''}
  ${call?.requested?.command ? commandOutput(outputs) : ''}${raw ? `<details class="values" open><summary>${esc(rawLabel)}</summary><pre class="path">${esc(raw)}</pre></details>` : ''}
+ ${['agent.call','session.continue'].includes(kind) ? actionLink('agent-calls/' + step.id, '查看 Agent 调用', 'robot') : ''}
  ${callInfo(call)}${jsonPanel('本次输入', inputs)}${jsonPanel('本次输出', outputs)}
  ${functions?.length || Object.keys(functions || {}).length ? jsonPanel('同步函数取值', functions) : ''}
  ${progress.length ? `<div class="step-logs"><h4>运行日志</h4>${progress.map((l) => `<div><time>${stamp(l.createdAt)}</time><p>${esc(l.message)}</p></div>`).join('')}</div>` : ''}

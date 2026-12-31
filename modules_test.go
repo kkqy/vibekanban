@@ -46,7 +46,7 @@ func TestAgentModulePagesAndRoutes(t *testing.T) {
 	}
 	before := request[bp.Values](c, "POST", "profiles", bp.Values{"name": "保留配置", "value": bp.Values{"provider": "codex", "model": "", "instructions": "", "skillIds": []string{}, "mcpIds": []string{}}}, 201)
 	m := toggle(false)
-	if len(m.Pages) != 2 || len(m.Nodes) != 9 || slices.ContainsFunc(pages(), func(p board.ModulePage) bool { return p.ModuleID == "agent" }) {
+	if len(m.Pages) != 3 || len(m.Nodes) != 10 || slices.ContainsFunc(pages(), func(p board.ModulePage) bool { return p.ModuleID == "agent" }) {
 		t.Fatal("停用后应保留模块目录、隐藏管理入口", m)
 	}
 	for _, p := range []string{"profiles", "suppliers", "providers/codex/install", "extensions/mock/tools"} {

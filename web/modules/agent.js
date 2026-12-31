@@ -1,20 +1,26 @@
 import { state as S, api, esc, toast, request, patch, byID, changed, confirmAction, showModal } from '../ui.js'
-import { renderManager, manageActions } from '../manage.js'
+import { renderManager, manageActions, refreshQuotas } from '../manage.js'
 import { renderSuppliers, supplierActions } from '../suppliers.js'
 import { profileEditor, launchEditor, saveLaunches, setupAgent, importForm } from './agent-forms.js'
 
-export function render(main, first) {
+export async function render(main, first) {
   if (S.page === 'suppliers') renderSuppliers(main, first)
-  else renderManager(main, first)
+  else {
+    renderManager(main, first)
+    if (S.id === 'clients') await refreshQuotas(main)
+  }
 }
 
 export async function refreshModule(main, changes) {
-  if (!changes.installation || S.page !== 'agents' || S.id !== 'clients') return
-  const hash = location.hash
-  const providers = await request('providers')
-  if (hash !== location.hash) return
-  S.providers = S.data.agents = providers
-  renderManager(main, false)
+  if (S.page !== 'agents' || S.id !== 'clients') return
+  if (changes.installation) {
+    const hash = location.hash
+    const providers = await request('providers')
+    if (hash !== location.hash) return
+    S.providers = S.data.agents = providers
+    renderManager(main, false)
+  }
+  if (changes.installation || changes.projects.size || changes.steps.size) await refreshQuotas(main)
 }
 
 export async function change(el) {

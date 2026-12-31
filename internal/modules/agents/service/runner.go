@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,8 +161,12 @@ func (b *Agents) newSession(w *modhost.Action, requested object) (Session, error
 func (b *Agents) prepareAgent(w *modhost.Action, requested object, outputs []bp.Field, session *Session) (agent.Request, error) {
 	var s Session
 	var err error
-	if pin := w.Definition.SessionInput; pin != "" {
-		s, err = ReadSession(b.DB, w.Project.ID, w.Inputs.Values[pin])
+	if pin := w.Definition.SessionInput; pin != "" || w.Resume != nil {
+		ref := w.Inputs.Values[pin]
+		if w.Resume != nil {
+			ref = object{"id": w.Resume.Session}
+		}
+		s, err = ReadSession(b.DB, w.Project.ID, ref)
 		if err == nil {
 			// 兼容升级前已经改过项目目录的会话，并重新检查首轮选择的子目录。
 			rel, relErr := filepath.Rel(w.Project.Path, s.Dir)
@@ -172,7 +175,7 @@ func (b *Agents) prepareAgent(w *modhost.Action, requested object, outputs []bp.
 			}
 			s.Dir, err = projectcmd.WorkingDir(w.Project.Path, rel)
 		}
-		requested["source"], requested["session"] = "session", w.Inputs.Values[pin]
+		requested["source"], requested["session"] = "session", ref
 		requested["agent"] = s.Value
 		requested["mcpMode"], requested["skillMode"] = "session", "session"
 	} else {
@@ -223,14 +226,25 @@ func (b *Agents) prepareAgent(w *modhost.Action, requested object, outputs []bp.
 		}
 	}
 	requested["extensions"] = selected
-	prompt := w.Plan.Prompt(w.Node, w.Inputs.Values)
+	prompt := ""
+	if w.Resume != nil {
+		prompt = w.Resume.Prompt
+	} else {
+		prompt = w.Plan.Prompt(w.Node, w.Inputs.Values)
+	}
 	if instructions := bp.Text(s.Value["instructions"]); s.NativeID == "" && instructions != "" {
 		prompt = instructions + "\n\n" + prompt
 	}
+	req.Interactive = w.Inputs.Values["interactive"] == true
+	if req.Interactive && req.Agent != "codex" {
+		return req, errors.New("实时交互需要使用 Codex 客户端")
+	}
+	requested["interactive"] = req.Interactive
 	req.Prompt = prompt
-	req.ResponseInstructions = Instructions(w.Plan.Catalog, outputs)
+	questions := w.Inputs.Values["allowQuestions"] == true
+	req.ResponseInstructions = instructions(w.Plan.Catalog, outputs, questions, req.Interactive)
 	if req.Agent == "codex" {
-		req.OutputSchema = Schema(w.Plan.Catalog, outputs)
+		req.OutputSchema = schemaFor(w.Plan.Catalog, outputs, questions)
 	}
 	requested["prompt"], requested["responseInstructions"] = prompt, req.ResponseInstructions
 	req.Log = w.Log
@@ -311,6 +325,9 @@ func (b *Agents) Invoke(ctx context.Context, w *modhost.Action) (object, object,
 	if err := w.Begin(record); err != nil {
 		return fail(err)
 	}
+	if w.Resume != nil {
+		timeout = time.Duration(w.Resume.TimeoutNS - w.Resume.DurationNS)
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if w.Definition.Runtime == "tool" {
@@ -334,71 +351,5 @@ func (b *Agents) Invoke(ctx context.Context, w *modhost.Action) (object, object,
 		out["value"] = val
 		return out, record, nil
 	}
-	// 自动修正只续接本轮会话，沿用当前步骤的时限、配置和并发名额。
-	reported := object{"status": "failed"}
-	record["reported"] = reported
-	usage := map[string]int64{}
-	usageCalls := 0
-	var duration time.Duration
-	for corrections := 0; ; corrections++ {
-		reported["corrections"] = corrections
-		start := time.Now()
-		result, err := b.Runner.Run(ctx, req)
-		duration += time.Since(start)
-		reported["calls"], reported["durationMs"] = corrections+1, duration.Milliseconds()
-		if result.Model != "" {
-			reported["model"] = result.Model
-		}
-		if len(result.Usage) > 0 {
-			if _, ok := result.Usage["totalTokens"]; ok {
-				usageCalls++
-				reported["usageCalls"] = usageCalls
-			}
-			for name, count := range result.Usage {
-				usage[name] += count
-			}
-			reported["usage"] = usage
-		}
-		if err = cmp.Or(ctx.Err(), err); err != nil {
-			reason := err.Error()
-			if errors.Is(err, context.DeadlineExceeded) {
-				reason = "调用超过时限 " + timeout.String()
-			}
-			out := object{"raw": result.Text}
-			if corrections > 0 {
-				// 修正报错时沿用上一轮确认的会话，不采纳本轮可能返回的替代标识。
-				out["session"] = object{"id": session.ID}
-			}
-			return out, record, &bp.Diagnostic{Code: "agent_failed", NodeID: n.ID, Message: reason}
-		}
-		out, summary, d := Reply(w.Plan.Catalog, n.ID, outputs, result.Text)
-		if result.SessionID != "" {
-			session.NativeID = result.SessionID
-			w.Commit = func(tx *sql.Tx) error { return session.Save(tx, w.Project.ID, time.Now().UnixMilli()) }
-			out["session"] = object{"id": session.ID}
-		}
-		switch {
-		case d == nil:
-			reported["status"] = "completed"
-			if summary != "" {
-				reported["summary"] = summary
-			}
-		case d.Code == "agent_blocked":
-			reported["status"] = "blocked"
-		case d.Code == "output_format" || d.Code == "output_type":
-			if result.SessionID == "" {
-				d.Message += "。客户端未提供可续接的会话，无法自动修正"
-				break
-			}
-			if corrections == 2 {
-				d.Message = fmt.Sprintf("自动修正 %d 次后仍未得到有效结果。%s", corrections, d.Message)
-				break
-			}
-			req.Log(fmt.Sprintf("第 %d 次自动修正。%s", corrections+1, d.Message))
-			req.SessionID = result.SessionID
-			req.Prompt = "上一轮回复未通过检查。" + d.Message + "。请根据已有进度完成剩余工作，不要重复已执行的操作，按要求返回最终结果。"
-			continue
-		}
-		return out, record, d
-	}
+	return b.runCall(ctx, w, req, session, outputs, record, timeout)
 }

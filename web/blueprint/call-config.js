@@ -15,7 +15,7 @@ export function templateEditor(el, kind, c) {
     el.append(outputs)
     el.insertAdjacentHTML(
       'beforeend',
-      '<p class="hint">代理受阻时从失败出口返回原因。无需在提示词里指定回复格式。未设置具名输出时读取「回复正文」，设置后可单独使用各个输出或读取完整的「结果 JSON」。</p>'
+      '<p class="hint">如需澄清，展开节点的「更多参数」并开启「允许 Agent 提问」。使用 Codex 时还可以开启实时交互，处理运行中的提问与授权。代理受阻时从失败出口返回原因。无需在提示词里指定回复格式。未设置具名输出时读取「回复正文」，设置后可单独使用各个输出或读取完整的「结果 JSON」。</p>'
     )
   }
   el.read = () => ({

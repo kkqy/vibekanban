@@ -26,6 +26,9 @@ func Module() nm.Module {
 	agent := nm.Field{ID: "value", Name: "值", Type: "agent"}
 	prompt := nm.Field{ID: "prompt", Name: "提示词", Type: "text"}
 	timeout := nm.Field{ID: "timeout", Name: "超时秒数", Type: "int", Advanced: true}
+	quota := nm.Field{ID: "onLimit", Name: "额度或限流处理", Type: "enum:agent.limit", Advanced: true}
+	interactive := nm.Field{ID: "interactive", Name: "Codex 实时交互", Type: "bool", Advanced: true}
+	questions := nm.Field{ID: "allowQuestions", Name: "允许 Agent 提问", Type: "bool", Advanced: true}
 	preset := nm.Values{"args": []nm.Field{}, "outputs": []nm.Field{}, "template": []nm.Values{}}
 	nodes := []nm.Node{
 		{Kind: "task.session.get", Name: "获取任务会话", Icon: "session", Group: "任务管理", Runtime: "read",
@@ -40,10 +43,18 @@ func Module() nm.Module {
 				{ID: "model", Name: "模型", Type: "text", Advanced: true}, prompt,
 				{ID: "mcpIds", Name: "MCP 服务", Type: "text[]", Advanced: true},
 				{ID: "skillIds", Name: "技能", Type: "text[]", Advanced: true},
-				{ID: "directory", Name: "工作目录", Type: "text", Advanced: true}, timeout,
+				{ID: "directory", Name: "工作目录", Type: "text", Advanced: true}, timeout, questions, interactive, quota,
 			}, Outputs: []nm.Field{session}, Dynamic: replyPorts},
 		{Kind: "session.continue", Name: "继续会话", Icon: "session", Runtime: "call", SessionInput: "session", Preset: preset,
-			Inputs: []nm.Field{session, prompt, timeout}, Outputs: []nm.Field{session}, Dynamic: replyPorts},
+			Inputs: []nm.Field{session, prompt, timeout, questions, interactive, quota}, Outputs: []nm.Field{session}, Dynamic: replyPorts},
+		{Kind: "agent.handoff", Name: "生成交接内容", Icon: "session", Runtime: "handoff", Inputs: []nm.Field{
+			{ID: "session", Name: "来源会话", Type: "session"},
+			{ID: "task", Name: "需求", Type: "task"},
+			{ID: "messages", Name: "附上公开消息", Type: "bool", Rule: nm.Values{"default": true}},
+			{ID: "tests", Name: "测试记录", Type: "text"},
+			{ID: "note", Name: "补充说明", Type: "text"},
+			{ID: "changes", Name: "附上工作区差异", Type: "bool"},
+		}, Outputs: []nm.Field{{ID: "text", Name: "交接内容", Type: "text"}, {ID: "source", Name: "来源步骤", Type: "int"}}},
 		{Kind: "session.agent", Name: "获取会话代理", Runtime: "read", Inputs: []nm.Field{session}, Outputs: []nm.Field{agent}},
 		{Kind: "mcp.call", Name: "调用 MCP 工具", Icon: "plug", Runtime: "tool", Dynamic: toolPorts, Validate: func(config nm.Values) error {
 			if nm.Text(config["serverId"]) == "" || nm.Text(config["tool"]) == "" {
@@ -67,9 +78,12 @@ func Module() nm.Module {
 	}
 	return nm.Module{
 		Schema: Schema, ID: ID, Name: "Agent", Icon: "robot", Version: "1.0.0", Description: "配置和调用外部代理，管理供应商、会话、MCP 服务和技能。",
-		Pages: []nm.Page{{Path: "agents", Name: "代理中心", Icon: "robot"}, {Path: "suppliers", Name: "供应商", Icon: "layers"}},
+		Pages: []nm.Page{{Path: "agent-calls", Name: "Agent 调用", Icon: "robot"}, {Path: "agents", Name: "代理中心", Icon: "robot"}, {Path: "suppliers", Name: "供应商", Icon: "layers"}},
 		Nodes: nodes, Help: help,
 		Types: []nm.TypeDef{
+			{ID: "agent.limit", Name: "额度不足时", Kind: "enum", Base: "text", Members: []nm.Member{
+				{ID: "fail", Name: "走失败出口", Value: "fail"}, {ID: "wait", Name: "等到重置时间", Value: "wait"}, {ID: "ask", Name: "询问用户", Value: "ask"},
+			}},
 			{ID: "provider", Name: "代理类型", Kind: "enum", Base: "text", Members: []nm.Member{
 				{ID: "codex", Name: "Codex", Value: "codex"}, {ID: "claude", Name: "Claude Code", Value: "claude"}, {ID: "gemini", Name: "Gemini CLI", Value: "gemini"}, {ID: "opencode", Name: "OpenCode", Value: "opencode"}, {ID: "api", Name: "内置代理", Value: "api", Hidden: true},
 			}},

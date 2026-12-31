@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "variables": [],
+  "nodes": [
+    {"id":"added","kind":"event.task.added","at":[0,0],"config":{"source":"user","status":"todo"}},
+    {"id":"begin","kind":"task.status","at":[240,0],"inputs":{"status":{"default":"doing"}}},
+    {
+      "id": "work",
+      "kind": "agent.call",
+      "label": "开发中澄清需求",
+      "inputs": {"allowQuestions":{"default":true}},
+      "at": [540,0],
+      "config": {
+        "args": [{"id":"card","name":"任务","type":"task","rule":{"optional":true}}],
+        "template": [
+          {"text":"请实现以下需求。若导出范围等关键信息无法从项目约定确定，请先说明进度并向用户提问。完成后报告验证结果。\n标题："},
+          {"input":"card","path":["title"]},
+          {"text":"\n内容："},
+          {"input":"card","path":["content"]}
+        ],
+        "outputs": [
+          {"id":"complete","name":"是否完成","type":"bool","description":"需求是否已完成"},
+          {"id":"report","name":"结果说明","type":"text","description":"做了什么以及尚未完成的内容"}
+        ]
+      }
+    },
+    {
+      "id":"result","kind":"select","label":"按完成情况选择任务状态","at":[840,245],
+      "config":{"type":"enum:status"},"inputs":{"yes":{"default":"done"},"no":{"default":"todo"}}
+    },
+    {"id":"finish","kind":"task.status","at":[1130,0]},
+    {"id":"rollback","kind":"task.status","at":[1130,480],"inputs":{"status":{"default":"todo"}}},
+    {"id":"show","kind":"ui.show","at":[1430,0]},
+    {"id":"error","kind":"ui.show","at":[1430,480]}
+  ],
+  "edges": [
+    {"kind":"exec","from":["added","next"],"to":["begin","in"]},
+    {"kind":"exec","from":["begin","next"],"to":["work","in"]},
+    {"kind":"exec","from":["work","next"],"to":["finish","in"]},
+    {"kind":"exec","from":["work","fail"],"to":["rollback","in"]},
+    {"kind":"exec","from":["finish","next"],"to":["show","in"]},
+    {"kind":"exec","from":["rollback","next"],"to":["error","in"]},
+    {"kind":"data","from":["added","after"],"to":["begin","task"]},
+    {"kind":"data","from":["begin","task"],"to":["work","card"]},
+    {"kind":"data","from":["work","complete"],"to":["result","condition"]},
+    {"kind":"data","from":["begin","task"],"to":["finish","task"]},
+    {"kind":"data","from":["result","value"],"to":["finish","status"]},
+    {"kind":"data","from":["begin","task"],"to":["rollback","task"]},
+    {"kind":"data","from":["work","report"],"to":["show","text"]},
+    {"kind":"data","from":["work","error"],"to":["error","text"]}
+  ],
+  "groups": [],
+  "composites": []
+}

@@ -33,7 +33,7 @@ func TestModuleDefinitions(t *testing.T) {
 				if (n.Execute == nil) == (n.Evaluate == nil) {
 					t.Errorf("%s 需要且只能提供一种执行方式", n.Kind)
 				}
-			case "read", "write", "call", "tool", "invoke", "operation", "event":
+			case "read", "write", "call", "tool", "invoke", "operation", "event", "workspace", "handoff":
 				if n.Execute != nil || n.Evaluate != nil {
 					t.Errorf("%s 已交给宿主执行", n.Kind)
 				}
