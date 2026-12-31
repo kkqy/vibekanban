@@ -87,7 +87,7 @@ export TMPDIR="$PWD/.tmp" GOTMPDIR="$PWD/.tmp"
 go test . -run 'Test(NodeHelp|AgentModule|ModuleCatalog|TaskRequests|VerificationBackup)'
 go test ./internal/agent -run 'Test(AgentCall|ClientReport|CLISession|CLIEmpty|FailedClient|RelayCLI)'
 go test ./internal/modules/agents/service -run 'TestAgent'
-go test ./internal/blueprint -run 'Test(Templates|SessionPins|ModuleDefinitions|ModuleConfig)'
+go test ./internal/blueprint -run 'Test(Templates|SessionPins|InputRequirements|ModuleDefinitions|ModuleConfig)'
 go test ./internal/board -run 'Test(Agent|TaskWorkspace|VerifiedDevelopment|NamedSessions|SessionSurvives|CorrectionFailure|StoppedCorrection|MonitorSeparates|Restart|Retention|StandaloneMCP|ModuleServiceBindings)'
 go test -race ./internal/board -run 'Test(Agent(Question|Call|Native|Limit|Handoff|Supplement)|TaskWorkspace)'
 node --test tools/web/{agent-calls,board,cards,modules,monitor,node-help,nodes,replay}.test.mjs

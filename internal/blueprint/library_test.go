@@ -145,8 +145,8 @@ func TestInputRequirementsAreIndependentOfDefaults(t *testing.T) {
 		{"edit", "task", ""},
 		{"slice", "text start", ""},
 		{"tool", "query", ""},
-		{"call", "agent", "model mcpIds skillIds directory timeout"},
-		{"resume", "session", "timeout"},
+		{"call", "agent", "model mcpIds skillIds directory timeout allowQuestions interactive onLimit"},
+		{"resume", "session", "timeout allowQuestions interactive onLimit"},
 		{"doc", "document", "baseVersion"},
 	} {
 		var required, advanced []string
